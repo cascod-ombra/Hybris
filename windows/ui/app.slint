@@ -1,550 +1,14 @@
-// Hybris per Windows: stessa grafica dell'app Android (tema Verde), schermo per schermo.
-// Misure in px = dp di Android. Le icone sono i tracciati Material (riquadro 24 x 24).
-// Su Windows mancano preferiti, download, testi, shuffle/ripeti e i contenuti di Home e Libreria;
-// in più ci sono il volume e la barra del mini player cliccabile.
-import { ListView, ScrollView } from "std-widgets.slint";
+// Hybris per Windows: stessa grafica dell'app Android, copiata dal codice Compose.
+// Le pagine scorrevoli sono liste di blocchi costruite in Rust (src/gui/pages.rs).
 
-global Theme {
-    out property <color> background: #050505;
-    out property <color> surface: #0D0D0D;
-    out property <color> card: #161616;
-    out property <color> elevated: #242424;
-    out property <color> accent: #1DB954;
-    out property <color> accent-light: #1ED760;
-    out property <color> text: #FFFFFF;
-    out property <color> text-secondary: #B3B3B3;
-    out property <color> outline: #3E3E3E;
-    out property <color> hover: #FFFFFF14;
-}
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons, Bridge } from "theme.slint";
+import { Icon, IconBtn, Field } from "components.slint";
+import { Block, Card, BlockKind, BlockView } from "blocks.slint";
+import { NowPlaying, LyricLine, MiniPlayer, FullPlayer } from "player.slint";
+import { MenuState, DialogState, StoryState, StoryCard, ToastState, MenuOverlay, DialogOverlay, StoryOverlay } from "dialogs.slint";
 
-global Icons {
-    out property <string> play: "M8 5v14l11-7z";
-    out property <string> pause: "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
-    out property <string> previous: "M6 6h2v12H6zm3.5 6l8.5 6V6z";
-    out property <string> next: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z";
-    out property <string> chevron-down: "M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z";
-    out property <string> close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z";
-    out property <string> more: "M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z";
-    out property <string> home: "M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z";
-    out property <string> search: "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z";
-    out property <string> library: "M20 2H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-2 5h-3v5.5c0 1.38-1.12 2.5-2.5 2.5S10 13.88 10 12.5s1.12-2.5 2.5-2.5c.57 0 1.08.19 1.5.51V5h4v2zM4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6z";
-    out property <string> settings: "M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z";
-    out property <string> queue: "M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z";
-    out property <string> chevron-right: "M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z";
-    out property <string> back: "M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z";
-    out property <string> note: "M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z";
-    out property <string> equalizer: "M7 18h2V6H7v12zm4 4h2V2h-2v20zm-8-8h2v-4H3v4zm12 4h2V6h-2v12zm4-8v4h2v-4h-2z";
-    out property <string> info: "M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z";
-    out property <string> volume: "M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z";
-}
-
-export struct TrackRow {
-    id: string,
-    title: string,
-    subtitle: string,
-    cover: image,
-    cover-url: string,
-}
-
-// Brano della coda dopo quello in ascolto; `index` è la posizione nella coda intera.
-export struct QueueRow {
-    index: int,
-    id: string,
-    title: string,
-    subtitle: string,
-    cover: image,
-    cover-url: string,
-}
-
-component Icon inherits Path {
-    viewbox-width: 24;
-    viewbox-height: 24;
-    fill: Theme.text;
-}
-
-// Cerchio che gira (CircularProgressIndicator).
-component Spinner inherits Path {
-    in property <color> color: Theme.accent;
-    property <angle> a: animation-tick() / 1ms * 0.36deg;
-    viewbox-width: 24;
-    viewbox-height: 24;
-    fill: transparent;
-    stroke: root.color;
-    stroke-width: 2.5px;
-    commands: "M " + (12 + 9 * Math.cos(root.a)) + " " + (12 + 9 * Math.sin(root.a)) + " A 9 9 0 1 1 " + (12 + 9 * Math.cos(root.a + 270deg)) + " " + (12 + 9 * Math.sin(root.a + 270deg));
-}
-
-component IconBtn inherits Rectangle {
-    in property <string> icon;
-    in property <length> size: 48px;
-    in property <length> icon-size: 24px;
-    in property <color> tint: Theme.text;
-    in property <bool> enabled: true;
-    in property <string> label;
-    callback clicked;
-    width: root.size;
-    height: root.size;
-    border-radius: root.size / 2;
-    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
-    accessible-action-default => {
-        if (root.enabled) {
-            root.clicked();
-        }
-    }
-    Icon {
-        x: (root.size - root.icon-size) / 2;
-        y: (root.size - root.icon-size) / 2;
-        width: root.icon-size;
-        height: root.icon-size;
-        commands: root.icon;
-        fill: root.enabled ? root.tint : root.tint.with-alpha(0.38);
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? pointer : default;
-        clicked => { root.clicked(); }
-    }
-}
-
-// Play/pausa: pieno (verde, player grande) o solo icona (mini player).
-component PlayPause inherits Rectangle {
-    in property <bool> playing;
-    in property <bool> loading;
-    in property <bool> filled;
-    in property <length> size: 40px;
-    callback clicked;
-    width: root.size;
-    height: root.size;
-    border-radius: root.size / 2;
-    background: root.filled ? (ta.has-hover ? Theme.accent-light : Theme.accent) : (ta.has-hover ? Theme.hover : transparent);
-    accessible-role: button;
-    accessible-label: root.playing ? "Pausa" : "Riproduci";
-    accessible-action-default => { root.clicked(); }
-    if root.loading: Spinner {
-        x: (root.size - self.width) / 2;
-        y: (root.size - self.height) / 2;
-        width: root.size * 0.55;
-        height: self.width;
-        color: root.filled ? #000000 : Theme.text;
-    }
-    if !root.loading: Icon {
-        x: (root.size - self.width) / 2;
-        y: (root.size - self.height) / 2;
-        width: root.filled ? root.size * 0.5 : root.size * 0.7;
-        height: self.width;
-        commands: root.playing ? Icons.pause : Icons.play;
-        fill: root.filled ? #000000 : Theme.text;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-}
-
-// Copertina con angoli tondi; senza immagine una nota su fondo grigio.
-component Cover inherits Rectangle {
-    in property <image> source;
-    border-radius: 10px;
-    clip: true;
-    background: Theme.elevated;
-    if root.source.width == 0: Icon {
-        width: root.width * 0.45;
-        height: self.width;
-        x: (root.width - self.width) / 2;
-        y: (root.height - self.height) / 2;
-        commands: Icons.note;
-        fill: Theme.text-secondary;
-    }
-    if root.source.width > 0: Image {
-        width: root.width;
-        height: root.height;
-        source: root.source;
-        image-fit: cover;
-    }
-}
-
-// Barra con valore 0..1: posizione del brano o volume. `live` aggiorna mentre si trascina.
-component Bar inherits Rectangle {
-    in property <float> value;
-    in property <string> label;
-    in property <bool> live;
-    in property <length> track: 4px;
-    in property <length> thumb: 14px;
-    in property <color> active: Theme.accent;
-    in property <color> inactive: Theme.elevated;
-    callback changed(float);
-    property <float> shown: ta.pressed ? clamp(ta.mouse-x / root.width, 0, 1) : clamp(root.value, 0, 1);
-    min-height: 24px;
-    max-height: 24px;
-    vertical-stretch: 0;
-    accessible-role: slider;
-    accessible-label: root.label;
-    accessible-value: round(root.value * 100);
-    accessible-value-minimum: 0;
-    accessible-value-maximum: 100;
-    accessible-value-step: 1;
-    accessible-action-set-value(v) => { root.changed(clamp(v.to-float() / 100, 0, 1)); }
-    accessible-action-increment => { root.changed(min(1, root.value + 0.05)); }
-    accessible-action-decrement => { root.changed(max(0, root.value - 0.05)); }
-    Rectangle {
-        x: 0;
-        y: (root.height - self.height) / 2;
-        width: root.width;
-        height: ta.has-hover && root.thumb == 0 ? root.track * 2 : root.track;
-        border-radius: self.height / 2;
-        background: root.inactive;
-        Rectangle {
-            x: 0;
-            y: 0;
-            width: parent.width * root.shown;
-            height: parent.height;
-            border-radius: parent.border-radius;
-            background: root.active;
-        }
-    }
-    if root.thumb > 0: Rectangle {
-        x: root.width * root.shown - root.thumb / 2;
-        y: (root.height - root.thumb) / 2;
-        width: root.thumb;
-        height: root.thumb;
-        border-radius: root.thumb / 2;
-        background: root.active;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        moved => {
-            if (root.live) {
-                root.changed(clamp(self.mouse-x / root.width, 0, 1));
-            }
-        }
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
-                root.changed(clamp(self.mouse-x / root.width, 0, 1));
-            }
-        }
-    }
-}
-
-// Riga di un brano (TrackRow di Android): copertina 52, titolo, "artista • durata", menu ⋮.
-component TrackItem inherits Rectangle {
-    in property <TrackRow> track;
-    in property <bool> current;
-    callback clicked;
-    callback more(length, length);
-    height: 64px;
-    background: ta.has-hover ? Theme.hover : transparent;
-    accessible-role: button;
-    accessible-label: root.track.title;
-    accessible-description: root.track.subtitle;
-    accessible-action-default => { root.clicked(); }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 4px;
-        padding-top: 6px;
-        padding-bottom: 6px;
-        Cover {
-            width: 52px;
-            height: 52px;
-            source: root.track.cover;
-        }
-        Rectangle { width: 12px; }
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            spacing: 2px;
-            Text {
-                text: root.track.title;
-                color: root.current ? Theme.accent : Theme.text;
-                font-size: 16px;
-                font-weight: 500;
-                overflow: elide;
-            }
-            Text {
-                text: root.track.subtitle;
-                color: Theme.text-secondary;
-                font-size: 13px;
-                overflow: elide;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            IconBtn {
-                icon: Icons.more;
-                label: "Altre azioni";
-                tint: Theme.text-secondary;
-                clicked => { root.more(self.absolute-position.x, self.absolute-position.y); }
-            }
-        }
-    }
-}
-
-// Campo di ricerca (OutlinedTextField arrotondato).
-component SearchField inherits Rectangle {
-    in-out property <string> text;
-    callback accepted(string);
-    callback cleared();
-    height: 56px;
-    border-radius: 24px;
-    background: Theme.card;
-    border-width: input.has-focus ? 2px : 1px;
-    border-color: input.has-focus ? Theme.text : Theme.text-secondary;
-    TouchArea {
-        mouse-cursor: MouseCursor.text;
-        clicked => { input.focus(); }
-    }
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 4px;
-        spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                width: 24px;
-                height: 24px;
-                commands: Icons.search;
-                fill: Theme.text-secondary;
-            }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-            if root.text == "": Text {
-                width: parent.width;
-                height: parent.height;
-                text: "Artisti, brani, album…";
-                color: Theme.text-secondary;
-                font-size: 16px;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            input := TextInput {
-                width: parent.width;
-                height: parent.height;
-                text <=> root.text;
-                single-line: true;
-                font-size: 16px;
-                color: Theme.text;
-                vertical-alignment: center;
-                selection-background-color: Theme.accent;
-                selection-foreground-color: #000000;
-                accessible-label: "Cerca";
-                accepted => { root.accepted(self.text); }
-            }
-        }
-        if root.text != "": VerticalLayout {
-            alignment: center;
-            IconBtn {
-                icon: Icons.close;
-                label: "Cancella";
-                tint: Theme.text-secondary;
-                clicked => {
-                    root.text = "";
-                    root.cleared();
-                    input.focus();
-                }
-            }
-        }
-    }
-}
-
-component EmptyState inherits VerticalLayout {
-    in property <string> title;
-    in property <string> body;
-    alignment: center;
-    padding: 32px;
-    spacing: 8px;
-    Text {
-        text: root.title;
-        color: Theme.text;
-        font-size: 18px;
-        font-weight: 700;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-    Text {
-        text: root.body;
-        color: Theme.text-secondary;
-        font-size: 14px;
-        horizontal-alignment: center;
-        wrap: word-wrap;
-    }
-}
-
-component ScreenTitle inherits HorizontalLayout {
-    in property <string> text;
-    padding-left: 16px;
-    padding-right: 16px;
-    padding-top: 16px;
-    padding-bottom: 12px;
-    Text {
-        text: root.text;
-        color: Theme.text;
-        font-size: 26px;
-        font-weight: 700;
-        overflow: elide;
-    }
-}
-
-component PageHeader inherits HorizontalLayout {
-    in property <string> title;
-    callback back();
-    padding-left: 4px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    spacing: 4px;
-    IconBtn {
-        icon: Icons.back;
-        label: "Indietro";
-        clicked => { root.back(); }
-    }
-    Text {
-        text: root.title;
-        color: Theme.text;
-        font-size: 22px;
-        font-weight: 700;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-}
-
-// Voce delle Impostazioni: icona verde in un riquadro, titolo, sottotitolo, freccia.
-component CategoryRow inherits Rectangle {
-    in property <string> icon;
-    in property <string> title;
-    in property <string> subtitle;
-    callback clicked;
-    background: ta.has-hover ? Theme.hover : transparent;
-    border-radius: 12px;
-    accessible-role: button;
-    accessible-label: root.title;
-    accessible-description: root.subtitle;
-    accessible-action-default => { root.clicked(); }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    HorizontalLayout {
-        padding-top: 12px;
-        padding-bottom: 12px;
-        padding-left: 4px;
-        padding-right: 4px;
-        Rectangle {
-            width: 40px;
-            height: 40px;
-            border-radius: 12px;
-            background: Theme.elevated;
-            Icon {
-                x: 9px;
-                y: 9px;
-                width: 22px;
-                height: 22px;
-                commands: root.icon;
-                fill: Theme.accent;
-            }
-        }
-        Rectangle { width: 14px; }
-        VerticalLayout {
-            alignment: center;
-            horizontal-stretch: 1;
-            spacing: 2px;
-            Text {
-                text: root.title;
-                color: Theme.text;
-                font-size: 16px;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                text: root.subtitle;
-                color: Theme.text-secondary;
-                font-size: 13px;
-                overflow: elide;
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            Icon {
-                width: 24px;
-                height: 24px;
-                commands: Icons.chevron-right;
-                fill: Theme.text-secondary;
-            }
-        }
-    }
-}
-
-component RadioRow inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-    background: ta.has-hover ? Theme.hover : transparent;
-    border-radius: 12px;
-    accessible-role: checkbox;
-    accessible-checkable: true;
-    accessible-checked: root.selected;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
-    HorizontalLayout {
-        padding: 12px;
-        spacing: 16px;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 20px;
-                height: 20px;
-                border-radius: 10px;
-                border-width: 2px;
-                border-color: root.selected ? Theme.accent : Theme.text-secondary;
-                if root.selected: Rectangle {
-                    x: 5px;
-                    y: 5px;
-                    width: 10px;
-                    height: 10px;
-                    border-radius: 5px;
-                    background: Theme.accent;
-                }
-            }
-        }
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: 16px;
-            vertical-alignment: center;
-            horizontal-stretch: 1;
-            wrap: word-wrap;
-        }
-    }
-}
-
-component InfoRow inherits VerticalLayout {
-    in property <string> label;
-    in property <string> value;
-    padding-top: 10px;
-    padding-bottom: 10px;
-    spacing: 2px;
-    Text {
-        text: root.label;
-        color: Theme.text;
-        font-size: 16px;
-        font-weight: 600;
-    }
-    Text {
-        text: root.value;
-        color: Theme.text-secondary;
-        font-size: 13px;
-        wrap: word-wrap;
-    }
-}
+export { Theme, Icons, Bridge, NowPlaying, MenuState, DialogState, StoryState, ToastState, BlockKind, Block, Card, LyricLine, StoryCard }
 
 component NavItem inherits Rectangle {
     in property <string> icon;
@@ -592,805 +56,258 @@ component NavItem inherits Rectangle {
 export component AppWindow inherits Window {
     title: "Hybris";
     icon: @image-url("logo_mark.png");
-    preferred-width: 440px;
-    preferred-height: 820px;
+    preferred-width: 460px;
+    preferred-height: 860px;
     min-width: 360px;
     min-height: 560px;
     background: Theme.background;
     default-font-size: 14px;
 
-    // 0 Home, 1 Cerca, 2 Libreria, 3 Impostazioni
-    in-out property <int> tab: 1;
-    // Impostazioni: 0 elenco, 1 Qualità audio, 2 Info e diagnostica
-    in-out property <int> settings-page: 0;
+    in-out property <int> tab;
+    in property <bool> has-back;
+    in property <string> back-title;
+    in property <[Card]> back-actions;
+    in property <[Block]> page-blocks;
+    in property <[Block]> fixed-blocks;
+    in property <int> field-at: -1;
+    in property <string> field-placeholder;
+    in-out property <string> field-text;
+    in-out property <length> page-y;
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
+    in property <[Block]> queue-blocks;
+    in-out property <length> queue-y;
 
-    in-out property <string> query;
-    in property <[TrackRow]> results;
-    in property <bool> searching;
-    in property <bool> has-searched;
-    in property <string> search-error;
+    callback tab-clicked(int);
+    callback back();
+    callback back-action(int);
+    callback field-edited(string);
+    callback field-accepted(string);
+    callback field-cleared();
+    callback player-opened(bool);
+    callback queue-opened(bool);
 
-    in property <[QueueRow]> queue;
-    in property <string> current-id;
-    in property <string> now-title;
-    in property <string> now-artist;
-    in property <image> now-cover;
-    in property <image> now-big-cover;
-    in property <bool> has-tint;
-    in property <color> now-tint: Theme.card;
-    in property <string> source-label;
-    in property <bool> playing;
-    in property <bool> loading;
-    in property <bool> has-next;
-    in property <bool> has-current;
-    in property <float> progress;
-    in property <string> position-text: "0:00";
-    in property <string> duration-text: "0:00";
-    in-out property <float> volume: 0.8;
-    in-out property <bool> data-saver;
-    in property <string> toast;
-    // Finestra larga: volume anche nel mini player (lo calcola Rust, evita un ciclo di layout).
-    in property <bool> wide;
+    public function focus-keys() {
+        keys.focus();
+    }
 
-    in property <string> info-version;
-    in property <string> info-source;
-    in property <string> info-config;
-    in property <string> info-log;
-
-    callback search(string);
-    callback clear-search();
-    callback play(int);
-    callback add(int);
-    callback toggle();
-    callback next();
-    callback prev();
-    callback jump(int);
-    callback remove(int, string);
-    callback seek(float);
-    callback volume-changed(float);
-    callback quality-changed(bool);
-
-    // Menu ⋮ di un risultato: riga e posizione del pulsante.
-    property <int> menu-row: -1;
-    property <length> menu-x;
-    property <length> menu-y;
-    property <length> mini-height: root.has-current ? 76px : 0px;
-
-    // Sotto un pannello aperto le schermate si nascondono: così non restano raggiungibili da
-    // tastiera e lettori di schermo (UI Automation) dietro il player o la coda.
-    VerticalLayout {
-        visible: !root.show-full && !root.show-queue;
-        // ---------------------------------------------------------------- schermate
-        Rectangle {
-            vertical-stretch: 1;
-
-            if root.tab == 0: VerticalLayout {
-                padding-left: 16px;
-                padding-top: 20px;
-                HorizontalLayout {
-                    alignment: start;
-                    Image {
-                        source: @image-url("logo_mark.png");
-                        width: 34px;
-                        height: 30px;
-                        accessible-role: image;
-                        accessible-label: "Hybris";
-                    }
-                }
-                VerticalLayout {
-                    vertical-stretch: 1;
-                    alignment: center;
-                    padding-right: 16px;
-                    EmptyState {
-                        title: "La Home arriverà più avanti";
-                        body: "Su Windows per ora ci sono ricerca, coda e riproduzione.";
-                    }
-                    HorizontalLayout {
-                        alignment: center;
-                        Rectangle {
-                            width: 120px;
-                            height: 44px;
-                            border-radius: 22px;
-                            background: home-ta.has-hover ? Theme.accent-light : Theme.accent;
-                            accessible-role: button;
-                            accessible-label: "Vai a Cerca";
-                            accessible-action-default => { root.tab = 1; }
-                            Text {
-                                text: "Cerca";
-                                color: #000000;
-                                font-size: 15px;
-                                font-weight: 700;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                            home-ta := TouchArea {
-                                mouse-cursor: pointer;
-                                clicked => { root.tab = 1; }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if root.tab == 1: VerticalLayout {
-                ScreenTitle { text: "Cerca"; }
-                HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    SearchField {
-                        text <=> root.query;
-                        accepted(q) => { root.search(q); }
-                        cleared => { root.clear-search(); }
-                    }
-                }
-                Rectangle { height: 8px; }
-                Rectangle {
-                    vertical-stretch: 1;
-                    if root.searching: Spinner {
-                        x: (parent.width - self.width) / 2;
-                        y: 48px;
-                        width: 36px;
-                        height: 36px;
-                    }
-                    if !root.searching && root.results.length > 0: ListView {
-                        width: parent.width;
-                        height: parent.height;
-                        for row[i] in root.results: TrackItem {
-                            track: row;
-                            current: row.id == root.current-id;
-                            clicked => { root.play(i); }
-                            more(x, y) => {
-                                root.menu-row = i;
-                                root.menu-x = x;
-                                root.menu-y = y;
-                            }
-                        }
-                    }
-                    if !root.searching && root.results.length == 0: EmptyState {
-                        width: parent.width;
-                        height: parent.height;
-                        title: root.search-error != "" ? "Ricerca non riuscita" : root.has-searched ? "Nessun risultato" : "Cerca su Hybris";
-                        body: root.search-error != "" ? root.search-error : root.has-searched ? "Prova con altre parole." : "Artisti, band, brani, album e playlist.";
-                    }
-                }
-            }
-
-            if root.tab == 2: VerticalLayout {
-                ScreenTitle { text: "La tua libreria"; }
-                EmptyState {
-                    vertical-stretch: 1;
-                    title: "Libreria non ancora disponibile";
-                    body: "Preferiti e playlist arriveranno in una prossima versione per Windows.";
-                }
-            }
-
-            if root.tab == 3 && root.settings-page == 0: VerticalLayout {
-                ScreenTitle { text: "Impostazioni"; }
-                VerticalLayout {
-                    padding-left: 12px;
-                    padding-right: 12px;
-                    CategoryRow {
-                        icon: Icons.equalizer;
-                        title: "Qualità audio";
-                        subtitle: "Streaming";
-                        clicked => { root.settings-page = 1; }
-                    }
-                    CategoryRow {
-                        icon: Icons.info;
-                        title: "Info e diagnostica";
-                        subtitle: "Versione, sorgente audio, segnalazioni";
-                        clicked => { root.settings-page = 2; }
-                    }
-                }
-                HorizontalLayout {
-                    padding: 16px;
-                    padding-top: 24px;
-                    Text {
-                        text: root.info-version;
-                        color: Theme.text-secondary;
-                        font-size: 12px;
-                    }
-                }
-                Rectangle { vertical-stretch: 1; }
-            }
-
-            if root.tab == 3 && root.settings-page == 1: VerticalLayout {
-                alignment: start;
-                PageHeader {
-                    title: "Qualità audio";
-                    back => { root.settings-page = 0; }
-                }
-                VerticalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    spacing: 4px;
-                    Text {
-                        text: "Qualità in streaming";
-                        color: Theme.text;
-                        font-size: 16px;
-                        font-weight: 700;
-                    }
-                    Text {
-                        text: "Vale subito, anche per il brano in ascolto e per la coda. Più alta = più dati.";
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    Rectangle { height: 8px; }
-                    RadioRow {
-                        text: "Risparmio dati (~70 kbps)";
-                        selected: root.data-saver;
-                        clicked => {
-                            if (!root.data-saver) {
-                                root.data-saver = true;
-                                root.quality-changed(true);
-                            }
-                        }
-                    }
-                    RadioRow {
-                        text: "Alta qualità (massima disponibile)";
-                        selected: !root.data-saver;
-                        clicked => {
-                            if (root.data-saver) {
-                                root.data-saver = false;
-                                root.quality-changed(false);
-                            }
-                        }
-                    }
-                }
-                Rectangle { vertical-stretch: 1; }
-            }
-
-            if root.tab == 3 && root.settings-page == 2: VerticalLayout {
-                PageHeader {
-                    title: "Info e diagnostica";
-                    back => { root.settings-page = 0; }
-                }
-                ScrollView {
-                    vertical-stretch: 1;
-                    VerticalLayout {
-                        alignment: start;
-                        padding-left: 16px;
-                        padding-right: 16px;
-                        InfoRow {
-                            label: "Versione";
-                            value: root.info-version;
-                        }
-                        InfoRow {
-                            label: "Sorgente audio";
-                            value: root.info-source;
-                        }
-                        InfoRow {
-                            label: "Configurazione";
-                            value: root.info-config;
-                        }
-                        InfoRow {
-                            label: "Registro diagnostico";
-                            value: root.info-log;
-                        }
-                    }
-                }
-            }
-        }
-
-        // ---------------------------------------------------------------- mini player
-        if root.has-current: VerticalLayout {
-            padding-left: 8px;
-            padding-right: 8px;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            Rectangle {
-                border-radius: 14px;
-                background: root.has-tint ? root.now-tint : Theme.card;
-                animate background { duration: 400ms; }
-                accessible-role: button;
-                accessible-label: "Apri player";
-                accessible-action-default => { root.show-full = true; }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.show-full = true; }
-                }
-                VerticalLayout {
-                    HorizontalLayout {
-                        padding: 8px;
-                        padding-bottom: 6px;
-                        Cover {
-                            width: 44px;
-                            height: 44px;
-                            source: root.now-cover;
-                        }
-                        Rectangle { width: 10px; }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text {
-                                text: root.now-title;
-                                color: Theme.text;
-                                font-size: 14px;
-                                font-weight: 700;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: root.now-artist;
-                                color: Theme.text.with-alpha(0.72);
-                                font-size: 12px;
-                                overflow: elide;
-                            }
-                        }
-                        // Volume solo sulle finestre larghe (su Android non c'è).
-                        if root.wide: HorizontalLayout {
-                            spacing: 6px;
-                            padding-right: 8px;
-                            VerticalLayout {
-                                alignment: center;
-                                Icon {
-                                    width: 20px;
-                                    height: 20px;
-                                    commands: Icons.volume;
-                                    fill: Theme.text.with-alpha(0.72);
-                                }
-                            }
-                            Bar {
-                                width: 96px;
-                                label: "Volume";
-                                live: true;
-                                thumb: 10px;
-                                active: Theme.text;
-                                inactive: Theme.text.with-alpha(0.22);
-                                value: root.volume;
-                                changed(v) => {
-                                    root.volume = v;
-                                    root.volume-changed(v);
-                                }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                icon: Icons.previous;
-                                label: "Brano precedente";
-                                clicked => { root.prev(); }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            PlayPause {
-                                size: 40px;
-                                playing: root.playing;
-                                loading: root.loading;
-                                clicked => { root.toggle(); }
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                icon: Icons.next;
-                                label: "Brano successivo";
-                                enabled: root.has-next;
-                                clicked => { root.next(); }
-                            }
-                        }
-                    }
-                    // Barra sottile come su Android, ma qui si può cliccare per spostarsi.
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        Bar {
-                            max-height: 10px;
-                            min-height: 10px;
-                            label: "Posizione";
-                            track: 2px;
-                            thumb: 0px;
-                            active: Theme.text;
-                            inactive: Theme.text.with-alpha(0.22);
-                            value: root.progress;
-                            changed(f) => { root.seek(f); }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ---------------------------------------------------------------- barra in basso
-        Rectangle {
-            height: 80px;
-            background: Theme.background;
-            accessible-role: tab-list;
-            HorizontalLayout {
-                NavItem {
-                    icon: Icons.home;
-                    label: "Home";
-                    selected: root.tab == 0;
-                    clicked => { root.tab = 0; }
-                }
-                NavItem {
-                    icon: Icons.search;
-                    label: "Cerca";
-                    selected: root.tab == 1;
-                    clicked => { root.tab = 1; }
-                }
-                NavItem {
-                    icon: Icons.library;
-                    label: "Libreria";
-                    selected: root.tab == 2;
-                    clicked => { root.tab = 2; }
-                }
-                NavItem {
-                    icon: Icons.settings;
-                    label: "Impostazioni";
-                    selected: root.tab == 3;
-                    clicked => {
-                        root.tab = 3;
-                        root.settings-page = 0;
-                    }
-                }
-            }
+    function go-back() {
+        if (MenuState.open) {
+            MenuState.open = false;
+        } else if (StoryState.open) {
+            StoryState.open = false;
+        } else if (DialogState.open) {
+            DialogState.cancelled();
+        } else if (root.show-queue) {
+            root.show-queue = false;
+            root.queue-opened(false);
+        } else if (root.show-full) {
+            root.show-full = false;
+            root.player-opened(false);
+        } else if (root.has-back) {
+            root.back();
         }
     }
 
-    // -------------------------------------------------------------------- player grande
-    if root.show-full: Rectangle {
-        visible: !root.show-queue;
-        background: @linear-gradient(180deg, (root.has-tint ? root.now-tint : Theme.surface) 0%, Theme.background 75%);
-        TouchArea { }
-        // Finestra larga: il contenuto resta in una colonna di al massimo 640 px al centro.
-        VerticalLayout {
-            padding-left: max(24px, (root.width - 640px) / 2);
-            padding-right: max(24px, (root.width - 640px) / 2);
-            padding-bottom: 24px;
-            padding-top: 8px;
-            HorizontalLayout {
-                spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        icon: Icons.chevron-down;
-                        label: "Chiudi player";
-                        clicked => { root.show-full = false; }
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: "In riproduzione da";
-                        color: Theme.text-secondary;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: root.source-label;
-                        color: Theme.text;
-                        font-size: 13px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        overflow: elide;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        icon: Icons.queue;
-                        label: "Coda";
-                        clicked => { root.show-queue = true; }
-                    }
-                }
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.go-back();
+                return accept;
             }
-            Rectangle { height: 24px; }
-            Rectangle {
-                vertical-stretch: 1;
-                Cover {
-                    width: min(parent.width, parent.height);
-                    height: self.width;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    border-radius: 24px;
-                    source: root.now-big-cover;
-                }
+            if (e.text == " " && !DialogState.open && NowPlaying.has-current) {
+                NowPlaying.toggle();
+                return accept;
             }
-            Rectangle { height: 28px; }
-            Text {
-                text: root.now-title;
-                color: Theme.text;
-                font-size: 22px;
-                font-weight: 700;
-                wrap: word-wrap;
-                overflow: elide;
-                max-height: 60px;
-            }
-            Text {
-                text: root.now-artist;
-                color: Theme.text-secondary;
-                font-size: 16px;
-                overflow: elide;
-            }
-            Rectangle { height: 20px; }
-            Bar {
-                label: "Posizione";
-                value: root.progress;
-                changed(f) => { root.seek(f); }
-            }
-            HorizontalLayout {
-                Text {
-                    text: root.position-text;
-                    color: Theme.text-secondary;
-                    font-size: 12px;
-                }
-                Rectangle { horizontal-stretch: 1; }
-                Text {
-                    text: root.duration-text;
-                    color: Theme.text-secondary;
-                    font-size: 12px;
-                }
-            }
-            Rectangle { height: 16px; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 28px;
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        size: 56px;
-                        icon-size: 36px;
-                        icon: Icons.previous;
-                        label: "Brano precedente";
-                        clicked => { root.prev(); }
-                    }
-                }
-                PlayPause {
-                    size: 68px;
-                    filled: true;
-                    playing: root.playing;
-                    loading: root.loading;
-                    clicked => { root.toggle(); }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        size: 56px;
-                        icon-size: 36px;
-                        icon: Icons.next;
-                        label: "Brano successivo";
-                        enabled: root.has-next;
-                        clicked => { root.next(); }
-                    }
-                }
-            }
-            Rectangle { height: 16px; }
-            // Volume: aggiunta per Windows.
-            HorizontalLayout {
-                alignment: center;
-                spacing: 10px;
-                VerticalLayout {
-                    alignment: center;
-                    Icon {
-                        width: 20px;
-                        height: 20px;
-                        commands: Icons.volume;
-                        fill: Theme.text-secondary;
-                    }
-                }
-                Bar {
-                    width: min(280px, root.width - 100px);
-                    label: "Volume";
-                    live: true;
-                    thumb: 12px;
-                    active: Theme.text;
-                    value: root.volume;
-                    changed(v) => {
-                        root.volume = v;
-                        root.volume-changed(v);
-                    }
-                }
-            }
+            reject
         }
-    }
 
-    // -------------------------------------------------------------------- coda
-    if root.show-queue: Rectangle {
-        background: Theme.surface;
-        TouchArea { }
         VerticalLayout {
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-top: 16px;
-                padding-bottom: 8px;
-                spacing: 8px;
+            if root.has-back: HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                height: 56px;
                 IconBtn {
-                    icon: Icons.chevron-down;
-                    label: "Chiudi coda";
-                    clicked => { root.show-queue = false; }
+                    icon: Icons.back;
+                    label: "Indietro";
+                    clicked => { root.back(); }
                 }
                 Text {
-                    text: "Coda";
-                    color: Theme.text;
-                    font-size: 20px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-            }
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-top: 12px;
-                padding-bottom: 6px;
-                Text {
-                    text: "In riproduzione";
-                    color: Theme.text;
-                    font-size: 15px;
-                    font-weight: 700;
-                }
-            }
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 6px;
-                padding-bottom: 6px;
-                Cover {
-                    width: 48px;
-                    height: 48px;
-                    source: root.now-cover;
-                }
-                Rectangle { width: 12px; }
-                VerticalLayout {
-                    alignment: center;
                     horizontal-stretch: 1;
-                    spacing: 2px;
-                    Text {
-                        text: root.now-title;
-                        color: Theme.accent;
-                        font-size: 15px;
-                        overflow: elide;
-                    }
-                    Text {
-                        text: root.now-artist;
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                        overflow: elide;
+                    text: root.back-title;
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                for a[j] in root.back-actions: VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: a.icon;
+                        label: a.title;
+                        tint: a.selected ? Theme.accent : Theme.text;
+                        clicked => { root.back-action(j); }
                     }
                 }
             }
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-top: 12px;
-                padding-bottom: 6px;
-                Text {
-                    text: root.queue.length == 0 ? "Nessun brano dopo questo" : root.queue.length == 1 ? "Prossimi · 1 brano" : "Prossimi · " + root.queue.length + " brani";
-                    color: Theme.text;
-                    font-size: 15px;
-                    font-weight: 700;
+            for b[i] in root.fixed-blocks: VerticalLayout {
+                if i == root.field-at: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: 4px;
+                    padding-bottom: 4px;
+                    Field {
+                        text <=> root.field-text;
+                        placeholder: root.field-placeholder;
+                        icon: Icons.search;
+                        edited(t) => { root.field-edited(t); }
+                        accepted(t) => { root.field-accepted(t); }
+                        cleared => { root.field-cleared(); }
+                    }
+                }
+                BlockView {
+                    block: b;
+                    index: i;
+                    list: "fixed";
                 }
             }
             ListView {
                 vertical-stretch: 1;
-                for q in root.queue: Rectangle {
-                    height: 60px;
-                    background: qta.has-hover ? Theme.hover : transparent;
-                    accessible-role: button;
-                    accessible-label: q.title;
-                    accessible-description: "Riproduci dalla coda";
-                    accessible-action-default => { root.jump(q.index); }
-                    qta := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.jump(q.index); }
-                    }
-                    HorizontalLayout {
-                        padding-left: 16px;
-                        padding-right: 8px;
-                        padding-top: 6px;
-                        padding-bottom: 6px;
-                        Cover {
-                            width: 48px;
-                            height: 48px;
-                            source: q.cover;
-                        }
-                        Rectangle { width: 12px; }
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal-stretch: 1;
-                            spacing: 2px;
-                            Text {
-                                text: q.title;
-                                color: Theme.text;
-                                font-size: 15px;
-                                overflow: elide;
-                            }
-                            Text {
-                                text: q.subtitle;
-                                color: Theme.text-secondary;
-                                font-size: 13px;
-                                overflow: elide;
-                            }
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            IconBtn {
-                                icon: Icons.close;
-                                label: "Togli dalla coda";
-                                tint: Theme.text-secondary;
-                                clicked => { root.remove(q.index, q.id); }
-                            }
-                        }
-                    }
+                content-y <=> root.page-y;
+                for b[i] in root.page-blocks: BlockView {
+                    block: b;
+                    index: i;
+                    list: "page";
                 }
             }
-        }
-    }
-
-    // -------------------------------------------------------------------- menu ⋮
-    if root.menu-row >= 0: Rectangle {
-        TouchArea {
-            clicked => { root.menu-row = -1; }
-        }
-        Rectangle {
-            width: 220px;
-            height: 48px;
-            x: max(8px, root.menu-x + 48px - self.width);
-            y: root.menu-y + 48px + self.height > root.height - 8px ? root.menu-y - self.height : root.menu-y + 48px;
-            border-radius: 12px;
-            background: Theme.elevated;
-            drop-shadow-blur: 8px;
-            drop-shadow-color: #00000080;
-            accessible-role: button;
-            accessible-label: "Aggiungi in coda";
-            accessible-action-default => {
-                root.add(root.menu-row);
-                root.menu-row = -1;
-            }
-            mta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.add(root.menu-row);
-                    root.menu-row = -1;
+            if NowPlaying.has-current: MiniPlayer {
+                open => {
+                    root.show-full = true;
+                    root.player-opened(true);
                 }
             }
             Rectangle {
-                border-radius: 12px;
-                background: mta.has-hover ? Theme.hover : transparent;
-            }
-            HorizontalLayout {
-                padding-left: 12px;
-                spacing: 12px;
-                VerticalLayout {
-                    alignment: center;
-                    Icon {
-                        width: 24px;
-                        height: 24px;
-                        commands: Icons.queue;
+                height: 80px;
+                background: Theme.background;
+                HorizontalLayout {
+                    NavItem {
+                        icon: Icons.home;
+                        label: "Home";
+                        selected: root.tab == 0;
+                        clicked => { root.tab-clicked(0); }
                     }
-                }
-                Text {
-                    text: "Aggiungi in coda";
-                    color: Theme.text;
-                    font-size: 15px;
-                    vertical-alignment: center;
+                    NavItem {
+                        icon: Icons.search;
+                        label: "Cerca";
+                        selected: root.tab == 1;
+                        clicked => { root.tab-clicked(1); }
+                    }
+                    NavItem {
+                        icon: Icons.library;
+                        label: "Libreria";
+                        selected: root.tab == 2;
+                        clicked => { root.tab-clicked(2); }
+                    }
+                    NavItem {
+                        icon: Icons.settings;
+                        label: "Impostazioni";
+                        selected: root.tab == 3;
+                        clicked => { root.tab-clicked(3); }
+                    }
                 }
             }
         }
-    }
 
-    // -------------------------------------------------------------------- avviso (snackbar)
-    if root.toast != "": Rectangle {
-        x: 16px;
-        width: root.width - 32px;
-        height: 48px;
-        y: root.show-full || root.show-queue ? root.height - 24px - self.height : root.height - 80px - root.mini-height - 8px - self.height;
-        border-radius: 8px;
-        background: Theme.elevated;
-        drop-shadow-blur: 8px;
-        drop-shadow-color: #00000080;
-        HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            Text {
-                text: root.toast;
-                color: Theme.text;
+        if root.show-full: FullPlayer {
+            width: root.width;
+            height: root.height;
+            close => {
+                root.show-full = false;
+                root.player-opened(false);
+            }
+            show-queue => {
+                root.show-queue = true;
+                root.queue-opened(true);
+            }
+        }
+
+        if root.show-queue: Rectangle {
+            width: root.width;
+            height: root.height;
+            background: Theme.background;
+            TouchArea { }
+            VerticalLayout {
+                HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 16px;
+                    height: 56px;
+                    IconBtn {
+                        icon: Icons.arrow-down;
+                        label: "Chiudi la coda";
+                        icon-size: 30px;
+                        clicked => {
+                            root.show-queue = false;
+                            root.queue-opened(false);
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: "Coda";
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    content-y <=> root.queue-y;
+                    for b[i] in root.queue-blocks: BlockView {
+                        block: b;
+                        index: i;
+                        list: "queue";
+                    }
+                }
+            }
+        }
+
+        if DialogState.open: DialogOverlay {
+            width: root.width;
+            height: root.height;
+        }
+
+        if StoryState.open && StoryState.cards.length > 0: StoryOverlay {
+            width: root.width;
+            height: root.height;
+        }
+
+        if MenuState.open: MenuOverlay {
+            width: root.width;
+            height: root.height;
+        }
+
+        if ToastState.text != "": Rectangle {
+            x: 16px;
+            y: ToastState.top ? 72px : root.height - 150px - self.height / 2;
+            width: root.width - 32px;
+            height: tt.preferred-height + 28px;
+            border-radius: 8px;
+            background: #323232;
+            drop-shadow-blur: 8px;
+            drop-shadow-color: #00000080;
+            accessible-role: text;
+            accessible-label: ToastState.text;
+            tt := Text {
+                x: 16px;
+                width: parent.width - 32px;
+                height: parent.height;
+                text: ToastState.text;
+                color: #FFFFFF;
                 font-size: 14px;
                 vertical-alignment: center;
-                overflow: elide;
+                wrap: word-wrap;
             }
         }
     }

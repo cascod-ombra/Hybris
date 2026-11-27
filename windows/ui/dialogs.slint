@@ -1,0 +1,404 @@
+// Menu contestuale, finestra di dialogo generica (nuova playlist, aggiungi a playlist, importa,
+// tag, brani saltati, conferme, aggiungi brani, link di artisti e album) e storia del Wrapped.
+// Il contenuto lo decide Rust; le liste dentro la finestra sono blocchi (lista "dialog").
+
+import { ListView } from "std-widgets.slint";
+import { Theme, Icons } from "theme.slint";
+import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field } from "components.slint";
+import { Block, Card, BlockView } from "blocks.slint";
+
+export global MenuState {
+    in-out property <bool> open;
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <[string]> items;
+    callback picked(int);
+}
+
+export global DialogState {
+    in-out property <bool> open;
+    // 0 finestra al centro, 1 schermo intero (aggiungi brani), 2 pannello in basso (link)
+    in-out property <int> style;
+    in-out property <string> title;
+    in-out property <string> body;
+    in-out property <bool> has-input;
+    in-out property <string> placeholder;
+    in-out property <string> text;
+    in-out property <string> error;
+    in-out property <string> progress;
+    in-out property <bool> busy;
+    in-out property <[Block]> blocks;
+    in-out property <string> confirm;
+    in-out property <bool> confirm-enabled: true;
+    in-out property <bool> danger;
+    in-out property <string> cancel: "Annulla";
+    in-out property <int> focus-serial;
+    callback edited(string);
+    callback accepted(string);
+    callback confirmed();
+    callback cancelled();
+}
+
+export struct StoryCard {
+    label: string,
+    big: string,
+    title: string,
+    subtitle: string,
+    color1: color,
+    color2: color,
+    cover: image,
+    cover-url: string,
+    lines: [Card],
+}
+
+export global StoryState {
+    in-out property <bool> open;
+    in-out property <[StoryCard]> cards;
+    in-out property <int> index;
+    callback action(int);
+}
+
+export global ToastState {
+    in-out property <string> text;
+    in-out property <bool> top;
+}
+
+export component MenuOverlay inherits Rectangle {
+    property <length> menu-w: 260px;
+    property <length> menu-h: MenuState.items.length * 48px + 16px;
+    TouchArea {
+        clicked => { MenuState.open = false; }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                MenuState.open = false;
+            }
+        }
+    }
+    Rectangle {
+        x: clamp(MenuState.x - root.menu-w + 24px, 8px, root.width - root.menu-w - 8px);
+        y: MenuState.y + root.menu-h + 8px > root.height ? max(8px, MenuState.y - root.menu-h) : MenuState.y;
+        width: root.menu-w;
+        height: root.menu-h;
+        border-radius: 12px;
+        background: Theme.elevated;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000099;
+        accessible-role: list;
+        TouchArea { }
+        VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            for it[i] in MenuState.items: Rectangle {
+                height: 48px;
+                background: mta.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: it;
+                accessible-action-default => {
+                    MenuState.open = false;
+                    MenuState.picked(i);
+                }
+                Text {
+                    x: 16px;
+                    width: parent.width - 32px;
+                    height: parent.height;
+                    text: it;
+                    color: Theme.text;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                mta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        MenuState.open = false;
+                        MenuState.picked(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DialogOverlay inherits Rectangle {
+    property <length> box-w: DialogState.style == 1 ? root.width : min(root.width - 32px, 480px);
+    property <length> list-max: DialogState.style == 1 ? root.height : root.height * 0.55;
+    background: DialogState.style == 1 ? Theme.background : #000000AA;
+    TouchArea {
+        clicked => {
+            if (DialogState.style == 2) {
+                DialogState.cancelled();
+            }
+        }
+    }
+    box := Rectangle {
+        x: (root.width - root.box-w) / 2;
+        y: DialogState.style == 1 ? 0 : DialogState.style == 2 ? root.height - self.height : (root.height - self.height) / 2;
+        width: root.box-w;
+        height: DialogState.style == 1 ? root.height : min(root.height - 32px, col.preferred-height);
+        border-radius: DialogState.style == 1 ? 0 : DialogState.style == 2 ? 30px : 28px;
+        background: DialogState.style == 2 ? Theme.elevated.with-alpha(0.97) : DialogState.style == 1 ? Theme.background : Theme.elevated;
+        clip: true;
+        accessible-role: groupbox;
+        accessible-label: DialogState.title;
+        TouchArea { }
+        col := VerticalLayout {
+            padding-top: DialogState.style == 1 ? 8px : 24px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            if DialogState.style == 1: HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 16px;
+                IconBtn {
+                    icon: Icons.back;
+                    label: "Chiudi";
+                    clicked => { DialogState.cancelled(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: DialogState.title;
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                if DialogState.confirm != "": VerticalLayout {
+                    alignment: center;
+                    TextBtn {
+                        text: DialogState.confirm;
+                        enabled: DialogState.confirm-enabled;
+                        clicked => { DialogState.confirmed(); }
+                    }
+                }
+            }
+            if DialogState.style != 1 && DialogState.title != "": HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                Text {
+                text: DialogState.title;
+                color: Theme.text;
+                font-size: 22px;
+                font-weight: 600;
+                wrap: word-wrap;
+                }
+            }
+            if DialogState.body != "": HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                Text {
+                text: DialogState.body;
+                color: Theme.text-secondary;
+                font-size: 14px;
+                wrap: word-wrap;
+                }
+            }
+            if DialogState.has-input: VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 4px;
+                field := Field {
+                    text <=> DialogState.text;
+                    placeholder: DialogState.placeholder;
+                    icon: DialogState.style == 1 ? Icons.search : "";
+                    radius: DialogState.style == 1 ? 24px : 8px;
+                    error: DialogState.error;
+                    init => { self.focus-field(); }
+                    edited(t) => { DialogState.edited(t); }
+                    accepted(t) => { DialogState.accepted(t); }
+                }
+                if DialogState.error != "": Text {
+                    text: DialogState.error;
+                    color: Theme.exclude;
+                    font-size: 12px;
+                }
+            }
+            if DialogState.progress != "" || DialogState.busy: HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                spacing: 12px;
+                if DialogState.busy: Spinner {
+                    width: 22px;
+                    height: 22px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: DialogState.progress;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            if DialogState.blocks.length > 0: ListView {
+                vertical-stretch: 1;
+                min-height: min(root.list-max, DialogState.blocks.length * 72px);
+                for b[i] in DialogState.blocks: BlockView {
+                    block: b;
+                    index: i;
+                    list: "dialog";
+                }
+            }
+            if DialogState.style != 1: HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                alignment: end;
+                spacing: 4px;
+                if DialogState.cancel != "": TextBtn {
+                    text: DialogState.cancel;
+                    clicked => { DialogState.cancelled(); }
+                }
+                if DialogState.confirm != "": TextBtn {
+                    text: DialogState.confirm;
+                    tint: DialogState.danger ? Theme.exclude : Theme.accent;
+                    enabled: DialogState.confirm-enabled;
+                    clicked => { DialogState.confirmed(); }
+                }
+            }
+        }
+    }
+}
+
+// Storia del Wrapped: schede a tutto schermo, 6 secondi l'una; clic a sinistra/destra per spostarsi.
+export component StoryOverlay inherits Rectangle {
+    property <StoryCard> card: StoryState.cards[StoryState.index];
+    property <int> n: StoryState.cards.length;
+    property <bool> last: StoryState.index >= root.n - 1;
+    background: @linear-gradient(180deg, root.card.color1 0%, root.card.color2 100%);
+    Timer {
+        interval: 6s;
+        running: StoryState.open && !root.last;
+        triggered => { StoryState.index = min(StoryState.index + 1, root.n - 1); }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if (self.mouse-x < root.width / 3) {
+                StoryState.index = max(0, StoryState.index - 1);
+            } else if (!root.last) {
+                StoryState.index = StoryState.index + 1;
+            }
+        }
+    }
+    // Avanzamento in alto
+    for c[i] in StoryState.cards: Rectangle {
+        x: 12px + i * (root.width - 24px) / root.n;
+        y: 12px;
+        width: (root.width - 24px) / root.n - 4px;
+        height: 3px;
+        border-radius: 2px;
+        background: i <= StoryState.index ? #FFFFFF : #FFFFFF55;
+    }
+    IconBtn {
+        x: root.width - 56px;
+        y: 24px;
+        icon: Icons.close;
+        label: "Chiudi";
+        tint: #FFFFFF;
+        clicked => { StoryState.open = false; }
+    }
+    VerticalLayout {
+        x: 28px;
+        y: 88px;
+        width: root.width - 56px;
+        height: root.height - 88px - 120px;
+        spacing: 14px;
+        alignment: center;
+        Text {
+            text: root.card.label;
+            color: #FFFFFFCC;
+            font-size: 18px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        if root.card.cover-url != "" || root.card.cover.width > 0: HorizontalLayout {
+            alignment: start;
+            Cover {
+                width: min(220px, root.width * 0.5);
+                height: self.width;
+                border-radius: 16px;
+                source: root.card.cover;
+                url: root.card.cover-url;
+                size-hint: 544;
+            }
+        }
+        if root.card.big != "": Text {
+            text: root.card.big;
+            color: #FFFFFF;
+            font-size: 72px;
+            font-weight: 900;
+            wrap: word-wrap;
+        }
+        if root.card.title != "": Text {
+            text: root.card.title;
+            color: #FFFFFF;
+            font-size: 30px;
+            font-weight: 800;
+            wrap: word-wrap;
+        }
+        if root.card.subtitle != "": Text {
+            text: root.card.subtitle;
+            color: #FFFFFFCC;
+            font-size: 17px;
+            wrap: word-wrap;
+        }
+        for l[i] in root.card.lines: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                width: 28px;
+                text: i + 1;
+                color: #FFFFFF;
+                font-size: 20px;
+                font-weight: 800;
+                vertical-alignment: center;
+            }
+            if l.cover-url != "": Cover {
+                width: 44px;
+                height: 44px;
+                border-radius: l.round ? 22px : 6px;
+                source: l.cover;
+                url: l.cover-url;
+                person: l.round;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    text: l.title;
+                    color: #FFFFFF;
+                    font-size: 17px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                if l.subtitle != "": Text {
+                    text: l.subtitle;
+                    color: #FFFFFFAA;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+    if root.last: HorizontalLayout {
+        y: root.height - 96px;
+        height: 56px;
+        alignment: center;
+        spacing: 12px;
+        Pill {
+            text: "Riproduci";
+            icon: Icons.play;
+            style: 0;
+            clicked => { StoryState.action(0); }
+        }
+        Pill {
+            text: "Salva";
+            icon: Icons.playlist-add;
+            style: 2;
+            clicked => { StoryState.action(1); }
+        }
+        Pill {
+            text: "Condividi";
+            icon: Icons.share;
+            style: 2;
+            clicked => { StoryState.action(2); }
+        }
+    }
+}

@@ -10,6 +10,8 @@ use image::{DynamicImage, RgbaImage};
 
 /// Lato in pixel delle copertine delle righe (52 px di riga, il doppio per gli schermi HiDPI).
 pub const SMALL: u32 = 128;
+/// Lato delle copertine delle schede (156 px, scende a 256 per restare leggeri).
+pub const MEDIUM: u32 = 256;
 /// Lato della copertina del player grande.
 pub const BIG: u32 = 544;
 

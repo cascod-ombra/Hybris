@@ -1,0 +1,594 @@
+//! Finestra Slint con le schermate dell'app Android (Home, Cerca, Libreria, Impostazioni, pagine di
+//! artisti, album e playlist, statistiche, player, coda, testi). Lo stato vive nel thread
+//! dell'interfaccia (`APP`); la rete gira su thread separati e torna qui con `spawn`.
+
+mod actions;
+mod model;
+mod nowplaying;
+mod pages;
+
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::audio::{Cmd, Player};
+use crate::config::{CONFIG_URL, ConfigRepository};
+use crate::covers::{self, Loader};
+use crate::diag;
+use crate::extractor::Extractor;
+use crate::innertube::InnerTube;
+use crate::library::Library;
+use crate::releases::ReleaseStore;
+use crate::settings::Settings;
+use crate::stats::Period;
+use crate::tags::TagFilter;
+use crate::theme::{self, Rgb};
+use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, BrowseRef, PlaylistPage, SearchFilter, YtMusic};
+
+use model::List;
+
+slint::include_modules!();
+
+pub(crate) fn mmss(ms: u64) -> String {
+    let s = ms / 1000;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
+/// Data (UTC) di un istante Unix, senza librerie: algoritmo "civil from days" di H. Hinnant.
+pub(crate) fn date_utc(unix: i64) -> String {
+    let z = unix.div_euclid(86_400) + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{d:02}/{m:02}/{y}")
+}
+
+/// Errore di rete in parole semplici (come friendlyError su Android).
+pub(crate) fn friendly(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("dns") || l.contains("resolve") || l.contains("connection refused") || l.contains("unreachable") || l.contains("no such host") {
+        "nessuna connessione a Internet".into()
+    } else if l.contains("timed out") || l.contains("timeout") {
+        "la rete è troppo lenta, riprova".into()
+    } else if l.contains("429") || l.contains("captcha") || l.contains("bot") {
+        "YouTube ha chiesto una verifica (troppe richieste): riprova più tardi".into()
+    } else {
+        e.to_string()
+    }
+}
+
+pub(crate) enum Load<T> {
+    Loading,
+    Failed(String),
+    Ready(T),
+}
+
+pub(crate) struct ArtistView {
+    pub id: String,
+    pub name: String,
+    pub load: Load<ArtistPage>,
+    /// "Mostra tutto" dei popolari: la playlist di tutti i brani.
+    pub all: Option<Load<Vec<crate::queue::Track>>>,
+    pub show_all: bool,
+    pub singles: bool,
+}
+
+pub(crate) struct LocalView {
+    pub uid: String,
+    pub searching: bool,
+    pub query: String,
+    pub filter: TagFilter,
+    pub tags_open: bool,
+    pub selection: Option<BTreeSet<String>>,
+    pub edit: bool,
+    pub undo: Option<(String, Vec<(usize, String)>)>,
+    /// Album e date in arrivo per l'ordinamento: (fatti, totale).
+    pub meta: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SettingsPage {
+    Quality,
+    Appearance,
+    Privacy,
+    Backup,
+    Info,
+}
+
+pub(crate) enum Page {
+    Artist(ArtistView),
+    Album { id: String, title: String, load: Load<AlbumPage> },
+    YtList { id: String, title: String, load: Load<PlaylistPage> },
+    Local(LocalView),
+    Disco { title: String, rf: BrowseRef, load: Load<Vec<AlbumItem>> },
+    Stats { period: Period, offset: i32 },
+    Settings(SettingsPage),
+}
+
+pub(crate) enum SearchState {
+    Idle,
+    Loading,
+    Failed(String),
+    Ready(pages::SearchResult),
+}
+
+pub(crate) struct SearchView {
+    pub query: String,
+    pub filter: SearchFilter,
+    pub seq: u64,
+    pub state: SearchState,
+}
+
+pub(crate) struct LibraryView {
+    pub section: usize,
+    pub filter: TagFilter,
+    pub tags_open: bool,
+}
+
+/// Quello che serve ai thread di rete.
+pub(crate) struct Net {
+    pub http: ureq::Agent,
+    pub ex: Arc<Extractor>,
+}
+
+impl Net {
+    pub fn yt(&self) -> YtMusic<'_> {
+        YtMusic { it: &self.ex.it }
+    }
+}
+
+pub(crate) struct App {
+    pub ui: AppWindow,
+    pub net: Arc<Net>,
+    pub repo: Arc<ConfigRepository>,
+    pub player: Player,
+    pub lib: Library,
+    pub rel: ReleaseStore,
+    pub settings: Settings,
+    pub tab: usize,
+    pub tab_y: [f32; 4],
+    /// Pagine aperte sopra la scheda, con la posizione di scorrimento di quella sotto.
+    pub stack: Vec<(Page, f32)>,
+    pub search: SearchView,
+    pub libv: LibraryView,
+    pub page: List,
+    pub fixed: List,
+    pub dialog_list: List,
+    pub queue_list: List,
+    pub menu: Vec<actions::MenuItem>,
+    pub dialog: Option<actions::Dialog>,
+    pub toast: Option<(String, Instant)>,
+    /// Playlist di YouTube già caricate (Tendenze, pagine aperte).
+    pub yt_lists: HashMap<String, PlaylistPage>,
+    pub trend_loading: bool,
+    pub releases_checking: bool,
+    pub now: nowplaying::NowState,
+}
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Esegue `f` sullo stato dell'app; se è già in uso (chiamata annidata) riprova subito dopo.
+pub(crate) fn with_app(f: impl FnOnce(&mut App) + 'static) {
+    let pending = APP.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut g) => {
+            if let Some(app) = g.as_mut() {
+                f(app);
+            }
+            None
+        }
+        Err(_) => Some(f),
+    });
+    if let Some(f) = pending {
+        slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
+    }
+}
+
+/// Lavoro di rete in un thread; `done` torna nel thread dell'interfaccia e poi si ridisegna.
+pub(crate) fn spawn<T: Send + 'static>(net: &Arc<Net>, work: impl FnOnce(&Net) -> T + Send + 'static, done: impl FnOnce(&mut App, T) + Send + 'static) {
+    let net = net.clone();
+    std::thread::spawn(move || {
+        let out = work(&net);
+        let _ = slint::invoke_from_event_loop(move || {
+            with_app(move |app| {
+                done(app, out);
+                app.render();
+            })
+        });
+    });
+}
+
+fn color(c: Rgb) -> slint::Color {
+    slint::Color::from_rgb_u8(c.0, c.1, c.2)
+}
+
+pub(crate) fn apply_theme(ui: &AppWindow, key: &str) {
+    let p = theme::palette(key);
+    let t = ui.global::<Theme>();
+    t.set_background(color(p.background));
+    t.set_surface(color(p.dark_surface));
+    t.set_card(color(p.card_surface));
+    t.set_elevated(color(p.elevated_surface));
+    t.set_accent(color(p.accent));
+    t.set_on_accent(color(p.on_accent));
+    t.set_accent_light(color(p.accent_light));
+    t.set_accent_deep(color(p.accent_deep));
+    t.set_text_secondary(color(p.text_secondary));
+    t.set_outline(color(p.outline));
+    t.set_cta1(color(p.cta[0]));
+    t.set_cta2(color(p.cta[1]));
+    t.set_cta_ink(color(p.cta_ink));
+    t.set_story1(color(p.story[0]));
+    t.set_story2(color(p.story[1]));
+}
+
+impl App {
+    pub fn toast(&mut self, msg: impl Into<String>) {
+        let msg = msg.into();
+        diag::log(format!("UI: avviso \"{msg}\""));
+        self.toast = Some((msg, Instant::now()));
+        self.show_toast();
+    }
+
+    pub fn show_toast(&self) {
+        let ts = self.ui.global::<ToastState>();
+        match &self.toast {
+            Some((m, at)) if at.elapsed() < Duration::from_secs(3) => {
+                ts.set_text(m.as_str().into());
+                ts.set_top(self.ui.get_show_full());
+            }
+            _ => ts.set_text(SharedString::new()),
+        }
+    }
+
+    fn save_y(&mut self) {
+        let y = -self.ui.get_page_y();
+        match self.stack.last_mut() {
+            Some(_) => {
+                // La posizione della pagina in cima si salva quando se ne apre un'altra sopra.
+            }
+            None => self.tab_y[self.tab] = y,
+        }
+    }
+
+    /// Apre una pagina sopra quella attuale.
+    pub fn open(&mut self, p: Page) {
+        let y = -self.ui.get_page_y();
+        if self.stack.is_empty() {
+            self.tab_y[self.tab] = y;
+        }
+        self.stack.push((p, y));
+        self.close_overlays();
+        self.render_scrolled(0.0);
+        self.load_top();
+    }
+
+    fn close_overlays(&mut self) {
+        if self.ui.get_show_queue() {
+            self.ui.set_show_queue(false);
+        }
+        if self.ui.get_show_full() {
+            self.ui.set_show_full(false);
+        }
+        self.ui.global::<MenuState>().set_open(false);
+    }
+
+    pub fn back(&mut self) {
+        if let Some((_, y)) = self.stack.pop() {
+            self.render_scrolled(y);
+        }
+    }
+
+    pub fn set_tab(&mut self, t: usize) {
+        if t == self.tab && self.stack.is_empty() {
+            // Seconda pressione sulla scheda: torna in cima.
+            self.render_scrolled(0.0);
+            return;
+        }
+        self.save_y();
+        self.stack.clear();
+        self.tab = t;
+        self.ui.set_tab(t as i32);
+        let y = self.tab_y[t];
+        self.render_scrolled(y);
+        if t == 0 {
+            self.home_loads();
+        }
+    }
+
+    fn render_scrolled(&mut self, y: f32) {
+        self.page.clear();
+        self.fixed.clear();
+        self.render();
+        self.ui.set_page_y(-y);
+    }
+
+    /// Rifà la pagina mostrata (solo le righe cambiate arrivano a Slint).
+    pub fn render(&mut self) {
+        let built = self.build();
+        let ui = self.ui.clone_strong();
+        self.ui.set_has_back(!self.stack.is_empty());
+        self.ui.set_back_title(built.back_title.as_str().into());
+        let icons = self.ui.global::<Icons>();
+        let actions: Vec<Card> = built.back_actions.iter().map(|c| model::to_card(c, &icons, covers::SMALL)).collect();
+        self.ui.set_back_actions(ModelRc::new(VecModel::from(actions)));
+        self.ui.set_field_at(built.field_at);
+        self.ui.set_field_placeholder(built.placeholder.as_str().into());
+        self.fixed.sync(built.fixed, built.fixed_acts, &ui);
+        self.page.sync(built.blocks, built.acts, &ui);
+    }
+
+    /// Carica quello che serve alla pagina in cima appena aperta.
+    fn load_top(&mut self) {
+        let net = self.net.clone();
+        let Some((top, _)) = self.stack.last() else { return };
+        match top {
+            Page::Artist(a) => {
+                let id = a.id.clone();
+                spawn(&net, move |n| n.yt().artist(&id).map_err(|e| e.to_string()), {
+                    let id = a.id.clone();
+                    move |app, r: Result<ArtistPage, String>| {
+                        for (p, _) in app.stack.iter_mut() {
+                            if let Page::Artist(v) = p {
+                                if v.id == id {
+                                    v.load = match r.clone() {
+                                        Ok(pg) => {
+                                            v.name = pg.name.clone();
+                                            Load::Ready(pg)
+                                        }
+                                        Err(e) => Load::Failed(friendly(&e)),
+                                    };
+                                }
+                            }
+                        }
+                    }
+                });
+                let id = a.id.clone();
+                self.check_artist_releases(id);
+            }
+            Page::Album { id, .. } => {
+                let id = id.clone();
+                let id2 = id.clone();
+                spawn(&net, move |n| n.yt().album(&id).map_err(|e| e.to_string()), move |app, r| {
+                    for (p, _) in app.stack.iter_mut() {
+                        if let Page::Album { id, load, title } = p {
+                            if *id == id2 {
+                                *load = match r.clone() {
+                                    Ok(pg) => {
+                                        *title = pg.title.clone();
+                                        Load::Ready(pg)
+                                    }
+                                    Err(e) => Load::Failed(friendly(&e)),
+                                };
+                            }
+                        }
+                    }
+                });
+            }
+            Page::YtList { id, .. } => {
+                let id = id.clone();
+                if let Some(pg) = self.yt_lists.get(&id).cloned() {
+                    if let Some((Page::YtList { load, .. }, _)) = self.stack.last_mut() {
+                        *load = Load::Ready(pg);
+                    }
+                    self.render();
+                    return;
+                }
+                let id2 = id.clone();
+                spawn(&net, move |n| n.yt().playlist(&id, None, 500, |_, _| {}).map_err(|e| e.to_string()), move |app, r| {
+                    if let Ok(pg) = &r {
+                        app.yt_lists.insert(id2.clone(), pg.clone());
+                    }
+                    for (p, _) in app.stack.iter_mut() {
+                        if let Page::YtList { id, load, .. } = p {
+                            if *id == id2 {
+                                *load = match r.clone() {
+                                    Ok(pg) => Load::Ready(pg),
+                                    Err(e) => Load::Failed(friendly(&e)),
+                                };
+                            }
+                        }
+                    }
+                });
+            }
+            Page::Disco { rf, .. } => {
+                let rf = rf.clone();
+                let key = rf.browse_id.clone();
+                spawn(&net, move |n| n.yt().discography(&rf).map_err(|e| e.to_string()), move |app, r| {
+                    for (p, _) in app.stack.iter_mut() {
+                        if let Page::Disco { rf, load, .. } = p {
+                            if rf.browse_id == key {
+                                *load = match r.clone() {
+                                    Ok(v) => Load::Ready(v),
+                                    Err(e) => Load::Failed(friendly(&e)),
+                                };
+                            }
+                        }
+                    }
+                });
+            }
+            Page::Local(v) => {
+                let uid = v.uid.clone();
+                self.fetch_meta_if_needed(&uid);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn retry_top(&mut self) {
+        if let Some((p, _)) = self.stack.last_mut() {
+            match p {
+                Page::Artist(a) => a.load = Load::Loading,
+                Page::Album { load, .. } => *load = Load::Loading,
+                Page::YtList { load, .. } => *load = Load::Loading,
+                Page::Disco { load, .. } => *load = Load::Loading,
+                _ => {}
+            }
+        }
+        self.render();
+        self.load_top();
+    }
+
+    /// Copertina arrivata: righe, player e storia del Wrapped che la usano.
+    fn cover_arrived(&mut self, done: covers::Loaded) {
+        let (url, size, entry) = model::store(done);
+        let ui = self.ui.clone_strong();
+        self.page.cover_arrived(&url, &ui);
+        self.fixed.cover_arrived(&url, &ui);
+        self.dialog_list.cover_arrived(&url, &ui);
+        self.queue_list.cover_arrived(&url, &ui);
+        self.now_cover_arrived(&url, size, &entry);
+        self.story_cover_arrived(&url);
+    }
+}
+
+pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::PlatformError> {
+    {
+        let (repo, http) = (repo.clone(), http.clone());
+        std::thread::spawn(move || {
+            repo.refresh(&http, CONFIG_URL);
+        });
+    }
+    let settings = Settings::load_from(&Settings::path());
+    let ex = Arc::new(Extractor::new(InnerTube::new(http.clone(), repo.clone())));
+    let player = Player::new(ex.clone(), settings.quality());
+    player.send(Cmd::Volume(settings.volume));
+    let ui = AppWindow::new()?;
+    apply_theme(&ui, &settings.theme);
+    if let Some(area) = crate::win::work_area() {
+        let (x, y, w, h) = crate::win::initial_geometry(area, ui.window().scale_factor());
+        ui.window().set_position(slint::PhysicalPosition::new(x, y));
+        ui.window().set_size(slint::PhysicalSize::new(w as u32, h as u32));
+    }
+    let dir = diag::data_dir();
+    let mut app = App {
+        ui: ui.clone_strong(),
+        net: Arc::new(Net { http: http.clone(), ex }),
+        repo,
+        player,
+        lib: Library::open(&dir),
+        rel: ReleaseStore::open(&dir),
+        settings,
+        tab: 0,
+        tab_y: [0.0; 4],
+        stack: Vec::new(),
+        search: SearchView { query: String::new(), filter: SearchFilter::All, seq: 0, state: SearchState::Idle },
+        libv: LibraryView { section: 0, filter: TagFilter::default(), tags_open: false },
+        page: List::new(),
+        fixed: List::new(),
+        dialog_list: List::new(),
+        queue_list: List::new(),
+        menu: Vec::new(),
+        dialog: None,
+        toast: None,
+        yt_lists: HashMap::new(),
+        trend_loading: false,
+        releases_checking: false,
+        now: nowplaying::NowState::new(),
+    };
+    ui.set_page_blocks(app.page.rc());
+    ui.set_fixed_blocks(app.fixed.rc());
+    ui.set_queue_blocks(app.queue_list.rc());
+    ui.global::<DialogState>().set_blocks(app.dialog_list.rc());
+    app.now.attach(&ui);
+    if let Some(e) = app.lib.save_error.clone() {
+        app.toast(e);
+    }
+    {
+        let weak = ui.as_weak();
+        let loader = Loader::new(http, move |done| {
+            let _ = weak.upgrade_in_event_loop(move |_| with_app(move |app| app.cover_arrived(done)));
+        });
+        model::set_loader(loader);
+    }
+    APP.with(|cell| *cell.borrow_mut() = Some(app));
+    wire(&ui);
+    with_app(|app| {
+        app.render();
+        app.home_loads();
+    });
+    // Tasti multimediali della tastiera (anche a finestra in secondo piano).
+    crate::win::media_keys(|k| {
+        let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.media_key(k)));
+    });
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), || with_app(|app| app.tick()));
+    if let Some(q) = std::env::var_os("HYBRIS_DEMO") {
+        let q = q.to_string_lossy().to_string();
+        with_app(move |app| app.demo(q));
+    }
+    let res = ui.run();
+    with_app(|app| app.shutdown());
+    res
+}
+
+/// Collega i callback di Slint allo stato.
+fn wire(ui: &AppWindow) {
+    ui.on_tab_clicked(|t| with_app(move |app| app.set_tab(t as usize)));
+    ui.on_back(|| with_app(|app| app.back()));
+    ui.on_back_action(|i| with_app(move |app| app.back_action(i as usize)));
+    ui.on_field_edited(|t| with_app(move |app| app.field_edited(t.to_string())));
+    ui.on_field_accepted(|t| with_app(move |app| app.field_accepted(t.to_string())));
+    ui.on_field_cleared(|| with_app(|app| app.field_edited(String::new())));
+    ui.on_player_opened(|open| {
+        with_app(move |app| {
+            if open {
+                app.close_menu();
+            }
+            app.lyrics_visibility_changed();
+            app.show_toast();
+        })
+    });
+    ui.on_queue_opened(|_| with_app(|app| app.render_queue(true)));
+    let b = ui.global::<Bridge>();
+    b.on_act(|list, kind, block, sub| with_app(move |app| app.on_act(&list, &kind, block.max(0) as usize, sub)));
+    b.on_menu(|list, kind, block, sub, x, y| with_app(move |app| app.on_menu(&list, &kind, block.max(0) as usize, sub, x, y)));
+    b.on_need_cover(|url, size| {
+        model::request(&url, size.max(1) as u32, false);
+    });
+    ui.global::<MenuState>().on_picked(|i| with_app(move |app| app.menu_picked(i.max(0) as usize)));
+    let d = ui.global::<DialogState>();
+    d.on_edited(|t| with_app(move |app| app.dialog_edited(t.to_string())));
+    d.on_accepted(|t| with_app(move |app| app.dialog_accepted(t.to_string())));
+    d.on_confirmed(|| with_app(|app| app.dialog_confirmed()));
+    d.on_cancelled(|| with_app(|app| app.close_dialog()));
+    ui.global::<StoryState>().on_action(|i| with_app(move |app| app.story_action(i)));
+    nowplaying::wire(ui);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_utc_matches_known_days() {
+        assert_eq!(date_utc(0), "01/01/1970");
+        assert_eq!(date_utc(951_782_400), "29/02/2000");
+        assert_eq!(date_utc(1_795_702_113), "26/11/2026");
+        assert_eq!(date_utc(-1), "31/12/1969");
+    }
+
+    #[test]
+    fn mmss_formats_minutes_and_hours() {
+        assert_eq!(mmss(0), "0:00");
+        assert_eq!(mmss(228_999), "3:48");
+        assert_eq!(mmss(3_600_000), "1:00:00");
+    }
+
+    #[test]
+    fn friendly_errors() {
+        assert_eq!(friendly("io: Connection timed out"), "la rete è troppo lenta, riprova");
+        assert_eq!(friendly("dns failed: no such host"), "nessuna connessione a Internet");
+        assert_eq!(friendly("HTTP 429"), "YouTube ha chiesto una verifica (troppe richieste): riprova più tardi");
+        assert_eq!(friendly("altro"), "altro");
+    }
+}

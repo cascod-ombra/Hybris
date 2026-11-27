@@ -1,0 +1,654 @@
+//! Brano in ascolto: mini player, player grande, coda, testi (LRCLIB), conteggio degli ascolti e
+//! shuffle intelligente (porta di MainViewModel.kt). Lo stato del player si legge ogni 200 ms.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::Instant;
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use super::model::{self, CoverEntry, B};
+use super::pages::{track_block, Act, Origin, TrackAct};
+use super::{friendly, mmss, spawn, with_app, App, AppWindow, BlockKind as K, LyricLine, NowPlaying};
+use crate::audio::{Cmd, PlayState, QueueView, Repeat, ShuffleMode};
+use crate::covers;
+use crate::diag;
+use crate::library::count_label;
+use crate::lyrics::{self, LrcLine, LyricsResult};
+use crate::queue::{self, Track};
+use crate::smart;
+use crate::stats;
+use crate::timeutil::now_ms;
+use crate::tracker::{Now, Reason, Tracker};
+use crate::win::MediaKey;
+
+/// I brani ascoltati nelle ultime 24 ore non tornano tra i consigli.
+const RECENT_EXCLUDE_MS: i64 = 24 * 60 * 60 * 1000;
+const SMART_SEEDS: usize = 3;
+
+pub struct NowState {
+    pub current_id: String,
+    pub source: String,
+    pub smart: bool,
+    pub smart_busy: bool,
+    /// Lo shuffle intelligente da avviare appena la nuova coda (con questa provenienza) è pronta.
+    pub pending_smart: Option<String>,
+    /// "{client} · {codec} {kbps} kbps · {kHz} kHz" dell'ultimo brano caricato.
+    pub last_source: String,
+    pub queue: QueueView,
+    shown_version: u64,
+    cover_url: String,
+    last_note: String,
+    last_error: String,
+    last_play: u64,
+    tracker: Tracker,
+    started: Instant,
+    lyrics: LyricsView,
+}
+
+#[derive(Default)]
+struct LyricsView {
+    track_id: String,
+    seq: u64,
+    lines: Vec<LrcLine>,
+    offset: i64,
+    current: i32,
+}
+
+impl NowState {
+    pub fn new() -> NowState {
+        NowState {
+            current_id: String::new(),
+            source: String::new(),
+            smart: false,
+            smart_busy: false,
+            pending_smart: None,
+            last_source: String::new(),
+            queue: QueueView {
+                version: u64::MAX,
+                items: Vec::new(),
+                current: None,
+                shuffle: ShuffleMode::Off,
+                repeat: Repeat::Off,
+                source: String::new(),
+                no_rec: false,
+            },
+            shown_version: u64::MAX,
+            cover_url: String::new(),
+            last_note: String::new(),
+            last_error: String::new(),
+            last_play: 0,
+            tracker: Tracker::default(),
+            started: Instant::now(),
+            lyrics: LyricsView::default(),
+        }
+    }
+
+    pub fn attach(&self, ui: &AppWindow) {
+        ui.global::<NowPlaying>().set_has_current(false);
+    }
+
+    fn mono(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    pub fn current_track(&self) -> Option<&Track> {
+        self.queue.current_track()
+    }
+}
+
+fn offset_text(ms: i64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let s = format!("{:.1}", ms.abs() as f64 / 1000.0).replace('.', ",");
+    format!("{}{s} s", if ms > 0 { "+" } else { "-" })
+}
+
+impl App {
+    fn np(&self) -> NowPlaying<'_> {
+        self.ui.global::<NowPlaying>()
+    }
+
+    /// Lettura periodica dello stato del player.
+    pub fn tick(&mut self) {
+        let s = self.player.status();
+        let version = self.player.queue_version();
+        let mut changed_track = false;
+        if version != self.now.shown_version {
+            self.now.queue = self.player.queue();
+            self.now.shown_version = self.now.queue.version;
+            changed_track = self.queue_changed();
+        }
+        let np = self.np();
+        np.set_playing(s.state == PlayState::Playing);
+        np.set_loading(s.state == PlayState::Loading);
+        let dur = s.duration_ms.max(1);
+        np.set_progress((s.position_ms.min(dur) as f64 / dur as f64) as f32);
+        np.set_position_text(mmss(s.position_ms).into());
+        np.set_duration_text(mmss(s.duration_ms).into());
+        if matches!(s.state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !s.codec.is_empty() {
+            self.now.last_source = format!("{} · {} {} kbps · {} kHz", s.client, s.codec, s.kbps, s.rate as f32 / 1000.0);
+        }
+        // Ascolti: si registrano quando finiscono (come PlayTracker su Android).
+        let mono = self.now.mono();
+        let wall = now_ms();
+        let track = self.now.queue.current_track().cloned();
+        let source = self.now.queue.source.clone();
+        let done = self.now.tracker.observe(
+            mono,
+            wall,
+            Now { play: s.play, track: track.as_ref(), source: &source, playing: s.state == PlayState::Playing, ended: s.state == PlayState::Ended, duration_ms: s.duration_ms },
+        );
+        if let Some(p) = done {
+            self.lib.record_play(p);
+        }
+        if s.play != self.now.last_play && s.state == PlayState::Playing {
+            self.now.last_play = s.play;
+            if let Some(t) = &track {
+                self.lib.mark_played(t, wall);
+                if self.tab == 0 && self.stack.is_empty() {
+                    self.render();
+                }
+            }
+        }
+        // Avvisi del player.
+        for m in self.player.take_messages() {
+            self.toast(m);
+        }
+        if let PlayState::Error(e) = &s.state {
+            if self.now.last_error != *e {
+                self.now.last_error = e.clone();
+                self.toast(format!("Errore: {e}"));
+            }
+        } else {
+            self.now.last_error.clear();
+        }
+        if s.note != self.now.last_note {
+            self.now.last_note = s.note.clone();
+            if !s.note.is_empty() {
+                self.toast(s.note.clone());
+            }
+        }
+        // Riga del testo sincronizzato.
+        if self.np().get_lyrics_open() && !self.now.lyrics.lines.is_empty() {
+            let i = lyrics::current_index(&self.now.lyrics.lines, s.position_ms as i64 + self.now.lyrics.offset);
+            if i != self.now.lyrics.current {
+                self.now.lyrics.current = i;
+                self.np().set_lyrics_current(i);
+            }
+        }
+        if changed_track && self.np().get_lyrics_open() {
+            self.load_lyrics(false);
+        }
+        if let Some((_, at)) = &self.toast {
+            if at.elapsed() >= std::time::Duration::from_secs(3) {
+                self.toast = None;
+                self.show_toast();
+            }
+        }
+    }
+
+    /// Coda cambiata: titolo, copertina, pulsanti. Restituisce true se è cambiato il brano.
+    fn queue_changed(&mut self) -> bool {
+        let qv = &self.now.queue;
+        let cur = qv.current_track().cloned();
+        let np = self.np();
+        np.set_has_current(cur.is_some());
+        np.set_has_next(qv.has_next());
+        np.set_source(qv.source.as_str().into());
+        np.set_shuffle(match qv.shuffle {
+            ShuffleMode::Off => 0,
+            ShuffleMode::On => 1,
+            ShuffleMode::Smart => 2,
+        });
+        np.set_repeat(match qv.repeat {
+            Repeat::Off => 0,
+            Repeat::All => 1,
+            Repeat::One => 2,
+        });
+        self.now.smart = qv.shuffle == ShuffleMode::Smart;
+        self.now.source = qv.source.clone();
+        let id = cur.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+        let changed = id != self.now.current_id;
+        self.now.current_id = id;
+        self.update_track_flags();
+        let url = cur.as_ref().map(|t| t.thumbnail.clone()).unwrap_or_default();
+        if url != self.now.cover_url {
+            self.now.cover_url = url.clone();
+            self.show_now_cover(&url, true);
+        }
+        if cur.is_none() {
+            self.ui.set_show_full(false);
+            self.ui.set_show_queue(false);
+        }
+        // Shuffle intelligente chiesto da un pulsante: parte appena la coda nuova è arrivata.
+        if let Some(src) = self.now.pending_smart.clone() {
+            if self.now.queue.source == src && self.now.queue.current.is_some() {
+                self.now.pending_smart = None;
+                self.start_smart();
+            }
+        }
+        if self.ui.get_show_queue() {
+            self.render_queue(false);
+        }
+        if changed {
+            // Riga evidenziata del brano in ascolto.
+            self.render();
+        }
+        changed
+    }
+
+    /// Cuore, tag e "consigliato" del brano in ascolto.
+    pub fn update_track_flags(&self) {
+        let np = self.np();
+        match self.now.queue.current_track() {
+            Some(t) => {
+                np.set_title(t.title.as_str().into());
+                np.set_artist(t.artists.as_str().into());
+                np.set_favorite(self.lib.is_favorite(&t.id));
+                np.set_tags(crate::tags::line(&self.lib.tags_of(&t.id)).into());
+                np.set_recommended(t.recommended);
+            }
+            None => {
+                np.set_title(SharedString::new());
+                np.set_artist(SharedString::new());
+                np.set_favorite(false);
+                np.set_tags(SharedString::new());
+                np.set_recommended(false);
+            }
+        }
+    }
+
+    fn show_now_cover(&self, url: &str, fresh: bool) {
+        let np = self.np();
+        if url.is_empty() {
+            np.set_cover(Default::default());
+            np.set_big_cover(Default::default());
+            np.set_has_tint(false);
+            return;
+        }
+        model::request(url, covers::SMALL, false);
+        np.set_cover(model::image(url, covers::SMALL));
+        model::request(url, covers::BIG, true);
+        match model::cached(url, covers::BIG) {
+            Some(e) => self.set_big(&e),
+            None if fresh => np.set_big_cover(Default::default()),
+            // Si tiene il colore di prima finché arriva quello nuovo (niente lampo grigio).
+            None => {}
+        }
+    }
+
+    fn set_big(&self, e: &CoverEntry) {
+        let np = self.np();
+        np.set_big_cover(e.image.clone());
+        match e.tint {
+            Some([r, g, b]) => {
+                np.set_tint(slint::Color::from_rgb_u8(r, g, b));
+                np.set_has_tint(true);
+            }
+            None => np.set_has_tint(false),
+        }
+    }
+
+    pub fn now_cover_arrived(&self, url: &str, size: u32, e: &CoverEntry) {
+        if url != self.now.cover_url {
+            return;
+        }
+        if size == covers::SMALL {
+            self.np().set_cover(e.image.clone());
+        } else if size == covers::BIG {
+            self.set_big(e);
+        }
+    }
+
+    // ------------------------------------------------------------------ coda
+
+    pub fn render_queue(&mut self, reset: bool) {
+        if !self.ui.get_show_queue() {
+            return;
+        }
+        let qv = &self.now.queue;
+        let mut blocks = Vec::new();
+        let mut acts = Vec::new();
+        let tagmap = self.lib.tag_map();
+        let empty = Default::default();
+        if let Some(c) = qv.current {
+            let t = &qv.items[c].track;
+            blocks.push(B::titled(K::Section, "In riproduzione"));
+            acts.push(Act::None);
+            let mut b = track_block(t, true, self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
+            b.meta = String::new();
+            blocks.push(b);
+            acts.push(Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: qv.source.as_str().into(), origin: Origin::Queue(c), filtered: false }));
+        }
+        let start = qv.current.map(|c| c + 1).unwrap_or(0);
+        let upcoming: Vec<Track> = qv.items.iter().skip(start).map(|q| q.track.clone()).collect();
+        blocks.push(B::titled(K::Section, if upcoming.is_empty() { "Nessun brano dopo questo".to_string() } else { format!("Prossimi · {}", count_label(upcoming.len())) }));
+        acts.push(Act::None);
+        let list = Rc::new(upcoming);
+        let src: Rc<str> = qv.source.as_str().into();
+        for (i, t) in list.iter().enumerate() {
+            let mut b = track_block(t, false, self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
+            b.mode = 3;
+            blocks.push(b);
+            acts.push(Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Queue(start + i), filtered: false }));
+        }
+        let ui = self.ui.clone_strong();
+        self.queue_list.sync(blocks, acts, &ui);
+        if reset {
+            self.ui.set_queue_y(0.0);
+        }
+    }
+
+    // ------------------------------------------------------------------ comandi
+
+    pub fn skip(&mut self, c: Cmd) {
+        let mono = self.now.mono();
+        self.now.tracker.mark(Reason::Skip, mono);
+        self.player.send(c);
+    }
+
+    pub fn play_tracks(&mut self, list: &[Track], index: usize, source: &str, shuffle: bool, filtered: bool) {
+        if list.is_empty() {
+            return;
+        }
+        let start = if shuffle { fastrand::usize(..list.len()) } else { index.min(list.len() - 1) };
+        diag::log(format!("UI: suono \"{}\" da {source}", list[start].title));
+        let mono = self.now.mono();
+        self.now.tracker.mark(Reason::Replace, mono);
+        self.player.send(Cmd::Play { tracks: list.to_vec(), start, source: source.to_string(), shuffle, no_rec: filtered });
+    }
+
+    /// Pulsante dello shuffle intelligente di una lista: lo spegne se sta già suonando quella.
+    pub fn play_smart(&mut self, list: &[Track], source: &str, filtered: bool) {
+        if list.is_empty() || self.now.smart_busy {
+            return;
+        }
+        if self.now.smart && self.now.queue.source == source {
+            self.player.send(Cmd::Shuffle(false));
+            return;
+        }
+        let mono = self.now.mono();
+        self.now.tracker.mark(Reason::Replace, mono);
+        self.now.pending_smart = Some(source.to_string());
+        self.player.send(Cmd::Play { tracks: list.to_vec(), start: fastrand::usize(..list.len()), source: source.to_string(), shuffle: false, no_rec: filtered });
+    }
+
+    /// Pulsante dello shuffle del player: spento → casuale → intelligente → spento.
+    pub fn cycle_shuffle(&mut self) {
+        if self.now.smart_busy {
+            return;
+        }
+        match self.now.queue.shuffle {
+            ShuffleMode::Off => self.player.send(Cmd::Shuffle(true)),
+            ShuffleMode::On => self.start_smart(),
+            ShuffleMode::Smart => self.player.send(Cmd::Shuffle(false)),
+        }
+    }
+
+    /// Shuffle intelligente: riordina la coda con gli ascolti e aggiunge un consiglio ogni tre.
+    pub fn start_smart(&mut self) {
+        let qv = self.player.queue();
+        let Some((current, others)) = queue::smart_input(&qv.items, qv.current) else { return };
+        let len = qv.items.len();
+        let now = now_ms();
+        let plays = self.lib.plays();
+        let aff = stats::affinity(plays);
+        let mut rng = fastrand::Rng::new();
+        let ordered = smart::order(&others, |(_, t): &(usize, Track)| (t.id.clone(), stats::primary_artist(&t.artists)), &aff, now, &mut rng);
+        let wanted = if qv.no_rec { 0 } else { smart::recommendation_count(others.len()) };
+        let ids: Vec<String> = qv.items.iter().map(|q| q.track.id.clone()).collect();
+        let seeds = smart::seeds(&ids, &aff, Some(&current.id), SMART_SEEDS);
+        let mut exclude: HashSet<String> = ids.into_iter().collect();
+        exclude.extend(plays.iter().filter(|p| p.started_at >= now - RECENT_EXCLUDE_MS).map(|p| p.track_id.clone()));
+        let no_rec = qv.no_rec;
+        self.now.smart_busy = true;
+        spawn(
+            &self.net,
+            move |n| if wanted == 0 { Vec::new() } else { recommendations(n, &seeds, &exclude, wanted) },
+            move |app, rec| {
+                app.now.smart_busy = false;
+                let n_rec = rec.len();
+                let own: Vec<(Option<usize>, Track)> = ordered.into_iter().map(|(i, t)| (Some(i), t)).collect();
+                let recs: Vec<(Option<usize>, Track)> = rec
+                    .into_iter()
+                    .map(|mut t| {
+                        t.recommended = true;
+                        (None, t)
+                    })
+                    .collect();
+                let upcoming = smart::interleave(own, recs, smart::RECOMMEND_EVERY);
+                diag::log(format!("Shuffle intelligente: {} brani, {n_rec} consigli", upcoming.len()));
+                app.player.send(Cmd::Smart(current.id.clone(), len, upcoming));
+                app.toast(if no_rec {
+                    "Shuffle intelligente sui soli brani filtrati".to_string()
+                } else if n_rec == 0 {
+                    "Shuffle intelligente attivo (nessun consiglio disponibile ora)".to_string()
+                } else {
+                    format!("Shuffle intelligente: {n_rec} brani consigliati aggiunti")
+                });
+            },
+        );
+    }
+
+    pub fn toggle_favorite(&mut self, t: &Track) {
+        let on = !self.lib.is_favorite(&t.id);
+        self.lib.set_favorite(t, on);
+        self.update_track_flags();
+        self.render();
+        self.render_queue(false);
+    }
+
+    pub fn media_key(&mut self, k: MediaKey) {
+        match k {
+            MediaKey::PlayPause => self.player.send(Cmd::Toggle),
+            MediaKey::Next => self.skip(Cmd::Next),
+            MediaKey::Previous => self.skip(Cmd::Prev),
+            MediaKey::Stop => self.player.send(Cmd::Stop),
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        let mono = self.now.mono();
+        if let Some(p) = self.now.tracker.flush(mono) {
+            self.lib.record_play(p);
+        }
+    }
+
+    // ------------------------------------------------------------------ testi
+
+    pub fn lyrics_visibility_changed(&mut self) {
+        if self.ui.get_show_full() && self.np().get_lyrics_open() {
+            self.load_lyrics(false);
+        }
+    }
+
+    pub fn load_lyrics(&mut self, force: bool) {
+        let Some(track) = self.now.queue.current_track().cloned() else { return };
+        if !force && self.now.lyrics.track_id == track.id && self.np().get_lyrics_state() != 0 {
+            return;
+        }
+        self.now.lyrics.track_id = track.id.clone();
+        self.now.lyrics.seq += 1;
+        let seq = self.now.lyrics.seq;
+        let status = self.player.status();
+        let duration_known = status.duration_ms > 0 && status.video_id == track.id;
+        let playing_sec = if duration_known { (status.duration_ms / 1000) as i64 } else { track.duration_sec() as i64 };
+        let now = now_ms();
+        if !force {
+            if let Some(e) = self.lib.lyrics(&track.id) {
+                if lyrics::cached_is_usable(e, playing_sec, duration_known, now) {
+                    let r = lyrics::to_result(e, playing_sec);
+                    self.show_lyrics(r);
+                    return;
+                }
+            }
+        }
+        let np = self.np();
+        np.set_lyrics_state(0);
+        np.set_lyrics_hint(SharedString::new());
+        let cached = self.lib.lyrics(&track.id).cloned();
+        spawn(
+            &self.net,
+            move |n| lyrics::fetch_entry(&n.http, &track, playing_sec, now, cached.as_ref()),
+            move |app, r| {
+                if app.now.lyrics.seq != seq {
+                    return;
+                }
+                match r {
+                    Ok(entry) => {
+                        let res = lyrics::to_result(&entry, playing_sec);
+                        app.lib.put_lyrics(entry);
+                        app.show_lyrics(res);
+                    }
+                    Err(e) => {
+                        diag::log(format!("Testo non scaricato: {e}"));
+                        let np = app.np();
+                        np.set_lyrics_error(friendly(&e).into());
+                        np.set_lyrics_state(5);
+                    }
+                }
+            },
+        );
+    }
+
+    fn show_lyrics(&mut self, r: LyricsResult) {
+        let ui = self.ui.clone_strong();
+        let np = ui.global::<NowPlaying>();
+        self.now.lyrics.lines.clear();
+        self.now.lyrics.current = -1;
+        np.set_lyrics_current(-1);
+        np.set_lyrics_hint(SharedString::new());
+        match r {
+            LyricsResult::Synced { lines, offset_ms, version_diff_sec } => {
+                let model: Vec<LyricLine> = lines.iter().map(|l| LyricLine { text: l.text.as_str().into(), time_ms: l.time_ms as i32 }).collect();
+                np.set_lyrics(ModelRc::new(VecModel::from(model)));
+                np.set_lyrics_offset(offset_text(offset_ms).into());
+                if version_diff_sec > 1.5 {
+                    np.set_lyrics_hint("Il testo è di un'altra versione del brano: il tempo può non tornare.".into());
+                }
+                self.now.lyrics.lines = lines;
+                self.now.lyrics.offset = offset_ms;
+                np.set_lyrics_state(1);
+            }
+            LyricsResult::Plain(text) => {
+                np.set_lyrics_plain(text.into());
+                np.set_lyrics_state(2);
+            }
+            LyricsResult::Instrumental => np.set_lyrics_state(3),
+            LyricsResult::NotFound => np.set_lyrics_state(4),
+        }
+    }
+
+    fn shift_lyrics(&mut self, delta: i32) {
+        let id = self.now.lyrics.track_id.clone();
+        if id.is_empty() || self.now.lyrics.lines.is_empty() {
+            return;
+        }
+        let want = if delta == 0 { 0 } else { self.now.lyrics.offset + delta as i64 };
+        let got = self.lib.set_lyrics_offset(&id, want);
+        self.now.lyrics.offset = got;
+        self.np().set_lyrics_offset(offset_text(got).into());
+    }
+}
+
+/// Radio di YouTube Music per ogni seme, alternate, senza doppioni né brani già in coda.
+fn recommendations(n: &super::Net, seeds: &[String], exclude: &HashSet<String>, wanted: usize) -> Vec<Track> {
+    let radios: Vec<Vec<Track>> = std::thread::scope(|s| {
+        let hs: Vec<_> = seeds.iter().map(|seed| s.spawn(move || n.yt().radio(seed).unwrap_or_default())).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let mut out: Vec<Track> = Vec::new();
+    let mut keys: HashSet<String> = HashSet::new();
+    let mut ids: HashSet<String> = HashSet::new();
+    let longest = radios.iter().map(Vec::len).max().unwrap_or(0);
+    'outer: for i in 0..longest {
+        for r in &radios {
+            if out.len() >= wanted {
+                break 'outer;
+            }
+            let Some(t) = r.get(i) else { continue };
+            let key = format!("{}|{}", t.title.to_lowercase(), stats::primary_artist(&t.artists).to_lowercase());
+            if exclude.contains(&t.id) || ids.contains(&t.id) || !keys.insert(key) {
+                continue;
+            }
+            ids.insert(t.id.clone());
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
+/// Collega i comandi del player.
+pub fn wire(ui: &AppWindow) {
+    let np = ui.global::<NowPlaying>();
+    np.on_toggle(|| with_app(|app| app.player.send(Cmd::Toggle)));
+    np.on_next(|| with_app(|app| app.skip(Cmd::Next)));
+    np.on_prev(|| with_app(|app| app.skip(Cmd::Prev)));
+    np.on_seek(|f| {
+        with_app(move |app| {
+            let s = app.player.status();
+            if s.duration_ms > 0 && matches!(s.state, PlayState::Playing | PlayState::Paused | PlayState::Ended) {
+                app.player.send(Cmd::Seek((s.duration_ms as f64 * f.clamp(0.0, 1.0) as f64) as u64));
+            }
+        })
+    });
+    np.on_favorite_clicked(|| {
+        with_app(|app| {
+            if let Some(t) = app.now.current_track().cloned() {
+                app.toggle_favorite(&t);
+            }
+        })
+    });
+    np.on_shuffle_clicked(|| with_app(|app| app.cycle_shuffle()));
+    np.on_repeat_clicked(|| with_app(|app| app.player.send(Cmd::Repeat(app.now.queue.repeat.next()))));
+    np.on_artist_clicked(|| {
+        with_app(|app| {
+            if let Some(t) = app.now.current_track().cloned() {
+                app.show_links(&t);
+            }
+        })
+    });
+    np.on_tags_clicked(|| {
+        with_app(|app| {
+            if let Some(t) = app.now.current_track().cloned() {
+                app.edit_tags(vec![t]);
+            }
+        })
+    });
+    np.on_add_to_playlist(|| {
+        with_app(|app| {
+            if let Some(t) = app.now.current_track().cloned() {
+                app.add_to_playlist(vec![t]);
+            }
+        })
+    });
+    np.on_lyrics_toggled(|| {
+        with_app(|app| {
+            let np = app.np();
+            np.set_lyrics_open(!np.get_lyrics_open());
+            app.lyrics_visibility_changed();
+        })
+    });
+    np.on_lyrics_seek(|ms| {
+        with_app(move |app| {
+            let to = (ms as i64 - app.now.lyrics.offset).max(0) as u64;
+            app.player.send(Cmd::Seek(to));
+        })
+    });
+    np.on_lyrics_shift(|d| with_app(move |app| app.shift_lyrics(d)));
+    np.on_lyrics_retry(|| with_app(|app| app.load_lyrics(true)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offset_label() {
+        assert_eq!(offset_text(0), "");
+        assert_eq!(offset_text(500), "+0,5 s");
+        assert_eq!(offset_text(-1500), "-1,5 s");
+    }
+}

@@ -19,7 +19,7 @@ struct Msg {
     wparam: usize,
     lparam: isize,
     time: u32,
-    pt: (i32, i32),
+    pt: [i32; 2],
     private: u32,
 }
 
@@ -90,6 +90,129 @@ pub fn media_keys(on_key: impl Fn(MediaKey) + Send + 'static) {
             }
         })
         .expect("thread tasti multimediali");
+}
+
+// ------------------------------------------------------------------ file e appunti
+
+#[repr(C)]
+struct OpenFileNameW {
+    struct_size: u32,
+    owner: *mut c_void,
+    instance: *mut c_void,
+    filter: *const u16,
+    custom_filter: *mut u16,
+    max_cust_filter: u32,
+    filter_index: u32,
+    file: *mut u16,
+    max_file: u32,
+    file_title: *mut u16,
+    max_file_title: u32,
+    initial_dir: *const u16,
+    title: *const u16,
+    flags: u32,
+    file_offset: u16,
+    file_extension: u16,
+    def_ext: *const u16,
+    cust_data: isize,
+    hook: *mut c_void,
+    template_name: *const u16,
+    reserved_ptr: *mut c_void,
+    reserved: u32,
+    flags_ex: u32,
+}
+
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    fn GetOpenFileNameW(ofn: *mut OpenFileNameW) -> i32;
+    fn GetSaveFileNameW(ofn: *mut OpenFileNameW) -> i32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetForegroundWindow() -> *mut c_void;
+    fn OpenClipboard(owner: *mut c_void) -> i32;
+    fn EmptyClipboard() -> i32;
+    fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+    fn CloseClipboard() -> i32;
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+    fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+    fn GlobalUnlock(mem: *mut c_void) -> i32;
+    fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+}
+
+const OFN_OVERWRITEPROMPT: u32 = 0x2;
+const OFN_NOCHANGEDIR: u32 = 0x8;
+const OFN_PATHMUSTEXIST: u32 = 0x800;
+const OFN_FILEMUSTEXIST: u32 = 0x1000;
+const OFN_EXPLORER: u32 = 0x80000;
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x2;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Finestra attiva (la nostra, se l'utente ha appena cliccato): diventa proprietaria dei dialoghi.
+pub fn foreground() -> isize {
+    unsafe { GetForegroundWindow() as isize }
+}
+
+/// Dialogo "Salva" o "Apri" di Windows per un file JSON. Blocca il thread che lo chiama:
+/// va chiamato fuori dal thread dell'interfaccia.
+pub fn file_dialog(owner: isize, save: bool, title: &str, default_name: &str) -> Option<std::path::PathBuf> {
+    let filter: Vec<u16> = "Backup di Hybris (*.json)\0*.json\0Tutti i file\0*.*\0\0".encode_utf16().collect();
+    let title_w = wide(title);
+    let ext = wide("json");
+    let mut buf = vec![0u16; 1024];
+    for (i, c) in default_name.encode_utf16().take(1000).enumerate() {
+        buf[i] = c;
+    }
+    let mut ofn: OpenFileNameW = unsafe { std::mem::zeroed() };
+    ofn.struct_size = std::mem::size_of::<OpenFileNameW>() as u32;
+    ofn.owner = owner as *mut c_void;
+    ofn.filter = filter.as_ptr();
+    ofn.filter_index = 1;
+    ofn.file = buf.as_mut_ptr();
+    ofn.max_file = buf.len() as u32;
+    ofn.title = title_w.as_ptr();
+    ofn.def_ext = ext.as_ptr();
+    ofn.flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | if save { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST };
+    let ok = unsafe { if save { GetSaveFileNameW(&mut ofn) } else { GetOpenFileNameW(&mut ofn) } };
+    if ok == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
+/// Copia un testo negli appunti di Windows.
+pub fn copy_text(text: &str) -> bool {
+    let w = wide(text);
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let mem = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2);
+        let mut ok = false;
+        if !mem.is_null() {
+            let p = GlobalLock(mem) as *mut u16;
+            if !p.is_null() {
+                std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+                GlobalUnlock(mem);
+                ok = !SetClipboardData(CF_UNICODETEXT, mem).is_null();
+            }
+            if !ok {
+                GlobalFree(mem);
+            }
+        }
+        CloseClipboard();
+        ok
+    }
 }
 
 #[cfg(test)]

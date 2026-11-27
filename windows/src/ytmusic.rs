@@ -565,7 +565,7 @@ impl YtMusic<'_> {
             .collect();
         let mut collected: Vec<Track> = Vec::new();
         let mut skipped: Vec<Skipped> = Vec::new();
-        let mut take = |items: &[Value], collected: &mut Vec<Track>, skipped: &mut Vec<Skipped>| {
+        let take = |items: &[Value], collected: &mut Vec<Track>, skipped: &mut Vec<Skipped>| {
             for r in items.iter().filter_map(|x| x.get("musicResponsiveListItemRenderer")) {
                 if collected.len() >= max_tracks {
                     return;

@@ -1,0 +1,1545 @@
+//! Cosa succede toccando un blocco, una voce di menu o un pulsante di una finestra: ricerca,
+//! riproduzione, playlist, tag, importazione, backup, Wrapped. Copiato da MainViewModel.kt.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+use super::model::{self, B, C, Ic};
+use super::pages::{self, minutes_label, num, playlist_url, album_url, Act, Origin, PlayAct, SearchResult, Target, TrackAct};
+use super::{
+    apply_theme, friendly, spawn, with_app, App, ArtistView, BlockKind as K, Card, DialogState, Load, LocalView, MenuState, Page, SearchState, StoryCard, StoryState,
+};
+use crate::audio::Cmd;
+use crate::backup;
+use crate::covers;
+use crate::diag;
+use crate::extractor::AudioQuality;
+use crate::importer;
+use crate::library::{count_label, skipped_title};
+use crate::queue::Track;
+use crate::ranking;
+use crate::releases::{self, Release};
+use crate::sort::{SortKey, TrackExtra};
+use crate::stats::{self, Period, Summary};
+use crate::tags::{self, TagFilter};
+use crate::theme;
+use crate::timeutil::{self, now_ms};
+use crate::ytmusic::{Filtered, SearchFilter, SongLinks, TopResult};
+
+pub struct MenuItem {
+    pub label: String,
+    pub action: MenuAction,
+}
+
+pub enum MenuAction {
+    PlayNext(Track),
+    Enqueue(Track),
+    Links(Track),
+    Tags(Track),
+    AddTo(Track),
+    RemoveFrom(String, Track),
+    RemoveQueued(usize, String),
+    Sort(String, SortKey),
+    MovePlaylist(String, isize),
+    Rename(String),
+    Delete(String),
+}
+
+pub enum Dialog {
+    NewPlaylist { tracks: Vec<Track> },
+    Rename { uid: String },
+    DeletePlaylist { uid: String, name: String },
+    ResetStats,
+    Import { cancel: Arc<AtomicBool>, busy: bool },
+    AddTo { tracks: Vec<Track> },
+    Tags { tracks: Vec<Track> },
+    Links { track: Track, load: Load<SongLinks> },
+    Skipped { uid: String },
+}
+
+/// Storia del Wrapped aperta (le copertine arrivano dopo).
+struct Story {
+    model: Rc<VecModel<StoryCard>>,
+    tracks: Vec<Track>,
+    label: String,
+    share: String,
+}
+
+thread_local! {
+    static STORY: RefCell<Option<Story>> = const { RefCell::new(None) };
+}
+
+fn card(title: &str) -> C {
+    C { title: title.into(), ..Default::default() }
+}
+
+impl App {
+    fn top_local(&mut self) -> Option<&mut LocalView> {
+        match self.stack.last_mut() {
+            Some((Page::Local(v), _)) => Some(v),
+            _ => None,
+        }
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    pub fn close_menu(&mut self) {
+        self.menu.clear();
+        self.ui.global::<MenuState>().set_open(false);
+    }
+
+    fn open_menu(&mut self, items: Vec<MenuItem>, x: f32, y: f32) {
+        let ms = self.ui.global::<MenuState>();
+        let labels: Vec<SharedString> = items.iter().map(|m| m.label.as_str().into()).collect();
+        ms.set_items(ModelRc::new(VecModel::from(labels)));
+        ms.set_x(x);
+        ms.set_y(y);
+        ms.set_open(true);
+        self.menu = items;
+    }
+
+    fn list_act(&self, list: &str, block: usize) -> Act {
+        match list {
+            "page" => self.page.act(block),
+            "fixed" => self.fixed.act(block),
+            "dialog" => self.dialog_list.act(block),
+            "queue" => self.queue_list.act(block),
+            _ => Act::None,
+        }
+    }
+
+    pub fn on_menu(&mut self, list: &str, kind: &str, block: usize, _sub: i32, x: f32, y: f32) {
+        let act = self.list_act(list, block);
+        let items = match (kind, act) {
+            ("track", Act::Track(t)) => {
+                let tr = t.track().clone();
+                let mut v = vec![
+                    MenuItem { label: "Riproduci dopo".into(), action: MenuAction::PlayNext(tr.clone()) },
+                    MenuItem { label: "Aggiungi in coda".into(), action: MenuAction::Enqueue(tr.clone()) },
+                    MenuItem { label: "Vai all'artista o all'album".into(), action: MenuAction::Links(tr.clone()) },
+                    MenuItem { label: "Tag…".into(), action: MenuAction::Tags(tr.clone()) },
+                    MenuItem { label: "Aggiungi a playlist".into(), action: MenuAction::AddTo(tr.clone()) },
+                ];
+                match &t.origin {
+                    Origin::Local(uid) => v.push(MenuItem { label: "Rimuovi dalla playlist".into(), action: MenuAction::RemoveFrom(uid.clone(), tr) }),
+                    Origin::Queue(i) if Some(*i) != self.now.queue.current => v.push(MenuItem { label: "Togli dalla coda".into(), action: MenuAction::RemoveQueued(*i, tr.id.clone()) }),
+                    _ => {}
+                }
+                v
+            }
+            ("browse", Act::Open(Target::Local(uid))) => vec![
+                MenuItem { label: "Sposta su".into(), action: MenuAction::MovePlaylist(uid.clone(), -1) },
+                MenuItem { label: "Sposta giù".into(), action: MenuAction::MovePlaylist(uid.clone(), 1) },
+                MenuItem { label: "Rinomina".into(), action: MenuAction::Rename(uid.clone()) },
+                MenuItem { label: "Elimina".into(), action: MenuAction::Delete(uid) },
+            ],
+            ("sort", _) => {
+                let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
+                let st = self.lib.sort_state(&uid);
+                SortKey::ALL
+                    .iter()
+                    .map(|k| {
+                        let label = if *k == st.key { format!("{}  {}", k.label(), if st.descending { "↓" } else { "↑" }) } else { k.label().to_string() };
+                        MenuItem { label, action: MenuAction::Sort(uid.clone(), *k) }
+                    })
+                    .collect()
+            }
+            _ => return,
+        };
+        self.open_menu(items, x, y);
+    }
+
+    pub fn menu_picked(&mut self, i: usize) {
+        let items = std::mem::take(&mut self.menu);
+        self.ui.global::<MenuState>().set_open(false);
+        let Some(item) = items.into_iter().nth(i) else { return };
+        match item.action {
+            MenuAction::PlayNext(t) => {
+                self.player.send(Cmd::Enqueue(vec![t], true));
+                self.toast("Riprodotto dopo il brano in ascolto");
+            }
+            MenuAction::Enqueue(t) => {
+                self.player.send(Cmd::Add(t));
+                self.toast("Aggiunto alla coda");
+            }
+            MenuAction::Links(t) => self.show_links(&t),
+            MenuAction::Tags(t) => self.edit_tags(vec![t]),
+            MenuAction::AddTo(t) => self.add_to_playlist(vec![t]),
+            MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
+            MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
+            MenuAction::Sort(uid, k) => {
+                let st = self.lib.sort_state(&uid).tap(k);
+                self.lib.set_sort_state(&uid, st);
+                self.fetch_meta_if_needed(&uid);
+                self.render();
+                // Il menu resta aperto se si è toccato il criterio già scelto (si inverte).
+            }
+            MenuAction::MovePlaylist(uid, d) => {
+                let pls = self.lib.playlists();
+                if let Some(from) = pls.iter().position(|p| p.uid == uid) {
+                    let to = from as isize + d;
+                    if to >= 0 && (to as usize) < pls.len() {
+                        self.lib.move_playlist(from, to as usize);
+                        self.render();
+                    }
+                }
+            }
+            MenuAction::Rename(uid) => self.open_dialog(Dialog::Rename { uid }),
+            MenuAction::Delete(uid) => {
+                let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
+                self.open_dialog(Dialog::DeletePlaylist { uid, name });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ blocchi
+
+    pub fn on_act(&mut self, list: &str, kind: &str, block: usize, sub: i32) {
+        let act = self.list_act(list, block);
+        self.run_act(act, kind, sub, list, block);
+    }
+
+    fn run_act(&mut self, act: Act, kind: &str, sub: i32, list: &str, block: usize) {
+        match act {
+            Act::None => {}
+            Act::Track(t) => self.track_act(t, kind, sub),
+            Act::Open(target) => match kind {
+                "move" => {
+                    if let Target::Local(uid) = target {
+                        let pls = self.lib.playlists();
+                        if let Some(from) = pls.iter().position(|p| p.uid == uid) {
+                            let to = (from as i64 + sub as i64).clamp(0, pls.len() as i64 - 1) as usize;
+                            if to != from {
+                                self.lib.move_playlist(from, to);
+                                self.render();
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    if list == "dialog" {
+                        self.dialog_open_target(target);
+                    } else {
+                        self.open_target(target);
+                    }
+                }
+            },
+            Act::Play(p) => self.play_act(&p, kind, sub),
+            Act::Release(r, src) => self.open_release(&r, &src),
+            Act::Cards(v) => {
+                if let Some(inner) = v.get(sub.max(0) as usize).cloned() {
+                    let k = if matches!(inner, Act::Track(_)) { "play" } else { "open" };
+                    self.run_act(inner, k, 0, list, block);
+                }
+            }
+            Act::Key(k) => self.key(k, kind, sub, block),
+            Act::Story(p, o) => self.open_story(p, o),
+        }
+    }
+
+    pub fn open_target(&mut self, t: Target) {
+        diag::log("UI: apro una pagina");
+        let page = match t {
+            Target::Artist { id, name } => Page::Artist(ArtistView { id, name, load: Load::Loading, all: None, show_all: false, singles: false }),
+            Target::Album { id, title } => Page::Album { id, title, load: Load::Loading },
+            Target::YtList { id, title } => Page::YtList { id, title, load: Load::Loading },
+            Target::Local(uid) => Page::Local(LocalView { uid, searching: false, query: String::new(), filter: TagFilter::default(), tags_open: false, selection: None, edit: false, undo: None, meta: None }),
+            Target::Disco { title, rf } => Page::Disco { title, rf, load: Load::Loading },
+            Target::Stats => Page::Stats { period: Period::Week, offset: 0 },
+            Target::Settings(s) => Page::Settings(s),
+        };
+        self.open(page);
+    }
+
+    fn open_release(&mut self, r: &Release, source: &str) {
+        match r.track() {
+            Some(t) => self.play_tracks(&[t], 0, source, false, false),
+            None => self.open_target(Target::Album { id: r.id.clone(), title: r.title.clone() }),
+        }
+    }
+
+    fn play_act(&mut self, p: &PlayAct, kind: &str, sub: i32) {
+        match (kind, sub) {
+            ("button", 0) | ("play", _) => self.play_tracks(&p.list, 0, &p.source, false, p.filtered),
+            ("button", 1) | ("shuffle", _) => self.play_tracks(&p.list, 0, &p.source, true, p.filtered),
+            ("button", 2) => self.play_smart(&p.list.clone(), &p.source.clone(), p.filtered),
+            _ => {}
+        }
+    }
+
+    fn track_act(&mut self, t: TrackAct, kind: &str, sub: i32) {
+        let tr = t.track().clone();
+        match kind {
+            "play" | "open" => match &t.origin {
+                Origin::Queue(i) => {
+                    if Some(*i) != self.now.queue.current {
+                        self.skip(Cmd::Jump(*i));
+                    }
+                }
+                Origin::Local(_) if self.top_local().is_some_and(|v| v.selection.is_some()) => self.toggle_select(&tr.id),
+                Origin::Local(_) if self.top_local().is_some_and(|v| v.edit) => {}
+                _ => self.play_tracks(&t.list, t.index, &t.source, false, t.filtered),
+            },
+            "select" => self.toggle_select(&tr.id),
+            "fav" => self.toggle_favorite(&tr),
+            "remove" => match &t.origin {
+                Origin::Queue(i) => self.player.send(Cmd::Remove(*i, tr.id.clone())),
+                Origin::Local(uid) => {
+                    let uid = uid.clone();
+                    self.remove_with_undo(&uid, vec![tr.id.clone()]);
+                }
+                _ => {}
+            },
+            "move" => match &t.origin {
+                Origin::Queue(i) => {
+                    let len = self.now.queue.items.len() as i64;
+                    let first = self.now.queue.current.map(|c| c as i64 + 1).unwrap_or(0);
+                    let to = (*i as i64 + sub as i64).clamp(first, len - 1);
+                    if to != *i as i64 {
+                        self.player.send(Cmd::Move(*i, to as usize));
+                    }
+                }
+                Origin::Local(uid) => {
+                    let uid = uid.clone();
+                    let n = self.lib.playlist_tracks(&uid).len() as i64;
+                    let to = (t.index as i64 + sub as i64).clamp(0, n - 1) as usize;
+                    if to != t.index {
+                        self.lib.move_in_playlist(&uid, t.index, to);
+                        self.render();
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn toggle_select(&mut self, id: &str) {
+        if let Some(v) = self.top_local() {
+            if let Some(sel) = v.selection.as_mut() {
+                if !sel.remove(id) {
+                    sel.insert(id.to_string());
+                }
+            }
+        }
+        self.render();
+    }
+
+    fn remove_with_undo(&mut self, uid: &str, ids: Vec<String>) {
+        let removed = self.lib.remove_from_playlist(uid, &ids);
+        if removed.is_empty() {
+            return;
+        }
+        let n = removed.len();
+        if let Some(v) = self.top_local() {
+            if v.uid == uid {
+                v.undo = Some((uid.to_string(), removed));
+                if let Some(sel) = v.selection.as_mut() {
+                    for id in &ids {
+                        sel.remove(id);
+                    }
+                }
+            }
+        } else {
+            self.toast(if n == 1 { "Brano rimosso dalla playlist".to_string() } else { format!("{n} brani rimossi dalla playlist") });
+        }
+        self.render();
+    }
+
+    /// Azioni con nome: dipendono dalla pagina aperta.
+    fn key(&mut self, k: &str, kind: &str, sub: i32, _block: usize) {
+        let j = sub.max(0) as usize;
+        match (k, kind) {
+            ("retry", _) => self.retry_top(),
+            ("welcome", "button") => {
+                if j == 0 {
+                    self.set_tab(1);
+                    self.ui.invoke_focus_keys();
+                } else {
+                    self.open_import();
+                }
+            }
+            ("search-filter", "chip") => {
+                self.search.filter = SearchFilter::ALL[j.min(4)];
+                if !self.search.query.trim().is_empty() {
+                    self.do_search();
+                } else {
+                    self.render();
+                }
+            }
+            ("library-title", "icon") => match j {
+                0 => self.open_target(Target::Stats),
+                1 => self.open_import(),
+                _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new() }),
+            },
+            ("library-section", "chip") => {
+                self.libv.section = j.min(2);
+                self.libv.filter = TagFilter::default();
+                self.libv.tags_open = false;
+                self.render_scrolled_top();
+            }
+            ("tags", _) => self.tag_filter_act(kind, j),
+            ("artist-head", _) => self.artist_head(kind),
+            ("artist-more", _) => self.artist_more(),
+            ("artist-disco-tab", "chip") => {
+                if let Some((Page::Artist(a), _)) = self.stack.last_mut() {
+                    if let Load::Ready(p) = &a.load {
+                        a.singles = if p.albums.is_empty() { true } else { j == 1 };
+                    }
+                }
+                self.render();
+            }
+            ("collection", _) => self.collection_act(kind),
+            ("sort", _) => {}
+            ("selection-bar", "button") => self.selection_act(j),
+            ("edit-bar", "button") => {
+                if let Some(v) = self.top_local() {
+                    v.edit = false;
+                }
+                self.render();
+            }
+            ("undo-bar", "button") => {
+                if let Some(v) = self.top_local() {
+                    if let Some((uid, removed)) = v.undo.take() {
+                        if j == 0 {
+                            self.lib.restore_in_playlist(&uid, &removed);
+                        }
+                    }
+                }
+                self.render();
+            }
+            ("stats-period", "chip") => {
+                if let Some((Page::Stats { period, offset }, _)) = self.stack.last_mut() {
+                    *period = Period::ALL[j.min(3)];
+                    *offset = 0;
+                }
+                self.render_scrolled_top();
+            }
+            ("stats-pager", _) => {
+                if let Some((Page::Stats { offset, period }, _)) = self.stack.last_mut() {
+                    if *period != Period::All {
+                        if kind == "prev" {
+                            *offset -= 1;
+                        } else if kind == "next" && *offset < 0 {
+                            *offset += 1;
+                        }
+                    }
+                }
+                self.render_scrolled_top();
+            }
+            ("stats-top", "button") => {
+                if let Some((Page::Stats { period, offset }, _)) = self.stack.last() {
+                    let s = stats::summary(self.lib.plays(), &stats::range(*period, *offset, timeutil::today()), 10);
+                    let (tracks, label) = top_tracks(&s);
+                    if j == 0 {
+                        self.play_tracks(&tracks, 0, &label, false, false);
+                    } else {
+                        self.save_tracks_as_playlist(&label, &tracks);
+                    }
+                }
+            }
+            ("stats-reset", "button") => self.open_dialog(Dialog::ResetStats),
+            ("quality-saver", _) | ("quality-high", _) => {
+                let q = if k == "quality-saver" { AudioQuality::DataSaver } else { AudioQuality::High };
+                self.settings.set_quality(q);
+                self.save_settings();
+                self.player.send(Cmd::Quality(q));
+                self.toast(if q == AudioQuality::DataSaver { "Qualità: Risparmio dati" } else { "Qualità: Alta" });
+                self.render();
+            }
+            ("theme", "color") => {
+                if let Some((key, name, _, _)) = theme::THEMES.get(j) {
+                    self.settings.theme = key.to_string();
+                    self.save_settings();
+                    apply_theme(&self.ui, key);
+                    self.toast(format!("Colore: {name}"));
+                    self.render();
+                }
+            }
+            ("backup", "button") => {
+                if j == 0 {
+                    self.export_backup();
+                } else {
+                    self.import_backup();
+                }
+            }
+            ("open-data-dir", "button") => {
+                let _ = std::process::Command::new("explorer.exe").arg(crate::diag::data_dir()).spawn();
+            }
+            ("addto-new", _) => {
+                if let Some(Dialog::AddTo { tracks }) = self.dialog.take() {
+                    self.open_dialog(Dialog::NewPlaylist { tracks });
+                }
+            }
+            ("tags-dialog", "pill") => {
+                // Toglie un tag dal brano (finestra dei tag di un solo brano).
+                if let Some(Dialog::Tags { tracks }) = &self.dialog {
+                    if let [t] = tracks.as_slice() {
+                        let t = t.clone();
+                        let mut cur = self.lib.tags_of(&t.id);
+                        if let Some(tag) = cur.iter().nth(j).cloned() {
+                            cur.remove(&tag);
+                            self.lib.set_tags(&t, &cur);
+                            self.after_tags_changed();
+                        }
+                    }
+                }
+            }
+            ("tags-dialog", "chip") => {
+                if let Some(Dialog::Tags { tracks }) = &self.dialog {
+                    let tracks = tracks.clone();
+                    let used = self.unused_tags(&tracks);
+                    if let Some(tag) = used.get(j) {
+                        self.lib.add_tags(&tracks, std::slice::from_ref(tag));
+                        self.after_tags_changed();
+                    }
+                }
+            }
+            ("skipped", _) => {}
+            _ => {}
+        }
+    }
+
+    fn render_scrolled_top(&mut self) {
+        self.render();
+        self.ui.set_page_y(0.0);
+    }
+
+    fn save_settings(&mut self) {
+        if let Err(e) = self.settings.save_to(&crate::settings::Settings::path()) {
+            self.toast(format!("Impostazioni non salvate: {e}"));
+        }
+    }
+
+    pub fn back_action(&mut self, i: usize) {
+        let Some(v) = self.top_local() else { return };
+        let uid = v.uid.clone();
+        match i {
+            0 => {
+                v.searching = !v.searching;
+                v.query.clear();
+                let on = v.searching;
+                self.ui.set_field_text(SharedString::new());
+                self.render();
+                if on {
+                    self.ui.invoke_focus_keys();
+                }
+            }
+            1 => {
+                v.selection = if v.selection.is_some() { None } else { Some(BTreeSet::new()) };
+                v.edit = false;
+                self.render();
+            }
+            2 => {
+                v.edit = !v.edit;
+                v.selection = None;
+                if v.edit {
+                    v.searching = false;
+                    v.query.clear();
+                    v.filter = TagFilter::default();
+                }
+                self.render();
+            }
+            3 => self.open_dialog(Dialog::Rename { uid }),
+            _ => {
+                let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
+                self.open_dialog(Dialog::DeletePlaylist { uid, name });
+            }
+        }
+    }
+
+    fn selection_act(&mut self, j: usize) {
+        let Some(v) = self.top_local() else { return };
+        let uid = v.uid.clone();
+        let sel = v.selection.clone().unwrap_or_default();
+        let lv = LocalView { uid: uid.clone(), searching: v.searching, query: v.query.clone(), filter: v.filter.clone(), tags_open: false, selection: None, edit: false, undo: None, meta: None };
+        let (visible, _) = self.local_visible(&lv);
+        let chosen: Vec<Track> = visible.iter().filter(|t| sel.contains(&t.id)).cloned().collect();
+        match j {
+            0 => {
+                let all: BTreeSet<String> = visible.iter().map(|t| t.id.clone()).collect();
+                if let Some(v) = self.top_local() {
+                    v.selection = Some(if sel == all { BTreeSet::new() } else { all });
+                }
+                self.render();
+            }
+            1 if !chosen.is_empty() => self.add_to_playlist(chosen),
+            2 if !chosen.is_empty() => self.edit_tags(chosen),
+            3 if !chosen.is_empty() => {
+                let all_fav = chosen.iter().all(|t| self.lib.is_favorite(&t.id));
+                self.lib.set_favorites(&chosen, !all_fav);
+                self.toast(if all_fav { "Tolti dai preferiti" } else { "Aggiunti ai preferiti" });
+                self.update_track_flags();
+                self.render();
+            }
+            4 if !chosen.is_empty() => {
+                let ids = chosen.iter().map(|t| t.id.clone()).collect();
+                self.remove_with_undo(&uid, ids);
+            }
+            5 => {
+                if let Some(v) = self.top_local() {
+                    v.selection = None;
+                }
+                self.render();
+            }
+            _ => {}
+        }
+    }
+
+    // ------------------------------------------------------------------ tag
+
+    /// Tag della lista mostrata, nello stesso ordine dei chip del filtro.
+    fn available_tags(&mut self) -> Vec<String> {
+        let tagmap = self.lib.tag_map();
+        let empty = BTreeSet::new();
+        let (tracks, filter) = match self.stack.last() {
+            Some((Page::Local(v), _)) => (self.lib.playlist_tracks(&v.uid), v.filter.clone()),
+            _ => (if self.libv.section == 1 { self.lib.favorites() } else { self.lib.recent(200) }, self.libv.filter.clone()),
+        };
+        TagFilter::available(tracks.iter().map(|t| tagmap.get(&t.id).unwrap_or(&empty)), &filter)
+    }
+
+    fn tag_filter_act(&mut self, kind: &str, j: usize) {
+        let available = self.available_tags();
+        let (filter, open) = match self.stack.last_mut() {
+            Some((Page::Local(v), _)) => (&mut v.filter, &mut v.tags_open),
+            _ => (&mut self.libv.filter, &mut self.libv.tags_open),
+        };
+        match kind {
+            "toggle" => *open = !*open,
+            "clear" => *filter = TagFilter::default(),
+            "inc" => {
+                if let Some(t) = available.get(j) {
+                    filter.toggle_include(t);
+                }
+            }
+            "exc" => {
+                if let Some(t) = available.get(j) {
+                    filter.toggle_exclude(t);
+                }
+            }
+            "all" => filter.match_all = j == 1,
+            _ => {}
+        }
+        self.render();
+    }
+
+    pub fn edit_tags(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.open_dialog(Dialog::Tags { tracks });
+    }
+
+    fn unused_tags(&self, tracks: &[Track]) -> Vec<String> {
+        let mine: BTreeSet<String> = if let [t] = tracks { self.lib.tags_of(&t.id) } else { BTreeSet::new() };
+        self.lib.all_tags().into_iter().filter(|t| !mine.contains(t)).collect()
+    }
+
+    fn after_tags_changed(&mut self) {
+        self.update_track_flags();
+        self.show_dialog();
+        self.render();
+        self.render_queue(false);
+    }
+
+    fn submit_tags(&mut self, text: &str) -> bool {
+        let Some(Dialog::Tags { tracks }) = &self.dialog else { return true };
+        let tracks = tracks.clone();
+        if text.trim().is_empty() {
+            return true;
+        }
+        let parsed = tags::parse_many(text);
+        if parsed.is_empty() {
+            self.ui.global::<DialogState>().set_error("Usa lettere, numeri, - o _".into());
+            return false;
+        }
+        self.lib.add_tags(&tracks, &parsed);
+        let ds = self.ui.global::<DialogState>();
+        ds.set_text(SharedString::new());
+        ds.set_error(SharedString::new());
+        self.after_tags_changed();
+        true
+    }
+
+    // ------------------------------------------------------------------ artista, raccolte
+
+    fn artist_head(&mut self, kind: &str) {
+        let Some((Page::Artist(a), _)) = self.stack.last() else { return };
+        let Load::Ready(p) = &a.load else { return };
+        let (id, name, image, top) = (p.id.clone(), p.name.clone(), p.image.clone(), p.top_songs.clone());
+        match kind {
+            "follow" => {
+                let on = !self.lib.is_following(&id);
+                self.lib.set_following(&id, &name, &image, on);
+                if on {
+                    self.toast(format!("Segui {name}: le sue uscite in Home"));
+                    self.check_artist_releases(id);
+                } else {
+                    self.rel.forget(&id);
+                    self.toast(format!("Non segui più {name}"));
+                }
+                self.render();
+            }
+            "play" => self.play_tracks(&top, 0, &name, false, false),
+            "shuffle" => self.play_tracks(&top, 0, &name, true, false),
+            _ => {}
+        }
+    }
+
+    fn artist_more(&mut self) {
+        let Some((Page::Artist(a), _)) = self.stack.last_mut() else { return };
+        let Load::Ready(p) = &a.load else { return };
+        if matches!(a.all, Some(Load::Loading)) {
+            return;
+        }
+        if a.show_all {
+            a.show_all = false;
+        } else if p.top_songs.len() > 5 && (p.all_songs.is_none() || matches!(a.all, Some(Load::Ready(_)))) {
+            a.show_all = true;
+        } else if let Some(rf) = p.all_songs.clone() {
+            a.all = Some(Load::Loading);
+            let id = a.id.clone();
+            spawn(
+                &self.net,
+                move |n| n.yt().playlist(&rf.browse_id, rf.params.as_deref(), 50, |_, _| {}).map(|pl| pl.tracks).map_err(|e| e.to_string()),
+                move |app, r| {
+                    for (pg, _) in app.stack.iter_mut() {
+                        if let Page::Artist(v) = pg {
+                            if v.id == id {
+                                match &r {
+                                    Ok(t) if !t.is_empty() => v.all = Some(Load::Ready(t.clone())),
+                                    _ => v.all = None,
+                                }
+                                v.show_all = true;
+                            }
+                        }
+                    }
+                },
+            );
+        }
+        self.render();
+    }
+
+    /// Uscite di un artista (all'apertura della pagina o quando lo si segue), se vecchie di 6 ore.
+    pub fn check_artist_releases(&mut self, id: String) {
+        let checked = self.rel.checked_at(&id);
+        if now_ms() - checked < releases::STALE_MS {
+            return;
+        }
+        let stored = self.rel.stored(&id);
+        let first = checked == 0;
+        spawn(
+            &self.net,
+            move |n| {
+                let r = releases::refresh_artist(&n.yt(), &id, None, &stored, first);
+                (id, r)
+            },
+            |app, (id, r)| match r {
+                Ok((_, list)) => app.rel.put(&id, list, now_ms()),
+                Err(e) => diag::log(format!("Uscite di {id} non aggiornate: {e}")),
+            },
+        );
+    }
+
+    fn collection_act(&mut self, kind: &str) {
+        let Some((top, _)) = self.stack.last() else { return };
+        match top {
+            Page::Local(v) => {
+                let uid = v.uid.clone();
+                if kind == "skipped" {
+                    self.open_dialog(Dialog::Skipped { uid });
+                }
+            }
+            Page::Album { id, load: Load::Ready(p), .. } => {
+                let (id, p) = (id.clone(), p.clone());
+                match kind {
+                    "play" => self.play_tracks(&p.tracks, 0, &p.title, false, false),
+                    "shuffle" => self.play_tracks(&p.tracks, 0, &p.title, true, false),
+                    "save" => self.save_collection(&p.title, "youtube", &album_url(&id), &p.tracks),
+                    "owner" => {
+                        let artist = p.artist_id.clone().map(|i| (i, p.artist.clone())).or_else(|| p.artists.first().map(|a| (a.id.clone(), a.name.clone())));
+                        if let Some((id, name)) = artist {
+                            self.open_target(Target::Artist { id, name });
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Page::YtList { id, title, load: Load::Ready(p) } => {
+                let (id, name, p) = (id.clone(), if p.title.is_empty() { title.clone() } else { p.title.clone() }, p.clone());
+                match kind {
+                    "play" => self.play_tracks(&p.tracks, 0, &name, false, false),
+                    "shuffle" => self.play_tracks(&p.tracks, 0, &name, true, false),
+                    "save" => self.save_collection(&name, "youtube", &playlist_url(&id), &p.tracks),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn save_collection(&mut self, name: &str, source: &str, url: &str, tracks: &[Track]) {
+        if let Some(uid) = self.saved_uid(url) {
+            self.toast("Già nella libreria");
+            self.open_target(Target::Local(uid));
+            return;
+        }
+        self.lib.create_playlist(name, source, Some(url), tracks);
+        self.toast(format!("\"{name}\" salvata nella libreria"));
+        self.render();
+    }
+
+    fn save_tracks_as_playlist(&mut self, name: &str, tracks: &[Track]) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.lib.create_playlist(name, "local", None, tracks);
+        self.toast(format!("Playlist \"{name}\" salvata"));
+    }
+
+    // ------------------------------------------------------------------ playlist locali
+
+    /// Album e anni per ordinare (solo se l'ordine scelto li usa), un brano alla volta.
+    pub fn fetch_meta_if_needed(&mut self, uid: &str) {
+        let st = self.lib.sort_state(uid);
+        if !st.key.needs_meta() {
+            return;
+        }
+        let missing: Vec<String> = self.lib.playlist_tracks(uid).into_iter().filter(|t| !self.lib.has_meta(&t.id)).map(|t| t.id).collect();
+        if missing.is_empty() {
+            return;
+        }
+        if let Some(v) = self.top_local() {
+            if v.meta.is_some() {
+                return;
+            }
+            v.meta = Some((0, missing.len()));
+        }
+        let net = self.net.clone();
+        let uid = uid.to_string();
+        std::thread::spawn(move || {
+            let total = missing.len();
+            for (i, id) in missing.into_iter().enumerate() {
+                let meta = net.yt().track_meta(&id).ok().flatten();
+                let extra = meta.map(|m| TrackExtra { album: m.album, year: m.year }).unwrap_or(TrackExtra { album: None, year: None });
+                let uid = uid.clone();
+                let last = i + 1 == total;
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_app(move |app| {
+                        app.lib.set_meta(vec![(id, extra)]);
+                        if let Some(v) = app.top_local() {
+                            if v.uid == uid {
+                                v.meta = if last { None } else { Some((i + 1, total)) };
+                            }
+                        }
+                        app.render();
+                    })
+                });
+            }
+        });
+    }
+
+    pub fn add_to_playlist(&mut self, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.open_dialog(Dialog::AddTo { tracks });
+    }
+
+    // ------------------------------------------------------------------ ricerca
+
+    pub fn field_edited(&mut self, text: String) {
+        if let Some(v) = self.top_local() {
+            v.query = text;
+            self.render();
+            return;
+        }
+        if self.tab == 1 && self.stack.is_empty() {
+            self.search.query = text;
+            if self.search.query.trim().is_empty() {
+                self.search.seq += 1;
+                self.search.state = SearchState::Idle;
+                self.render();
+            }
+        }
+    }
+
+    pub fn field_accepted(&mut self, text: String) {
+        if self.top_local().is_some() {
+            return;
+        }
+        if self.tab == 1 && self.stack.is_empty() {
+            self.search.query = text;
+            self.do_search();
+        }
+    }
+
+    pub fn do_search(&mut self) {
+        let q = self.search.query.trim().to_string();
+        if q.is_empty() {
+            return;
+        }
+        diag::log(format!("UI: cerco \"{q}\""));
+        self.search.seq += 1;
+        let seq = self.search.seq;
+        let filter = self.search.filter;
+        self.search.state = SearchState::Loading;
+        self.render_scrolled_top();
+        spawn(
+            &self.net,
+            move |n| search(n, &q, filter),
+            move |app, r| {
+                if app.search.seq != seq {
+                    return;
+                }
+                app.search.state = match r {
+                    Ok(res) => {
+                        diag::log(format!("UI: {} brani trovati", res.results.len()));
+                        if std::env::var_os("HYBRIS_DEMO").is_some() && !app.now.queue.current.is_some() && !res.results.is_empty() {
+                            let src = format!("Ricerca: {}", res.query);
+                            app.play_tracks(&res.results, 0, &src, false, false);
+                        }
+                        SearchState::Ready(res)
+                    }
+                    Err(e) => {
+                        diag::log(format!("UI: ricerca non riuscita: {e}"));
+                        SearchState::Failed(friendly(&e))
+                    }
+                };
+            },
+        );
+    }
+
+    pub fn demo(&mut self, q: String) {
+        self.set_tab(1);
+        self.ui.set_field_text(q.as_str().into());
+        self.search.query = q;
+        self.do_search();
+    }
+
+    // ------------------------------------------------------------------ Home
+
+    /// Copertine delle Tendenze e uscite degli artisti seguiti (una volta per avvio, come Android).
+    pub fn home_loads(&mut self) {
+        if !self.trend_loading {
+            self.trend_loading = true;
+            for (id, _, _) in pages::TRENDS_ITALY.iter().chain(pages::TRENDS_GLOBAL.iter()) {
+                if self.yt_lists.contains_key(*id) {
+                    continue;
+                }
+                let id = id.to_string();
+                spawn(
+                    &self.net,
+                    {
+                        let id = id.clone();
+                        move |n| n.yt().playlist(&id, None, 200, |_, _| {}).ok()
+                    },
+                    move |app, r| {
+                        if let Some(pl) = r {
+                            app.yt_lists.insert(id, pl);
+                        }
+                    },
+                );
+            }
+        }
+        if !self.releases_checking {
+            self.releases_checking = true;
+            let ids: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
+            for id in ids {
+                self.check_artist_releases(id);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ finestre
+
+    pub fn open_dialog(&mut self, d: Dialog) {
+        self.close_menu();
+        let ds = self.ui.global::<DialogState>();
+        ds.set_text(SharedString::new());
+        ds.set_error(SharedString::new());
+        ds.set_progress(SharedString::new());
+        ds.set_busy(false);
+        if let Dialog::Rename { uid } = &d {
+            ds.set_text(self.lib.playlist(uid).map(|p| p.name.clone()).unwrap_or_default().into());
+        }
+        self.dialog = Some(d);
+        self.show_dialog();
+        let ds = self.ui.global::<DialogState>();
+        ds.set_focus_serial(ds.get_focus_serial() + 1);
+        ds.set_open(true);
+        self.load_dialog();
+    }
+
+    pub fn close_dialog(&mut self) {
+        if let Some(Dialog::Import { cancel, .. }) = &self.dialog {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.dialog = None;
+        self.dialog_list.clear();
+        self.ui.global::<DialogState>().set_open(false);
+        self.ui.invoke_focus_keys();
+    }
+
+    /// Riempie la finestra dallo stato (`self.dialog`).
+    fn show_dialog(&mut self) {
+        let Some(d) = &self.dialog else { return };
+        let ds = self.ui.global::<DialogState>();
+        let mut blocks: Vec<B> = Vec::new();
+        let mut acts: Vec<Act> = Vec::new();
+        let (style, title, body, input, placeholder, confirm, danger, cancel) = match d {
+            Dialog::NewPlaylist { .. } => (0, "Nuova playlist".to_string(), String::new(), true, "Nome della playlist", "Crea", false, "Annulla"),
+            Dialog::Rename { .. } => (0, "Rinomina playlist".into(), String::new(), true, "Nome della playlist", "Salva", false, "Annulla"),
+            Dialog::DeletePlaylist { name, .. } => (0, "Eliminare la playlist?".into(), format!("\"{name}\" verrà rimossa. I preferiti restano."), false, "", "Elimina", true, "Annulla"),
+            Dialog::ResetStats => (
+                0,
+                "Azzerare le statistiche?".into(),
+                "Cancella tutti gli ascolti registrati: classifiche e Wrapped ripartono da zero. Non si può annullare.".into(),
+                false,
+                "",
+                "Azzera",
+                true,
+                "Annulla",
+            ),
+            Dialog::Import { busy, .. } => (0, "Importa playlist".into(), "Incolla il link di una playlist pubblica YouTube o Spotify.".into(), !*busy, "https://…", if *busy { "" } else { "Importa" }, false, "Annulla"),
+            Dialog::AddTo { .. } => {
+                blocks.push(B { kind: K::Browse, title: "Nuova playlist".into(), icon: Ic::Add, ..Default::default() });
+                acts.push(Act::Key("addto-new"));
+                for p in self.lib.playlists() {
+                    blocks.push(B { kind: K::Browse, title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() });
+                    acts.push(Act::Open(Target::Local(p.uid.clone())));
+                }
+                (2, "Aggiungi a playlist".into(), String::new(), false, "", "", false, "Annulla")
+            }
+            Dialog::Tags { tracks } => {
+                let (title, body) = match tracks.as_slice() {
+                    [t] => ("Tag del brano".to_string(), t.title.clone()),
+                    many => (format!("Tag di {} brani", many.len()), "I tag si aggiungono a tutti i brani scelti.".to_string()),
+                };
+                if let [t] = tracks.as_slice() {
+                    let cur = self.lib.tags_of(&t.id);
+                    if cur.is_empty() {
+                        blocks.push(B { kind: K::Text, subtitle: "Ancora nessun tag.".into(), ..Default::default() });
+                        acts.push(Act::None);
+                    } else {
+                        blocks.push(B { kind: K::Pills, cards: cur.iter().map(|t| C { title: tags::label(t), icon: Ic::Close, ..Default::default() }).collect(), ..Default::default() });
+                        acts.push(Act::Key("tags-dialog"));
+                    }
+                }
+                let unused = self.unused_tags(tracks);
+                if !unused.is_empty() {
+                    blocks.push(B { kind: K::Text, title: "Già usati".into(), value: 12.0, ..Default::default() });
+                    acts.push(Act::None);
+                    blocks.push(B { kind: K::Chips, cards: unused.iter().map(|t| card(&tags::label(t))).collect(), ..Default::default() });
+                    acts.push(Act::Key("tags-dialog"));
+                }
+                (0, title, body, true, "Nuovo tag (es. corsa chill)", "Fatto", false, "")
+            }
+            Dialog::Links { load, .. } => {
+                match load {
+                    Load::Loading => {
+                        blocks.push(B::titled(K::Loading, ""));
+                        acts.push(Act::None);
+                    }
+                    Load::Failed(e) => {
+                        blocks.push(B { kind: K::Text, subtitle: e.clone(), ..Default::default() });
+                        acts.push(Act::None);
+                    }
+                    Load::Ready(l) => {
+                        for a in &l.artists {
+                            blocks.push(B { kind: K::Browse, title: a.name.clone(), subtitle: "Artista".into(), cover: a.thumb.clone(), round: true, ..Default::default() });
+                            acts.push(Act::Open(Target::Artist { id: a.id.clone(), name: a.name.clone() }));
+                        }
+                        if let Some(al) = &l.album {
+                            blocks.push(B { kind: K::Browse, title: al.title.clone(), subtitle: if al.subtitle.is_empty() { "Album".into() } else { al.subtitle.clone() }, cover: al.thumb.clone(), ..Default::default() });
+                            acts.push(Act::Open(Target::Album { id: al.id.clone(), title: al.title.clone() }));
+                        }
+                        if blocks.is_empty() {
+                            blocks.push(B { kind: K::Text, subtitle: "Nessun artista o album collegato a questo brano.".into(), ..Default::default() });
+                            acts.push(Act::None);
+                        }
+                    }
+                }
+                (2, "Vai all'artista o all'album".into(), String::new(), false, "", "", false, "Chiudi")
+            }
+            Dialog::Skipped { uid } => {
+                let rows = self.lib.skipped(uid);
+                for r in &rows {
+                    let label = if r.count > 1 { format!("{} (×{})", r.label, r.count) } else { r.label.clone() };
+                    blocks.push(B { kind: K::Info, title: r.reason.clone(), subtitle: label, ..Default::default() });
+                    acts.push(Act::None);
+                }
+                (0, skipped_title(&rows), "Non trovati su YouTube Music durante l'importazione.".into(), false, "", "Non mostrare più", false, "Chiudi")
+            }
+        };
+        ds.set_style(style);
+        ds.set_title(title.into());
+        ds.set_body(body.into());
+        ds.set_has_input(input);
+        ds.set_placeholder(placeholder.into());
+        ds.set_confirm(confirm.into());
+        ds.set_danger(danger);
+        ds.set_cancel(cancel.into());
+        let enabled = match d {
+            Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { .. } => !ds.get_text().trim().is_empty(),
+            _ => true,
+        };
+        ds.set_confirm_enabled(enabled);
+        let ui = self.ui.clone_strong();
+        self.dialog_list.sync(blocks, acts, &ui);
+    }
+
+    /// Lavoro di rete che parte con la finestra (link del brano).
+    fn load_dialog(&mut self) {
+        let Some(Dialog::Links { track, load: Load::Loading }) = &self.dialog else { return };
+        let id = track.id.clone();
+        let id2 = id.clone();
+        spawn(
+            &self.net,
+            move |n| n.yt().song_links(&id).map_err(|e| e.to_string()),
+            move |app, r| {
+                if let Some(Dialog::Links { track, load }) = &mut app.dialog {
+                    if track.id == id2 {
+                        *load = match r {
+                            Ok(l) => Load::Ready(l),
+                            Err(e) => Load::Failed(friendly(&e)),
+                        };
+                        app.show_dialog();
+                    }
+                }
+            },
+        );
+    }
+
+    pub fn show_links(&mut self, t: &Track) {
+        self.open_dialog(Dialog::Links { track: t.clone(), load: Load::Loading });
+    }
+
+    fn dialog_open_target(&mut self, target: Target) {
+        match (&self.dialog, target) {
+            (Some(Dialog::AddTo { tracks }), Target::Local(uid)) => {
+                let tracks = tracks.clone();
+                let n = self.lib.add_to_playlist(&uid, &tracks);
+                let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
+                self.close_dialog();
+                self.toast(if n == 0 { format!("Già in \"{name}\"") } else { format!("Aggiunto a \"{name}\"") });
+                self.render();
+            }
+            (Some(Dialog::Links { .. }), t) => {
+                self.close_dialog();
+                self.open_target(t);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn dialog_edited(&mut self, text: String) {
+        let ds = self.ui.global::<DialogState>();
+        ds.set_error(SharedString::new());
+        if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. })) {
+            ds.set_confirm_enabled(!text.trim().is_empty());
+        }
+    }
+
+    pub fn dialog_accepted(&mut self, text: String) {
+        if matches!(self.dialog, Some(Dialog::Tags { .. })) {
+            self.submit_tags(&text);
+            return;
+        }
+        if !text.trim().is_empty() {
+            self.dialog_confirmed();
+        }
+    }
+
+    pub fn dialog_confirmed(&mut self) {
+        let text = self.ui.global::<DialogState>().get_text().trim().to_string();
+        let Some(d) = self.dialog.take() else { return };
+        match d {
+            Dialog::NewPlaylist { tracks } => {
+                if text.is_empty() {
+                    self.dialog = Some(Dialog::NewPlaylist { tracks });
+                    return;
+                }
+                let uid = self.lib.create_playlist(&text, "local", None, &tracks);
+                self.close_dialog();
+                if tracks.is_empty() {
+                    self.toast(format!("Playlist \"{text}\" creata"));
+                    self.open_target(Target::Local(uid));
+                } else {
+                    self.toast(format!("Aggiunto a \"{text}\""));
+                    self.render();
+                }
+            }
+            Dialog::Rename { uid } => {
+                if !text.is_empty() {
+                    self.lib.rename_playlist(&uid, &text);
+                }
+                self.close_dialog();
+                self.render();
+            }
+            Dialog::DeletePlaylist { uid, name } => {
+                self.lib.delete_playlist(&uid);
+                self.close_dialog();
+                if matches!(self.stack.last(), Some((Page::Local(v), _)) if v.uid == uid) {
+                    self.back();
+                }
+                self.toast(format!("\"{name}\" eliminata"));
+                self.render();
+            }
+            Dialog::ResetStats => {
+                self.lib.clear_plays();
+                self.close_dialog();
+                self.toast("Statistiche azzerate");
+                self.render();
+            }
+            Dialog::Import { cancel, .. } => {
+                self.dialog = Some(Dialog::Import { cancel: cancel.clone(), busy: true });
+                self.start_import(text, cancel);
+            }
+            Dialog::Tags { tracks } => {
+                self.dialog = Some(Dialog::Tags { tracks });
+                if self.submit_tags(&text) {
+                    self.close_dialog();
+                }
+            }
+            Dialog::Skipped { uid } => {
+                self.lib.hide_skipped(&uid);
+                self.close_dialog();
+                self.render();
+            }
+            other => {
+                self.dialog = Some(other);
+                self.close_dialog();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ importazione
+
+    fn open_import(&mut self) {
+        self.open_dialog(Dialog::Import { cancel: Arc::new(AtomicBool::new(false)), busy: false });
+    }
+
+    fn start_import(&mut self, url: String, cancel: Arc<AtomicBool>) {
+        if url.is_empty() {
+            return;
+        }
+        diag::log(format!("UI: importo {url}"));
+        self.show_dialog();
+        let ds = self.ui.global::<DialogState>();
+        ds.set_busy(true);
+        ds.set_progress("Leggo la playlist…".into());
+        let net = self.net.clone();
+        std::thread::spawn(move || {
+            let r = importer::import(&net.ex.it, &url, &cancel, |p| {
+                let text = if p.total > 0 { format!("{} • {}/{} • trovati {}", p.title, p.processed, p.total, p.matched) } else { p.label.clone() };
+                let _ = slint::invoke_from_event_loop(move || {
+                    with_app(move |app| {
+                        if matches!(app.dialog, Some(Dialog::Import { .. })) {
+                            app.ui.global::<DialogState>().set_progress(text.into());
+                        }
+                    })
+                });
+            });
+            let cancelled = cancel.load(Ordering::Relaxed);
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| {
+                    if cancelled {
+                        return;
+                    }
+                    match r {
+                        Ok(res) => {
+                            let uid = app.lib.create_playlist(&res.name, res.source, Some(&res.url), &res.tracks);
+                            if !res.skipped.is_empty() {
+                                app.lib.set_skipped(&uid, res.skipped.clone());
+                            }
+                            app.close_dialog();
+                            let skipped = if res.skipped.is_empty() {
+                                String::new()
+                            } else if res.skipped.iter().any(|s| s.count == 0) {
+                                " (alcuni non importati)".into()
+                            } else {
+                                format!(" ({} non importati)", res.skipped.iter().map(|s| s.count).sum::<u32>())
+                            };
+                            app.toast(format!("Importata \"{}\": {} brani{skipped}", res.name, res.tracks.len()));
+                            app.open_target(Target::Local(uid));
+                        }
+                        Err(e) => {
+                            if let Some(Dialog::Import { cancel, .. }) = app.dialog.take() {
+                                app.dialog = Some(Dialog::Import { cancel: Arc::new(AtomicBool::new(false)), busy: false });
+                                drop(cancel);
+                            }
+                            app.show_dialog();
+                            let ds = app.ui.global::<DialogState>();
+                            ds.set_busy(false);
+                            ds.set_progress(SharedString::new());
+                            ds.set_error(friendly(&e).into());
+                        }
+                    }
+                })
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ backup
+
+    fn export_backup(&mut self) {
+        let snap = self.lib.snapshot(env!("CARGO_PKG_VERSION"));
+        let n = snap.playlists.len();
+        let text = match serde_json::to_string_pretty(&snap) {
+            Ok(t) => t,
+            Err(e) => {
+                self.toast(format!("Backup non salvato: {e}"));
+                return;
+            }
+        };
+        let owner = crate::win::foreground();
+        let name = format!("hybris-backup-{}.json", timeutil::today().iso());
+        std::thread::spawn(move || {
+            let Some(path) = crate::win::file_dialog(owner, true, "Esporta la libreria", &name) else { return };
+            let r = std::fs::write(&path, text);
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| match r {
+                    Ok(()) => {
+                        diag::log(format!("Backup salvato in {}", path.display()));
+                        app.toast(format!("Backup salvato: {n} playlist, cuori, tag e ascolti"));
+                    }
+                    Err(e) => app.toast(format!("Backup non salvato: {e}")),
+                })
+            });
+        });
+    }
+
+    fn import_backup(&mut self) {
+        let owner = crate::win::foreground();
+        std::thread::spawn(move || {
+            let Some(path) = crate::win::file_dialog(owner, false, "Importa un backup", "") else { return };
+            let r = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| backup::parse(&t));
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| match r {
+                    Ok(b) => {
+                        let plan = backup::plan(&app.lib.snapshot(env!("CARGO_PKG_VERSION")), &b);
+                        if plan.is_empty() {
+                            app.toast("Backup importato: la libreria aveva già tutto");
+                            return;
+                        }
+                        let what = plan.describe();
+                        app.lib.apply(plan);
+                        app.toast(format!("Backup importato: {what}"));
+                        app.update_track_flags();
+                        app.render();
+                    }
+                    Err(e) => app.toast(format!("Backup non importato: {e}")),
+                })
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------ Wrapped
+
+    pub fn open_story(&mut self, period: Period, offset: i32) {
+        let range = stats::range(period, offset, timeutil::today());
+        let s = stats::summary(self.lib.plays(), &range, 5);
+        let p = theme::palette(&self.settings.theme);
+        let (c1, c2) = (model::rgb(Some(p.story[0])), model::rgb(Some(p.story[1])));
+        let (k1, k2) = (model::rgb(Some(p.cta[1])), model::rgb(Some(p.cta[0])));
+        let icons = self.ui.global::<super::Icons>();
+        let mut cards: Vec<StoryCard> = Vec::new();
+        let mut urls: Vec<String> = Vec::new();
+        let mut push = |label: String, big: String, title: String, subtitle: String, cover: String, lines: Vec<C>, alt: bool| {
+            let size = covers::BIG;
+            if !cover.is_empty() {
+                model::request(&cover, size, false);
+            }
+            for l in &lines {
+                if !l.cover.is_empty() {
+                    model::request(&l.cover, covers::SMALL, false);
+                }
+            }
+            cards.push(StoryCard {
+                label: label.into(),
+                big: big.into(),
+                title: title.into(),
+                subtitle: subtitle.into(),
+                color1: if alt { k1 } else { c1 },
+                color2: if alt { k2 } else { c2 },
+                cover: model::image(&cover, size),
+                cover_url: cover.as_str().into(),
+                lines: ModelRc::new(VecModel::from(lines.iter().map(|l| model::to_card(l, &icons, covers::SMALL)).collect::<Vec<Card>>())),
+            });
+            urls.push(cover);
+        };
+        if s.is_empty() {
+            push("Il tuo Wrapped".into(), String::new(), "Ancora niente da raccontare".into(), "Ascolta un po' di musica e torna qui.".into(), String::new(), Vec::new(), false);
+        } else {
+            push("Il tuo Wrapped".into(), String::new(), range.label.clone(), format!("{}. Ecco com'è andata, tocca per andare avanti.", range.label), String::new(), Vec::new(), false);
+            push("Hai ascoltato".into(), minutes_label(s.minutes), "di musica".into(), format!("{} ascolti, {} brani diversi", num(s.plays), num(s.distinct_tracks)), String::new(), Vec::new(), true);
+            if let Some(a) = s.top_artists.first() {
+                push("Il tuo artista n. 1".into(), String::new(), a.name.clone(), format!("{} · {} brani", minutes_label(a.listened_ms / 60_000), a.tracks), a.thumb_url.clone(), Vec::new(), false);
+            }
+            if s.top_artists.len() > 1 {
+                let lines = s.top_artists.iter().enumerate().map(|(i, a)| C { title: format!("{}. {}", i + 1, a.name), subtitle: minutes_label(a.listened_ms / 60_000), cover: a.thumb_url.clone(), round: true, ..Default::default() }).collect();
+                push("I tuoi artisti top".into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+            }
+            if let Some(t) = s.top_tracks.first() {
+                push("La tua canzone".into(), String::new(), t.title.clone(), format!("{} · L'hai ascoltata {} volte", t.artist, t.plays), t.thumb_url.clone(), Vec::new(), false);
+            }
+            if s.top_tracks.len() > 1 {
+                let lines = s.top_tracks.iter().enumerate().map(|(i, t)| C { title: format!("{}. {}", i + 1, t.title), subtitle: t.artist.clone(), cover: t.thumb_url.clone(), ..Default::default() }).collect();
+                push("Le tue canzoni top".into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+            }
+            let (kind, line) = stats::listener_type(s.peak_hour());
+            let mut sub = line.to_string();
+            if let Some(h) = s.peak_hour() {
+                sub.push_str(&format!("\nIl tuo picco: alle {h}:00"));
+            }
+            if let Some((d, m)) = s.busiest_day() {
+                sub.push_str(&format!("\nIl giorno più intenso: {} ({})", timeutil::day_month(d), minutes_label(m)));
+            }
+            push("Che ascoltatore sei?".into(), String::new(), kind.into(), sub, String::new(), Vec::new(), false);
+            if s.new_artists > 0 {
+                push("Esploratore".into(), num(s.new_artists), "artisti scoperti per la prima volta".into(), String::new(), String::new(), Vec::new(), true);
+            }
+            let mut lines = vec![
+                C { title: minutes_label(s.minutes), subtitle: "di musica".into(), ..Default::default() },
+                C { title: num(s.distinct_tracks), subtitle: "brani diversi".into(), ..Default::default() },
+                C { title: num(s.distinct_artists), subtitle: "artisti".into(), ..Default::default() },
+            ];
+            if s.best_streak_days > 1 {
+                lines.push(C { title: s.best_streak_days.to_string(), subtitle: "giorni di fila con la musica".into(), ..Default::default() });
+            }
+            push(format!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, false);
+        }
+        let (tracks, label) = top_tracks(&s);
+        let share = {
+            let mut t = format!("Il mio Hybris Wrapped · {}\n", range.fixed_label());
+            t.push_str(&format!("{} di musica\n", minutes_label(s.minutes)));
+            if let Some(a) = s.top_artists.first() {
+                t.push_str(&format!("Artista n. 1: {}\n", a.name));
+            }
+            if let Some(tr) = s.top_tracks.first() {
+                t.push_str(&format!("Canzone: {} – {}\n", tr.title, tr.artist));
+            }
+            t
+        };
+        let model = Rc::new(VecModel::from(cards));
+        let st = self.ui.global::<StoryState>();
+        st.set_cards(ModelRc::from(model.clone()));
+        st.set_index(0);
+        st.set_open(true);
+        let _ = urls;
+        STORY.with(|c| *c.borrow_mut() = Some(Story { model, tracks, label, share }));
+    }
+
+    pub fn story_cover_arrived(&self, url: &str) {
+        STORY.with(|c| {
+            let c = c.borrow();
+            let Some(s) = c.as_ref() else { return };
+            let icons = self.ui.global::<super::Icons>();
+            for i in 0..s.model.row_count() {
+                let Some(mut card) = s.model.row_data(i) else { continue };
+                let mut hit = false;
+                if card.cover_url == url {
+                    card.cover = model::image(url, covers::BIG);
+                    hit = true;
+                }
+                let lines: Vec<Card> = card.lines.iter().collect();
+                if lines.iter().any(|l| l.cover_url == url) {
+                    let fixed: Vec<Card> = lines
+                        .into_iter()
+                        .map(|mut l| {
+                            if l.cover_url == url {
+                                l.cover = model::image(url, covers::SMALL);
+                            }
+                            l
+                        })
+                        .collect();
+                    card.lines = ModelRc::new(VecModel::from(fixed));
+                    hit = true;
+                }
+                if hit {
+                    s.model.set_row_data(i, card);
+                }
+            }
+            let _ = icons;
+        });
+    }
+
+    pub fn story_action(&mut self, i: i32) {
+        let data = STORY.with(|c| c.borrow().as_ref().map(|s| (s.tracks.clone(), s.label.clone(), s.share.clone())));
+        let Some((tracks, label, share)) = data else { return };
+        match i {
+            0 => {
+                if !tracks.is_empty() {
+                    self.ui.global::<StoryState>().set_open(false);
+                    self.play_tracks(&tracks, 0, &label, false, false);
+                }
+            }
+            1 => self.save_tracks_as_playlist(&label, &tracks),
+            _ => {
+                if crate::win::copy_text(&share) {
+                    self.toast("Testo copiato negli appunti: incollalo dove vuoi");
+                } else {
+                    self.toast("Appunti non disponibili, riprova");
+                }
+            }
+        }
+    }
+}
+
+/// Brani più ascoltati del periodo come coda, con il nome della playlist del Wrapped.
+fn top_tracks(s: &Summary) -> (Vec<Track>, String) {
+    let tracks = s.top_tracks.iter().map(|t| Track { id: t.track_id.clone(), title: t.title.clone(), artists: t.artist.clone(), thumbnail: t.thumb_url.clone(), ..Default::default() }).collect();
+    (tracks, format!("Wrapped · {}", s.range.fixed_label()))
+}
+
+/// Ricerca come MainViewModel.search: in "Tutto" anche la lista completa dei brani, in parallelo.
+fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult, String> {
+    let yt = n.yt();
+    if filter == SearchFilter::All {
+        let (all, songs) = std::thread::scope(|s| {
+            let h = s.spawn(|| {
+                n.yt()
+                    .search_filtered(q, SearchFilter::Songs)
+                    .map(|v| v.into_iter().filter_map(|f| if let Filtered::Song(t) = f { Some(t) } else { None }).collect::<Vec<_>>())
+                    .unwrap_or_else(|e| {
+                        diag::log(format!("Ricerca brani (per Tutto) fallita: {e}"));
+                        Vec::new()
+                    })
+            });
+            let all = yt.search_all(q);
+            (all, h.join().unwrap_or_default())
+        });
+        let all = ranking::fill_durations(all.map_err(|e| e.to_string())?, &songs);
+        let top_song: std::collections::HashSet<String> = match &all.top {
+            Some(TopResult::Song(t)) => [t.id.clone()].into_iter().collect(),
+            _ => Default::default(),
+        };
+        let top_artist = match &all.top {
+            Some(TopResult::Artist(a)) => Some(a.name.clone()),
+            _ => None,
+        };
+        let results = ranking::with_exact_from(q, all.songs.clone(), &songs, &top_song, top_artist.as_deref());
+        Ok(SearchResult { query: q.to_string(), results, is_fallback: all.is_fallback, top: all.top, artists: all.artists, albums: all.albums, playlists: all.playlists })
+    } else {
+        let items = yt.search_filtered(q, filter).map_err(|e| e.to_string())?;
+        let mut r = SearchResult { query: q.to_string(), ..Default::default() };
+        let mut songs = Vec::new();
+        for it in items {
+            match it {
+                Filtered::Song(t) => songs.push(t),
+                Filtered::Artist(a) => r.artists.push(a),
+                Filtered::Album(a) => r.albums.push(a),
+                Filtered::Playlist(p) => r.playlists.push(p),
+            }
+        }
+        r.results = ranking::rank(q, songs);
+        Ok(r)
+    }
+}

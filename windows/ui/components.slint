@@ -1,0 +1,510 @@
+// Componenti di base, copiati da quelli Compose dell'app Android (misure in px = dp).
+
+import { Theme, Icons, Bridge } from "theme.slint";
+
+export component Icon inherits Path {
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: Theme.text;
+}
+
+// Cerchio che gira (CircularProgressIndicator).
+export component Spinner inherits Path {
+    in property <color> color: Theme.accent;
+    property <angle> a: animation-tick() / 1ms * 0.36deg;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    fill: transparent;
+    stroke: root.color;
+    stroke-width: 2.5px;
+    commands: "M " + (12 + 9 * Math.cos(root.a)) + " " + (12 + 9 * Math.sin(root.a)) + " A 9 9 0 1 1 " + (12 + 9 * Math.cos(root.a + 270deg)) + " " + (12 + 9 * Math.sin(root.a + 270deg));
+}
+
+export component IconBtn inherits Rectangle {
+    in property <string> icon;
+    in property <length> size: 48px;
+    in property <length> icon-size: 24px;
+    in property <color> tint: Theme.text;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    Icon {
+        x: (root.size - root.icon-size) / 2;
+        y: (root.size - root.icon-size) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        commands: root.icon;
+        fill: root.enabled ? root.tint : root.tint.with-alpha(0.38);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Play/pausa: pieno (colore dell'app) o solo icona.
+export component PlayPause inherits Rectangle {
+    in property <bool> playing;
+    in property <bool> loading;
+    in property <bool> filled;
+    in property <length> size: 40px;
+    in property <color> tint: Theme.text;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: root.filled ? (ta.has-hover ? Theme.accent-light : Theme.accent) : (ta.has-hover ? Theme.hover : transparent);
+    accessible-role: button;
+    accessible-label: root.playing ? "Pausa" : "Riproduci";
+    accessible-action-default => { root.clicked(); }
+    if root.loading: Spinner {
+        x: (root.size - self.width) / 2;
+        y: (root.size - self.height) / 2;
+        width: root.size * 0.55;
+        height: self.width;
+        color: root.filled ? Theme.on-accent : root.tint;
+    }
+    if !root.loading: Icon {
+        x: (root.size - self.width) / 2;
+        y: (root.size - self.height) / 2;
+        width: root.filled ? root.size * 0.5 : root.size * 0.7;
+        height: self.width;
+        commands: root.playing ? Icons.pause : Icons.play;
+        fill: root.filled ? Theme.on-accent : root.tint;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Copertina; senza immagine una nota (o una persona) su fondo grigio. Chiede l'immagine quando appare.
+export component Cover inherits Rectangle {
+    in property <image> source;
+    in property <string> url;
+    in property <int> size-hint: 128;
+    in property <bool> person;
+    border-radius: 10px;
+    clip: true;
+    background: Theme.elevated;
+    init => {
+        if (root.url != "" && root.source.width == 0) {
+            Bridge.need-cover(root.url, root.size-hint);
+        }
+    }
+    changed url => {
+        if (root.url != "" && root.source.width == 0) {
+            Bridge.need-cover(root.url, root.size-hint);
+        }
+    }
+    if root.source.width == 0: Icon {
+        width: root.width * 0.45;
+        height: self.width;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        commands: root.person ? Icons.person : Icons.note;
+        fill: Theme.text-secondary;
+    }
+    if root.source.width > 0: Image {
+        width: root.width;
+        height: root.height;
+        source: root.source;
+        image-fit: cover;
+    }
+}
+
+// Barra con valore 0..1: posizione del brano o volume. `live` aggiorna mentre si trascina.
+export component Bar inherits Rectangle {
+    in property <float> value;
+    in property <string> label;
+    in property <bool> live;
+    in property <length> track: 4px;
+    in property <length> thumb: 14px;
+    in property <color> active: Theme.accent;
+    in property <color> inactive: Theme.elevated;
+    callback changed(float);
+    out property <bool> dragging: ta.pressed;
+    out property <float> shown: ta.pressed ? clamp(ta.mouse-x / root.width, 0, 1) : clamp(root.value, 0, 1);
+    min-height: 24px;
+    max-height: 24px;
+    vertical-stretch: 0;
+    accessible-role: slider;
+    accessible-label: root.label;
+    accessible-value: round(root.value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 1;
+    accessible-action-set-value(v) => { root.changed(clamp(v.to-float() / 100, 0, 1)); }
+    accessible-action-increment => { root.changed(min(1, root.value + 0.05)); }
+    accessible-action-decrement => { root.changed(max(0, root.value - 0.05)); }
+    Rectangle {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        width: root.width;
+        height: ta.has-hover && root.thumb == 0 ? root.track * 2 : root.track;
+        border-radius: self.height / 2;
+        background: root.inactive;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width * root.shown;
+            height: parent.height;
+            border-radius: parent.border-radius;
+            background: root.active;
+        }
+    }
+    if root.thumb > 0: Rectangle {
+        x: root.width * root.shown - root.thumb / 2;
+        y: (root.height - root.thumb) / 2;
+        width: root.thumb;
+        height: root.thumb;
+        border-radius: root.thumb / 2;
+        background: root.active;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        moved => {
+            if (root.live) {
+                root.changed(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                root.changed(clamp(self.mouse-x / root.width, 0, 1));
+            }
+        }
+    }
+}
+
+// FilterChip di Material 3: bordo, pieno quando scelto.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <color> tint: Theme.accent;
+    in property <string> icon;
+    callback clicked;
+    height: 32px;
+    min-width: lbl.preferred-width + (root.icon != "" ? 50px : 32px);
+    border-radius: 8px;
+    background: root.selected ? root.tint.with-alpha(0.22) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: 1px;
+    border-color: root.selected ? root.tint : Theme.outline;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 6px;
+        alignment: center;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 16px;
+                height: 16px;
+                commands: root.icon;
+                fill: root.selected ? root.tint : Theme.text-secondary;
+            }
+        }
+        lbl := Text {
+            text: root.text;
+            color: root.selected ? Theme.text : Theme.text-secondary;
+            font-size: 14px;
+            font-weight: root.selected ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Pulsante a pillola: pieno (accent), con bordo o tenue.
+// style: 0 pieno, 1 bordo, 2 tenue (sfondo elevato).
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <int> style: 1;
+    in property <bool> enabled: true;
+    in property <length> pill-height: 40px;
+    callback clicked;
+    height: root.pill-height;
+    min-width: lbl.preferred-width + (root.icon != "" ? 56px : 36px);
+    border-radius: root.pill-height / 2;
+    opacity: root.enabled ? 1 : 0.4;
+    background: root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.brighter(0.3) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.style == 1 ? 1px : 0px;
+    border-color: Theme.outline;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 18px;
+                height: 18px;
+                commands: root.icon;
+                fill: root.style == 0 ? Theme.on-accent : Theme.text;
+            }
+        }
+        lbl := Text {
+            text: root.text;
+            color: root.style == 0 ? Theme.on-accent : Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// TextButton di Material: solo testo colorato.
+export component TextBtn inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.accent;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 40px;
+    min-width: lbl.preferred-width + 24px;
+    border-radius: 20px;
+    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+    lbl := Text {
+        text: root.text;
+        color: root.enabled ? root.tint : root.tint.with-alpha(0.38);
+        font-size: 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// Campo di testo arrotondato (OutlinedTextField).
+export component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <string> icon;
+    in property <length> radius: 24px;
+    in property <bool> clearable: true;
+    in property <string> error;
+    callback edited(string);
+    callback accepted(string);
+    callback cleared();
+    public function focus-field() {
+        input.focus();
+    }
+    height: 56px;
+    border-radius: root.radius;
+    background: Theme.card;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: root.error != "" ? Theme.exclude : input.has-focus ? Theme.text : Theme.text-secondary;
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => { input.focus(); }
+    }
+    HorizontalLayout {
+        padding-left: root.icon != "" ? 14px : 18px;
+        padding-right: 4px;
+        spacing: 12px;
+        if root.icon != "": VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 24px;
+                height: 24px;
+                commands: root.icon;
+                fill: Theme.text-secondary;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            if root.text == "": Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.placeholder;
+                color: Theme.text-secondary;
+                font-size: 16px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            input := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                single-line: true;
+                font-size: 16px;
+                color: Theme.text;
+                vertical-alignment: center;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+                accessible-label: root.placeholder;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+        if root.clearable && root.text != "": VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: Icons.close;
+                label: "Cancella";
+                tint: Theme.text-secondary;
+                clicked => {
+                    root.text = "";
+                    root.cleared();
+                    input.focus();
+                }
+            }
+        }
+    }
+}
+
+export component EmptyState inherits VerticalLayout {
+    in property <string> title;
+    in property <string> body;
+    in property <string> button;
+    in property <string> icon;
+    callback clicked;
+    alignment: center;
+    padding: 32px;
+    spacing: 8px;
+    if root.icon != "": HorizontalLayout {
+        alignment: center;
+        Icon {
+            width: 48px;
+            height: 48px;
+            commands: root.icon;
+            fill: Theme.text-secondary;
+        }
+    }
+    Text {
+        text: root.title;
+        color: Theme.text;
+        font-size: 20px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.body != "": Text {
+        text: root.body;
+        color: Theme.text-secondary;
+        font-size: 14px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.button != "": HorizontalLayout {
+        alignment: center;
+        padding-top: 12px;
+        Pill {
+            text: root.button;
+            style: 0;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// Riga di impostazione con riquadro icona (CategoryRow di Android).
+export component CategoryRow inherits Rectangle {
+    in property <string> icon;
+    in property <string> title;
+    in property <string> subtitle;
+    callback clicked;
+    height: 72px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.title;
+    accessible-description: root.subtitle;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 40px;
+                height: 40px;
+                border-radius: 12px;
+                background: Theme.elevated;
+                Icon {
+                    x: 8px;
+                    y: 8px;
+                    width: 24px;
+                    height: 24px;
+                    commands: root.icon;
+                    fill: Theme.accent;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            if root.subtitle != "": Text {
+                text: root.subtitle;
+                color: Theme.text-secondary;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 24px;
+                height: 24px;
+                commands: Icons.chevron-right;
+                fill: Theme.text-secondary;
+            }
+        }
+    }
+}
