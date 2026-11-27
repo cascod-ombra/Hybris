@@ -503,6 +503,8 @@ component BrowseRow inherits Rectangle {
                 source: root.b.cover;
                 url: root.b.cover-url;
                 person: root.b.round;
+                // mode 3: testo da cercare (suggerimento o ricerca recente senza immagine)
+                glyph: root.b.mode == 3 ? Icons.search : "";
             }
         }
         VerticalLayout {

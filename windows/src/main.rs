@@ -15,6 +15,7 @@ mod library;
 mod lyrics;
 mod queue;
 mod ranking;
+mod searchhist;
 mod releases;
 mod settings;
 mod smart;
@@ -203,6 +204,27 @@ fn main() {
                     for t in &p.tracks {
                         let s = swap.lookup(&it, &t.id);
                         println!("{} | {} | {} | {} -> {}", t.id, t.title, t.artists, t.duration, s.as_deref().unwrap_or("="));
+                    }
+                }
+                Err(e) => println!("errore: {e}"),
+            }
+        }
+        Some("suggest") => {
+            // hybris suggest <testo>: suggerimenti di YouTube Music come li vede la ricerca.
+            let it = InnerTube::new(http, repo);
+            let yt = ytmusic::YtMusic { it: &it };
+            match yt.suggestions(&args[1..].join(" ")) {
+                Ok(s) => {
+                    for t in &s.texts {
+                        println!("testo | {t}");
+                    }
+                    for i in &s.items {
+                        match i {
+                            ytmusic::Filtered::Song(t) => println!("brano | {} | {} | {} | {}", t.id, t.title, t.artists, t.thumbnail),
+                            ytmusic::Filtered::Artist(a) => println!("artista | {} | {} | {} | {}", a.id, a.name, a.subtitle, a.thumb),
+                            ytmusic::Filtered::Album(a) => println!("album | {} | {} | {}", a.id, a.title, a.thumb),
+                            ytmusic::Filtered::Playlist(p) => println!("playlist | {} | {} | {}", p.id, p.title, p.thumb),
+                        }
                     }
                 }
                 Err(e) => println!("errore: {e}"),

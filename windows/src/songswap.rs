@@ -55,7 +55,7 @@ pub fn parse_info(v: &Value) -> Option<VideoInfo> {
 
 /// Minuscole senza accenti, solo lettere e cifre di ogni alfabeto (i titoli in cirillico o thai
 /// contano come gli altri).
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let folded = crate::sort::fold(text).to_lowercase();
     let cleaned: String = folded.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")

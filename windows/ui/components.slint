@@ -97,6 +97,8 @@ export component Cover inherits Rectangle {
     in property <string> url;
     in property <int> size-hint: 56;
     in property <bool> person;
+    /// Icona al posto della copertina quando manca (vuota: nota o persona).
+    in property <string> glyph;
     border-radius: 10px;
     clip: true;
     background: Theme.elevated;
@@ -122,7 +124,7 @@ export component Cover inherits Rectangle {
         height: self.width;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        commands: root.person ? Icons.person : Icons.note;
+        commands: root.glyph != "" ? root.glyph : root.person ? Icons.person : Icons.note;
         fill: Theme.text-secondary;
     }
     if root.source.width > 0: Image {

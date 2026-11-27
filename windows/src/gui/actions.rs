@@ -114,7 +114,7 @@ impl App {
     }
 
     pub fn on_menu(&mut self, list: &str, kind: &str, block: usize, _sub: i32, x: f32, y: f32) {
-        let act = self.list_act(list, block);
+        let act = self.list_act(list, block).inner();
         let items = match (kind, act) {
             ("track", Act::Track(t)) => {
                 let tr = t.track().clone();
@@ -239,6 +239,15 @@ impl App {
             }
             Act::Key(k) => self.key(k, kind, sub, block),
             Act::Story(p, o) => self.open_story(p, o),
+            Act::Remember(r, inner) => match kind {
+                "icon" => self.forget_search(&r),
+                "play" | "open" => {
+                    self.remember_search((*r).clone());
+                    self.run_act((*inner).clone(), kind, sub, list, block);
+                }
+                _ => self.run_act((*inner).clone(), kind, sub, list, block),
+            },
+            Act::Search(text) => self.search_for(&text),
         }
     }
 
@@ -363,6 +372,11 @@ impl App {
                 } else {
                     self.open_import();
                 }
+            }
+            ("recent-clear", "more") => {
+                self.search.recents.clear();
+                self.save_recents();
+                self.render();
             }
             ("search-filter", "chip") => {
                 self.search.filter = SearchFilter::ALL[j.min(4)];
@@ -868,12 +882,123 @@ impl App {
         }
         if self.tab == 1 && self.stack.is_empty() {
             self.search.query = text;
-            if self.search.query.trim().is_empty() {
-                self.search.seq += 1;
-                self.search.state = SearchState::Idle;
-                self.render();
+            self.request_suggestions();
+        }
+    }
+
+    /// Suggerimenti per il testo scritto: quelli delle statistiche subito, quelli di YouTube
+    /// Music dopo una breve pausa nella scrittura (180 ms, come su Android).
+    fn request_suggestions(&mut self) {
+        self.search.suggest_seq += 1;
+        let q = self.search.query.trim().to_string();
+        if q.is_empty() {
+            self.search.seq += 1;
+            self.search.state = SearchState::Idle;
+            self.search.suggest = Default::default();
+            self.search.timer.stop();
+            self.render();
+            return;
+        }
+        if matches!(self.search.state, SearchState::Failed(_)) {
+            self.search.state = SearchState::Idle;
+        }
+        let pool = self.local_pool();
+        self.search.suggest.query = q.clone();
+        // Le voci di YouTube Music del testo precedente restano finché arrivano le nuove.
+        self.search.suggest.local = crate::searchhist::local(&q, &pool.items, 3);
+        diag::log(format!("UI: suggerimenti per \"{q}\": {} dalle statistiche (su {} voci)", self.search.suggest.local.len(), pool.items.len()));
+        self.render();
+        let seq = self.search.suggest_seq;
+        self.search.timer.start(slint::TimerMode::SingleShot, std::time::Duration::from_millis(180), move || {
+            let q = q.clone();
+            with_app(move |app| app.fetch_suggestions(seq, q));
+        });
+    }
+
+    fn fetch_suggestions(&mut self, seq: u64, q: String) {
+        if self.search.suggest_seq != seq {
+            return;
+        }
+        let artists = self.local_pool().artists.clone();
+        spawn(
+            &self.net,
+            move |n| n.yt().suggestions(&q).map_err(|e| e.to_string()),
+            move |app, r| {
+                if app.search.suggest_seq != seq {
+                    return;
+                }
+                match r {
+                    Ok(s) => {
+                        let norm = crate::songswap::normalize;
+                        let local: std::collections::HashSet<String> = app.search.suggest.local.iter().map(|l| norm(&l.title)).collect();
+                        let title = |f: &Filtered| match f {
+                            Filtered::Song(t) => t.title.clone(),
+                            Filtered::Artist(a) => a.name.clone(),
+                            Filtered::Album(a) => a.title.clone(),
+                            Filtered::Playlist(p) => p.title.clone(),
+                        };
+                        app.search.suggest.items = s.items.into_iter().filter(|i| !local.contains(&norm(&title(i)))).take(4).collect();
+                        app.search.suggest.texts = crate::searchhist::personalize(&s.texts, &artists).into_iter().take(6).collect();
+                    }
+                    Err(e) => diag::log(format!("UI: suggerimenti non riusciti: {e}")),
+                }
+            },
+        );
+    }
+
+    /// Artisti e brani più ascoltati di sempre, rifatti al massimo ogni 5 minuti.
+    fn local_pool(&mut self) -> Rc<super::LocalPool> {
+        if let Some((at, p)) = &self.search.pool {
+            if at.elapsed() < std::time::Duration::from_secs(300) {
+                return p.clone();
             }
         }
+        use crate::searchhist::{LocalSuggestion, RecentKind};
+        let s = stats::summary(self.lib.plays(), &stats::range(Period::All, 0, timeutil::today()), 200);
+        let mut items: Vec<LocalSuggestion> = s
+            .top_artists
+            .iter()
+            .map(|a| LocalSuggestion { kind: RecentKind::Artist, id: a.name.clone(), title: a.name.clone(), subtitle: format!("Artista • ascoltato {} {}", a.plays, if a.plays == 1 { "volta" } else { "volte" }), thumb: a.thumb_url.clone(), artist: String::new(), plays: a.plays })
+            .collect();
+        items.extend(s.top_tracks.iter().map(|t| LocalSuggestion {
+            kind: RecentKind::Song,
+            id: t.track_id.clone(),
+            title: t.title.clone(),
+            subtitle: format!("Brano • {}", t.artist),
+            thumb: t.thumb_url.clone(),
+            artist: t.artist.clone(),
+            plays: t.plays,
+        }));
+        let p = Rc::new(super::LocalPool { items, artists: s.top_artists.iter().map(|a| a.name.clone()).collect() });
+        self.search.pool = Some((std::time::Instant::now(), p.clone()));
+        p
+    }
+
+    pub fn remember_search(&mut self, mut r: crate::searchhist::RecentSearch) {
+        r.at = now_ms();
+        self.search.recents = crate::searchhist::add_recent(&self.search.recents, r, crate::searchhist::MAX_RECENT);
+        self.save_recents();
+    }
+
+    fn forget_search(&mut self, r: &crate::searchhist::RecentSearch) {
+        self.search.recents.retain(|x| !(x.kind == r.kind && x.id == r.id));
+        self.save_recents();
+        self.render();
+    }
+
+    fn save_recents(&self) {
+        if let Err(e) = crate::searchhist::save(&crate::searchhist::path(), &self.search.recents) {
+            diag::log(format!("UI: ricerche recenti non salvate: {e}"));
+        }
+    }
+
+    /// Cerca subito un testo scelto (suggerimento o ricerca recente).
+    pub fn search_for(&mut self, text: &str) {
+        self.search.suggest_seq += 1;
+        self.search.timer.stop();
+        self.ui.set_field_text(text.into());
+        self.search.query = text.to_string();
+        self.do_search();
     }
 
     pub fn field_accepted(&mut self, text: String) {
@@ -907,6 +1032,9 @@ impl App {
                 app.search.state = match r {
                     Ok(res) => {
                         diag::log(format!("UI: {} brani trovati", res.results.len()));
+                        if !res.is_empty() {
+                            app.remember_search(query_recent(&res));
+                        }
                         if std::env::var_os("HYBRIS_DEMO").is_some() && !app.now.queue.current.is_some() && !res.results.is_empty() {
                             let src = format!("Ricerca: {}", res.query);
                             app.play_tracks(&res.results, 0, &src, false, false);
@@ -1548,4 +1676,17 @@ fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult,
         r.results = ranking::rank(q, songs);
         Ok(r)
     }
+}
+
+/// Il testo cercato tra le ricerche recenti, con l'immagine del risultato principale.
+fn query_recent(res: &SearchResult) -> crate::searchhist::RecentSearch {
+    let q = res.query.trim();
+    let (thumb, what) = match &res.top {
+        Some(TopResult::Artist(a)) => (a.thumb.clone(), "Artista".to_string()),
+        Some(TopResult::Album(a)) => (a.thumb.clone(), "Album".to_string()),
+        Some(TopResult::Playlist(p)) => (p.thumb.clone(), "Playlist".to_string()),
+        Some(TopResult::Song(t)) => (t.thumbnail.clone(), format!("Brano • {}", t.artists)),
+        None => (res.results.first().map(|t| t.thumbnail.clone()).unwrap_or_default(), "Ricerca".to_string()),
+    };
+    crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Query, q, q, &what, &thumb)
 }

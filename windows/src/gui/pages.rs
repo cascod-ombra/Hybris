@@ -10,14 +10,15 @@ use super::{App, ArtistView, Load, LocalView, Page, SearchState, SettingsPage};
 use super::BlockKind as K;
 use crate::extractor::AudioQuality;
 use crate::library::{count_label, skipped_title, source_name};
-use crate::queue::Track;
+use crate::queue::{format_duration, Track};
 use crate::releases::{self, Release};
+use crate::searchhist::{RecentKind, RecentSearch};
 use crate::sort::{self, SortKey};
 use crate::stats::{self, Period, Summary};
 use crate::tags::{self, TagFilter};
 use crate::theme::{self, Rgb};
 use crate::timeutil;
-use crate::ytmusic::{AlbumItem, ArtistItem, BrowseRef, PlaylistItem, SearchFilter, TopResult};
+use crate::ytmusic::{AlbumItem, ArtistItem, BrowseRef, Filtered, PlaylistItem, SearchFilter, TopResult};
 
 /// Playlist editoriali di YouTube Music per le Tendenze (stessi ID e titoli di Android).
 pub const TRENDS_ITALY: [(&str, &str, &str); 3] = [
@@ -88,6 +89,63 @@ pub enum Act {
     /// Azione con nome: la gestisce `actions::key` sapendo quale pagina è aperta.
     Key(&'static str),
     Story(Period, i32),
+    /// Voce della ricerca: aperta va tra le ricerche recenti, la X ("icon") la toglie.
+    Remember(Rc<RecentSearch>, Rc<Act>),
+    /// Cerca subito questo testo (suggerimento o ricerca recente).
+    Search(Rc<str>),
+}
+
+impl Act {
+    /// L'azione vera, senza l'involucro delle ricerche recenti (per i menu).
+    pub fn inner(self) -> Act {
+        match self {
+            Act::Remember(_, a) => (*a).clone(),
+            a => a,
+        }
+    }
+}
+
+/// Brano ricostruito da una ricerca recente o da un suggerimento personale.
+fn track_of(id: &str, title: &str, artist: &str, thumb: &str, duration_sec: u64) -> Track {
+    Track { id: id.into(), title: title.into(), artists: artist.into(), duration: if duration_sec > 0 { format_duration(duration_sec) } else { String::new() }, thumbnail: thumb.into(), ..Default::default() }
+}
+
+fn song_recent(t: &Track) -> RecentSearch {
+    let mut r = RecentSearch::new(RecentKind::Song, &t.id, &t.title, &format!("Brano • {}", t.artists), &t.thumbnail);
+    r.artist = t.artists.clone();
+    r.duration_sec = t.duration_sec();
+    r
+}
+
+/// La voce da ricordare per un'azione dei risultati (titolo, sottotitolo e immagine dal blocco).
+fn recent_for(title: &str, subtitle: &str, cover: &str, a: &Act) -> Option<RecentSearch> {
+    let sub = |d: &str| if subtitle.is_empty() { d.to_string() } else { subtitle.to_string() };
+    Some(match a {
+        Act::Track(t) => song_recent(t.track()),
+        Act::Open(Target::Artist { id, name }) => RecentSearch::new(RecentKind::Artist, id, name, "Artista", cover),
+        Act::Open(Target::Album { id, .. }) => RecentSearch::new(RecentKind::Album, id, title, &sub("Album"), cover),
+        Act::Open(Target::YtList { id, .. }) => RecentSearch::new(RecentKind::Playlist, id, title, &sub("Playlist"), cover),
+        _ => return None,
+    })
+}
+
+/// Le azioni dei risultati e dei suggerimenti, avvolte perché aprirle le ricordi.
+fn remembered(b: &B, a: Act) -> Act {
+    match a {
+        Act::Cards(v) => Act::Cards(Rc::new(
+            v.iter()
+                .enumerate()
+                .map(|(i, x)| match b.cards.get(i).and_then(|c| recent_for(&c.title, &c.subtitle, &c.cover, x)) {
+                    Some(r) => Act::Remember(Rc::new(r), Rc::new(x.clone())),
+                    None => x.clone(),
+                })
+                .collect(),
+        )),
+        a => match recent_for(&b.title, &b.subtitle, &b.cover, &a) {
+            Some(r) => Act::Remember(Rc::new(r), Rc::new(a)),
+            None => a,
+        },
+    }
 }
 
 /// Pagina pronta da mostrare.
@@ -524,14 +582,106 @@ impl App {
         out.fix(B { kind: K::Chips, cards: SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)).collect(), ..Default::default() }, Act::Key("search-filter"));
         out.field_at = 1;
         out.placeholder = "Artisti, brani, album…".into();
+        let typed = self.search.query.trim();
         match &self.search.state {
-            SearchState::Idle => out.add(B { kind: K::Empty, title: "Cerca su Hybris".into(), subtitle: "Artisti, band, brani, album e playlist.".into(), ..Default::default() }),
             SearchState::Loading => out.add(B::titled(K::Loading, "")),
             SearchState::Failed(e) => out.add(B { kind: K::Empty, title: "Ricerca non riuscita".into(), subtitle: e.clone(), ..Default::default() }),
-            SearchState::Ready(r) if r.is_empty() => out.add(B { kind: K::Empty, title: "Nessun risultato".into(), subtitle: "Prova con altre parole.".into(), ..Default::default() }),
-            SearchState::Ready(r) => self.search_results(&mut out, r),
+            // Campo vuoto: le ricerche recenti, con l'immagine di quanto cercato.
+            _ if typed.is_empty() => self.recent_searches(&mut out),
+            SearchState::Ready(r) if r.query.trim() == typed => {
+                if r.is_empty() {
+                    out.add(B { kind: K::Empty, title: "Nessun risultato".into(), subtitle: "Prova con altre parole.".into(), ..Default::default() });
+                } else {
+                    let mut tmp = Built::new();
+                    self.search_results(&mut tmp, r);
+                    for (b, a) in tmp.blocks.into_iter().zip(tmp.acts) {
+                        let a = remembered(&b, a);
+                        out.push(b, a);
+                    }
+                }
+            }
+            // Mentre si scrive: i suggerimenti.
+            _ => self.suggestions(&mut out),
         }
         out
+    }
+
+    fn recent_searches(&self, out: &mut Built) {
+        let list = &self.search.recents;
+        if list.is_empty() {
+            out.add(B { kind: K::Empty, title: "Cerca su Hybris".into(), subtitle: "Artisti, band, brani, album e playlist.".into(), ..Default::default() });
+            return;
+        }
+        out.push(B { kind: K::Section, title: "Ricerche recenti".into(), meta: "Cancella".into(), ..Default::default() }, Act::Key("recent-clear"));
+        for r in list {
+            let inner = match r.kind {
+                RecentKind::Query => Act::Search(r.id.as_str().into()),
+                RecentKind::Song => {
+                    let t = track_of(&r.id, &r.title, &r.artist, &r.thumb, r.duration_sec);
+                    Act::Track(TrackAct { list: Rc::new(vec![t]), index: 0, source: format!("Ricerca: {}", r.title).into(), origin: Origin::Plain, filtered: false })
+                }
+                RecentKind::Artist => Act::Open(Target::Artist { id: r.id.clone(), name: r.title.clone() }),
+                RecentKind::Album => Act::Open(Target::Album { id: r.id.clone(), title: r.title.clone() }),
+                RecentKind::Playlist => Act::Open(Target::YtList { id: r.id.clone(), title: r.title.clone() }),
+            };
+            out.push(
+                B {
+                    kind: K::Browse,
+                    title: r.title.clone(),
+                    subtitle: r.subtitle.clone(),
+                    cover: r.thumb.clone(),
+                    round: r.kind == RecentKind::Artist,
+                    mode: if r.thumb.is_empty() { 3 } else { 0 },
+                    icon: Ic::Close,
+                    extra: format!("Togli {}", r.title),
+                    ..Default::default()
+                },
+                Act::Remember(Rc::new(r.clone()), Rc::new(inner)),
+            );
+        }
+    }
+
+    /// Prima le voci delle statistiche (in evidenza), poi artisti e brani di YouTube Music con
+    /// immagine, poi le frasi da cercare.
+    fn suggestions(&self, out: &mut Built) {
+        let s = &self.search.suggest;
+        for l in &s.local {
+            let b = B { kind: K::Browse, title: l.title.clone(), subtitle: l.subtitle.clone(), cover: l.thumb.clone(), round: l.kind == RecentKind::Artist, current: true, ..Default::default() };
+            let a = match l.kind {
+                RecentKind::Song => {
+                    let t = track_of(&l.id, &l.title, &l.artist, &l.thumb, 0);
+                    let r = song_recent(&t);
+                    Act::Remember(Rc::new(r), Rc::new(Act::Track(TrackAct { list: Rc::new(vec![t]), index: 0, source: format!("Ricerca: {}", l.title).into(), origin: Origin::Plain, filtered: false })))
+                }
+                _ => Act::Search(l.title.as_str().into()),
+            };
+            out.push(b, a);
+        }
+        for i in &s.items {
+            let (b, a) = match i {
+                Filtered::Song(t) => (
+                    B { kind: K::Browse, title: t.title.clone(), subtitle: format!("Brano • {}", t.artists), cover: t.thumbnail.clone(), ..Default::default() },
+                    Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: format!("Ricerca: {}", t.title).into(), origin: Origin::Plain, filtered: false }),
+                ),
+                Filtered::Artist(x) => (
+                    B { kind: K::Browse, title: x.name.clone(), subtitle: if x.subtitle.is_empty() { "Artista".into() } else { format!("Artista • {}", x.subtitle) }, cover: x.thumb.clone(), round: true, ..Default::default() },
+                    Act::Open(Target::Artist { id: x.id.clone(), name: x.name.clone() }),
+                ),
+                Filtered::Album(x) => (
+                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                    Act::Open(Target::Album { id: x.id.clone(), title: x.title.clone() }),
+                ),
+                Filtered::Playlist(x) => (
+                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                    Act::Open(Target::YtList { id: x.id.clone(), title: x.title.clone() }),
+                ),
+            };
+            let a = remembered(&b, a);
+            out.push(b, a);
+        }
+        for t in &s.texts {
+            out.push(B { kind: K::Browse, title: t.clone(), mode: 3, ..Default::default() }, Act::Search(t.as_str().into()));
+        }
     }
 
     fn search_results(&self, out: &mut Built, r: &SearchResult) {

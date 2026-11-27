@@ -125,6 +125,26 @@ pub(crate) struct SearchView {
     pub filter: SearchFilter,
     pub seq: u64,
     pub state: SearchState,
+    /// Suggerimenti per il testo scritto (statistiche subito, YouTube Music dopo una pausa).
+    pub suggest: Suggest,
+    pub suggest_seq: u64,
+    pub recents: Vec<crate::searchhist::RecentSearch>,
+    /// Artisti e brani ascoltati, per i suggerimenti personali (rifatti ogni 5 minuti).
+    pub pool: Option<(std::time::Instant, std::rc::Rc<LocalPool>)>,
+    pub timer: slint::Timer,
+}
+
+#[derive(Default)]
+pub(crate) struct Suggest {
+    pub query: String,
+    pub local: Vec<crate::searchhist::LocalSuggestion>,
+    pub items: Vec<crate::ytmusic::Filtered>,
+    pub texts: Vec<String>,
+}
+
+pub(crate) struct LocalPool {
+    pub items: Vec<crate::searchhist::LocalSuggestion>,
+    pub artists: Vec<String>,
 }
 
 pub(crate) struct LibraryView {
@@ -498,7 +518,17 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         tab: 0,
         tab_y: [0.0; 4],
         stack: Vec::new(),
-        search: SearchView { query: String::new(), filter: SearchFilter::All, seq: 0, state: SearchState::Idle },
+        search: SearchView {
+            query: String::new(),
+            filter: SearchFilter::All,
+            seq: 0,
+            state: SearchState::Idle,
+            suggest: Suggest::default(),
+            suggest_seq: 0,
+            recents: crate::searchhist::load(&crate::searchhist::path()),
+            pool: None,
+            timer: slint::Timer::default(),
+        },
         libv: LibraryView { section: 0, filter: TagFilter::default(), tags_open: false },
         page: List::new(),
         fixed: List::new(),

@@ -112,6 +112,13 @@ pub enum Filtered {
     Playlist(PlaylistItem),
 }
 
+/// Suggerimenti mentre si scrive: frasi da cercare e voci con immagine.
+#[derive(Clone, Debug, Default)]
+pub struct Suggestions {
+    pub texts: Vec<String>,
+    pub items: Vec<Filtered>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct ArtistPage {
     pub id: String,
@@ -351,7 +358,9 @@ fn parse_list_item(r: &Value, default_artist: Option<&str>, default_thumb: &str)
         .map(|p| str_of(p, "videoId"))
         .filter(|s| !s.is_empty())
         .or_else(|| col0.first().and_then(|x| get(x, &["navigationEndpoint", "watchEndpoint", "videoId"])).and_then(Value::as_str))
-        .filter(|s| !s.is_empty());
+        .filter(|s| !s.is_empty())
+        // Suggerimenti di ricerca: il brano è nel navigationEndpoint della riga intera.
+        .or_else(|| get(r, &["navigationEndpoint", "watchEndpoint", "videoId"]).and_then(Value::as_str).filter(|s| !s.is_empty()));
     if let Some(vid) = video_id {
         let parts = split_subtitle(second);
         let fixed = runs_text(get(r, &["fixedColumns"]).and_then(|f| f.get(0)).and_then(|f| get(f, &["musicResponsiveListItemFixedColumnRenderer", "text"])));
@@ -528,6 +537,12 @@ impl YtMusic<'_> {
             .filter_map(|f| if let Filtered::Song(t) = f { Some(t) } else { None })
             .take(max)
             .collect())
+    }
+
+    /// Suggerimenti di YouTube Music per il testo scritto finora.
+    pub fn suggestions(&self, input: &str) -> R<Suggestions> {
+        let v = self.it.music("music/get_search_suggestions", json!({"input": input}))?;
+        Ok(parse_suggestions(&v))
     }
 
     pub fn artist(&self, browse_id: &str) -> R<ArtistPage> {
@@ -759,6 +774,33 @@ fn declared_count(s: &str) -> Option<u64> {
     c.get(1)?.as_str().chars().filter(char::is_ascii_digit).collect::<String>().parse().ok()
 }
 
+pub fn parse_suggestions(v: &Value) -> Suggestions {
+    let mut out = Suggestions::default();
+    for sec in arr(v.get("contents")) {
+        for c in arr(get(sec, &["searchSuggestionsSectionRenderer", "contents"])) {
+            if let Some(s) = c.get("searchSuggestionRenderer") {
+                let q = get(s, &["navigationEndpoint", "searchEndpoint", "query"])
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| runs_text(s.get("suggestion")));
+                if !q.trim().is_empty() && !out.texts.contains(&q) {
+                    out.texts.push(q);
+                }
+            } else if let Some(r) = c.get("musicResponsiveListItemRenderer") {
+                if let Some(p) = parse_list_item(r, None, "") {
+                    out.items.push(match p {
+                        Parsed::Song(t, _) => Filtered::Song(t),
+                        Parsed::Artist(a) => Filtered::Artist(a),
+                        Parsed::Album(a) => Filtered::Album(a),
+                        Parsed::Playlist(p) => Filtered::Playlist(p),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn parse_search_all(v: &Value) -> SearchAll {
     let sections = search_sections(v);
     let mut top = None;
@@ -926,6 +968,41 @@ mod tests {
                 {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": sub}}}
             ]
         }})
+    }
+
+    #[test]
+    fn parses_search_suggestions() {
+        // Forma di music/get_search_suggestions (novembre 2026): frasi, poi artista e brano con
+        // il collegamento sulla riga intera, non sul titolo.
+        let v = json!({"contents": [
+            {"searchSuggestionsSectionRenderer": {"contents": [
+                {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "taylor"}, {"text": " swift"}]}, "navigationEndpoint": {"searchEndpoint": {"query": "taylor swift"}}}},
+                {"searchSuggestionRenderer": {"suggestion": {"runs": [{"text": "taylor swift patient zero"}]}}},
+                {"searchSuggestionRenderer": {"navigationEndpoint": {"searchEndpoint": {"query": "taylor swift"}}}}
+            ]}},
+            {"searchSuggestionsSectionRenderer": {"contents": [
+                {"musicResponsiveListItemRenderer": {
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Taylor Swift"}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "416 Mln ascoltatori mensili"}]}}}
+                    ],
+                    "navigationEndpoint": {"browseEndpoint": {"browseId": "UCPC0L1d253x-KuMNwa05TpA", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ARTIST}}}}
+                }},
+                {"musicResponsiveListItemRenderer": {
+                    "flexColumns": [
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Patient Zero"}]}}},
+                        {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Brano"}, {"text": " • "}, artist_run("Taylor Swift", "UCPC0L1d253x-KuMNwa05TpA"), {"text": " • 71 Mln riproduzioni"}]}}}
+                    ],
+                    "navigationEndpoint": {"watchEndpoint": {"videoId": "V-uIp-WuD60"}}
+                }}
+            ]}}
+        ]});
+        let s = parse_suggestions(&v);
+        assert_eq!(s.texts, ["taylor swift", "taylor swift patient zero"]);
+        assert_eq!(s.items.len(), 2);
+        assert!(matches!(&s.items[0], Filtered::Artist(a) if a.id == "UCPC0L1d253x-KuMNwa05TpA" && a.name == "Taylor Swift"));
+        assert!(matches!(&s.items[1], Filtered::Song(t) if t.id == "V-uIp-WuD60" && t.title == "Patient Zero" && t.artists == "Taylor Swift"));
+        assert!(parse_suggestions(&json!({})).texts.is_empty());
     }
 
     #[test]
