@@ -1,0 +1,378 @@
+//! Testi delle canzoni da LRCLIB (lrclib.net, archivio libero, senza chiave), come
+//! LyricsRepository.kt su Android. Al servizio arrivano solo titolo, artista e durata. I risultati,
+//! anche "non trovato", restano nella libreria (`BLyrics`, inclusi nel backup).
+
+use crate::backup::BLyrics;
+use crate::queue::Track;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct LrcLine {
+    pub time_ms: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LyricsResult {
+    /// `offset_ms`: spostamento scelto; `version_diff_sec`: quanto la versione del testo differisce
+    /// dal brano che suona (oltre 1,5 s si avvisa che il tempo può non tornare).
+    Synced { lines: Vec<LrcLine>, offset_ms: i64, version_diff_sec: f64 },
+    Plain(String),
+    Instrumental,
+    NotFound,
+}
+
+/// Un testo non trovato si richiede di nuovo dopo 3 giorni (magari è stato aggiunto).
+pub const RETRY_NOT_FOUND_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// Oltre questa differenza di durata è un'altra versione (live, remix) e il tempo non torna.
+pub const MAX_DURATION_DIFF_SEC: f64 = 3.0;
+pub const MAX_OFFSET_MS: i64 = 60_000;
+const BASE: &str = "https://lrclib.net/";
+
+// ------------------------------------------------------------------ LRC
+
+/// Testo LRC → righe ordinate nel tempo.
+pub fn parse_lrc(lrc: &str) -> Vec<LrcLine> {
+    let time_tag = regex_lite::Regex::new(r"^\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]").expect("regex");
+    let offset_tag = regex_lite::Regex::new(r"(?i)^\s*\[offset:\s*([+-]?\d+)\s*\]").expect("regex");
+    let word_tag = regex_lite::Regex::new(r"<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>").expect("regex");
+    let spaces = regex_lite::Regex::new(r"\s+").expect("regex");
+    let mut offset = 0i64;
+    let mut out = Vec::new();
+    for raw in lrc.lines() {
+        if let Some(c) = offset_tag.captures(raw) {
+            offset = c[1].parse().unwrap_or(0);
+            continue;
+        }
+        let mut rest = raw.trim();
+        let mut times = Vec::new();
+        while let Some(c) = time_tag.captures(rest) {
+            let min: i64 = c[1].parse().unwrap_or(0);
+            let sec: i64 = c[2].parse().unwrap_or(0);
+            let ms = c.get(3).map(|f| {
+                let mut s = f.as_str().to_string();
+                while s.len() < 3 {
+                    s.push('0');
+                }
+                s[..3].parse::<i64>().unwrap_or(0)
+            });
+            times.push(min * 60_000 + sec * 1000 + ms.unwrap_or(0));
+            let len = c.get(0).map(|m| m.end()).unwrap_or(0);
+            rest = rest[len..].trim_start();
+        }
+        if times.is_empty() {
+            continue;
+        }
+        let text = spaces.replace_all(&word_tag.replace_all(rest, ""), " ").trim().to_string();
+        // [offset:+500] = il testo arriva 500 ms prima.
+        for t in times {
+            out.push(LrcLine { time_ms: (t - offset).max(0), text: text.clone() });
+        }
+    }
+    out.sort_by_key(|l| l.time_ms);
+    out
+}
+
+/// Indice dell'ultima riga già iniziata a `position_ms`, -1 prima della prima riga.
+pub fn current_index(lines: &[LrcLine], position_ms: i64) -> i32 {
+    lines.partition_point(|l| l.time_ms <= position_ms) as i32 - 1
+}
+
+// ------------------------------------------------------------------ Scelta del testo
+
+const NOISE: [&str; 17] =
+    ["official", "video", "audio", "lyric", "testo", "visualizer", "visualiser", "remaster", "hd", "4k", "mv", "m/v", "clip", "feat", "ft.", "prod.", "topic"];
+
+/// Toglie solo le parentesi "rumore": (Official Video), [Lyrics], (feat. X)...
+pub fn clean_title(title: &str) -> String {
+    let bracket = regex_lite::Regex::new(r"\s*[(\[][^)\]]*[)\]]").expect("regex");
+    let t = bracket.replace_all(title, |c: &regex_lite::Captures| {
+        let inner = c[0].to_lowercase();
+        if NOISE.iter().any(|n| inner.contains(n)) { String::new() } else { c[0].to_string() }
+    });
+    let feat = regex_lite::Regex::new(r"(?i)\s+(feat\.|ft\.|featuring)\s+.*$").expect("regex");
+    let t = feat.replace(&t, "");
+    let out = squash(&t);
+    if out.is_empty() { title.trim().to_string() } else { out }
+}
+
+/// Senza nessuna parentesi: "Starting From Zero [From GTAVI]" → "Starting From Zero".
+pub fn bare_title(title: &str) -> String {
+    let bracket = regex_lite::Regex::new(r"\s*[(\[][^)\]]*[)\]]").expect("regex");
+    let out = squash(&bracket.replace_all(title, ""));
+    if out.is_empty() { title.trim().to_string() } else { out }
+}
+
+pub fn clean_artist(artist: &str) -> String {
+    let topic = regex_lite::Regex::new(r"(?i)\s*-\s*Topic$").expect("regex");
+    let a = topic.replace(artist, "");
+    a.strip_suffix("VEVO").unwrap_or(&a).trim().to_string()
+}
+
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn normalize(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub title: String,
+    pub artist: String,
+    pub duration_sec: f64,
+    pub synced: Option<String>,
+    pub plain: Option<String>,
+    pub instrumental: bool,
+}
+
+impl Candidate {
+    fn has_synced(&self) -> bool {
+        self.synced.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+    fn has_plain(&self) -> bool {
+        self.plain.as_deref().is_some_and(|s| !s.trim().is_empty())
+    }
+}
+
+/// Stesso artista, durata vicina (se nota), testo sincronizzato prima del semplice.
+pub fn pick(results: &[Candidate], artist: &str, duration_sec: i64) -> Option<Candidate> {
+    let wanted = normalize(artist);
+    results
+        .iter()
+        .filter(|c| {
+            let a = normalize(&c.artist);
+            let artist_ok = wanted.is_empty() || (!a.is_empty() && (a.contains(&wanted) || wanted.contains(&a)));
+            let duration_ok = duration_sec <= 0 || (c.duration_sec - duration_sec as f64).abs() <= MAX_DURATION_DIFF_SEC;
+            artist_ok && duration_ok && (c.instrumental || c.has_synced() || c.has_plain())
+        })
+        .min_by(|a, b| {
+            let rank = |c: &Candidate| if c.has_synced() { 0 } else if c.has_plain() { 1 } else { 2 };
+            let dist = |c: &Candidate| if duration_sec > 0 { (c.duration_sec - duration_sec as f64).abs() } else { 0.0 };
+            rank(a).cmp(&rank(b)).then(dist(a).total_cmp(&dist(b)))
+        })
+        .cloned()
+}
+
+/// Un testo sincronizzato salvato va ricontrollato con la durata vera se la sua versione non è nota
+/// o è di un'altra lunghezza.
+pub fn is_stale(synced: Option<&str>, saved_duration_sec: f64, playing_sec: i64) -> bool {
+    if synced.is_none_or(|s| s.trim().is_empty()) || playing_sec <= 0 {
+        return false;
+    }
+    saved_duration_sec <= 0.0 || (saved_duration_sec - playing_sec as f64).abs() > MAX_DURATION_DIFF_SEC
+}
+
+/// Testo salvato → risultato per il pannello.
+pub fn to_result(e: &BLyrics, playing_sec: i64) -> LyricsResult {
+    let diff = if e.duration_sec > 0.0 && playing_sec > 0 { (e.duration_sec - playing_sec as f64).abs() } else { 0.0 };
+    if let Some(s) = &e.synced {
+        let lines = parse_lrc(s);
+        if lines.iter().any(|l| !l.text.trim().is_empty()) {
+            return LyricsResult::Synced { lines, offset_ms: e.offset_ms, version_diff_sec: diff };
+        }
+    }
+    if let Some(p) = e.plain.as_deref().filter(|p| !p.trim().is_empty()) {
+        return LyricsResult::Plain(p.trim().to_string());
+    }
+    if e.instrumental { LyricsResult::Instrumental } else { LyricsResult::NotFound }
+}
+
+/// Il testo salvato basta (niente rete)?
+pub fn cached_is_usable(e: &BLyrics, playing_sec: i64, duration_known: bool, now: i64) -> bool {
+    let stale = duration_known && is_stale(e.synced.as_deref(), e.duration_sec, playing_sec);
+    let found = e.synced.is_some() || e.plain.is_some() || e.instrumental;
+    !stale && (found || now - e.fetched_at < RETRY_NOT_FOUND_MS)
+}
+
+// ------------------------------------------------------------------ Rete
+
+fn candidate(v: &serde_json::Value) -> Option<Candidate> {
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::trim).filter(|x| !x.is_empty()).map(String::from);
+    Some(Candidate {
+        title: s("trackName")?,
+        artist: s("artistName").unwrap_or_default(),
+        duration_sec: v.get("duration").and_then(|d| d.as_f64()).unwrap_or(0.0),
+        synced: s("syncedLyrics"),
+        plain: s("plainLyrics"),
+        instrumental: v.get("instrumental").and_then(|b| b.as_bool()).unwrap_or(false),
+    })
+}
+
+/// Corpo della risposta; None se 404 (non trovato); Err per gli altri errori.
+fn fetch(http: &ureq::Agent, url: &str) -> Result<Option<String>, String> {
+    let ua = format!("Hybris/{} (Windows)", env!("CARGO_PKG_VERSION"));
+    // L'agente dell'app non tratta 4xx/5xx come errori: il codice si legge qui.
+    let mut r = http.get(url).header("User-Agent", ua.as_str()).call().map_err(|e| format!("LRCLIB: {e}"))?;
+    let code = r.status().as_u16();
+    if code == 404 {
+        return Ok(None);
+    }
+    if !(200..300).contains(&code) {
+        return Err(format!("LRCLIB HTTP {code}"));
+    }
+    r.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map(Some).map_err(|e| format!("LRCLIB: {e}"))
+}
+
+fn api_url(path: &str, title: &str, artist: &str, duration: Option<i64>) -> String {
+    let mut u = url::Url::parse(BASE).expect("url").join(path).expect("url");
+    {
+        let mut q = u.query_pairs_mut();
+        q.append_pair("track_name", title).append_pair("artist_name", artist);
+        if let Some(d) = duration {
+            q.append_pair("duration", &d.to_string());
+        }
+    }
+    u.into()
+}
+
+fn get_exact(http: &ureq::Agent, title: &str, artist: &str, duration_sec: i64) -> Result<Option<Candidate>, String> {
+    let Some(body) = fetch(http, &api_url("api/get", title, artist, Some(duration_sec)))? else { return Ok(None) };
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    Ok(candidate(&v).filter(|c| c.instrumental || c.synced.is_some() || c.plain.is_some()))
+}
+
+fn search(http: &ureq::Agent, title: &str, artist: &str) -> Result<Vec<Candidate>, String> {
+    let Some(body) = fetch(http, &api_url("api/search", title, artist, None))? else { return Ok(Vec::new()) };
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(candidate).collect()).unwrap_or_default())
+}
+
+/// Cerca il testo in rete e prepara la voce da salvare. `cached`: la voce già salvata (per
+/// conservare lo spostamento sullo stesso testo e, se serve, il testo di un'altra versione).
+pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i64, cached: Option<&BLyrics>) -> Result<BLyrics, String> {
+    let main = if track.main_artist.trim().is_empty() { crate::stats::primary_artist(&track.artists) } else { track.main_artist.clone() };
+    let artist = clean_artist(&main);
+    let title = clean_title(&track.title);
+    let bare = bare_title(&track.title);
+    // 1) corrispondenza esatta con la durata; 2) ricerca, preferendo il sincronizzato; 3) titolo senza parentesi.
+    let exact = if duration_sec > 0 { get_exact(http, &title, &artist, duration_sec)? } else { None };
+    let found = match exact.clone().filter(|c| c.has_synced() || c.instrumental) {
+        Some(c) => Some(c),
+        None => {
+            let mut list = search(http, &title, &artist)?;
+            list.extend(exact);
+            match pick(&list, &artist, duration_sec) {
+                Some(c) => Some(c),
+                None if bare != title => pick(&search(http, &bare, &artist)?, &artist, duration_sec),
+                None => None,
+            }
+        }
+    };
+    let synced = found.as_ref().and_then(|c| c.synced.clone()).filter(|s| !s.trim().is_empty());
+    let mut entry = BLyrics {
+        track_id: track.id.clone(),
+        plain: found.as_ref().and_then(|c| c.plain.clone()).filter(|s| !s.trim().is_empty()),
+        instrumental: found.as_ref().is_some_and(|c| c.instrumental),
+        fetched_at: now,
+        duration_sec: found.as_ref().map(|c| c.duration_sec).unwrap_or(0.0),
+        // Lo spostamento scelto vale solo per lo stesso testo.
+        offset_ms: cached.filter(|c| c.synced.is_some() && c.synced == synced).map(|c| c.offset_ms).unwrap_or(0),
+        synced,
+    };
+    if let Some(c) = cached {
+        if c.synced.is_some() && entry.synced.is_none() && entry.plain.is_none() && !entry.instrumental {
+            // Il testo salvato era di un'altra versione e quella giusta non c'è: resta leggibile, senza tempi.
+            entry.plain = c.plain.clone().or_else(|| c.synced.as_deref().map(|s| parse_lrc(s).into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n")));
+        }
+    }
+    Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_lrc_with_offset_and_words() {
+        let l = parse_lrc("[offset:+500]\n[00:12.34]Ciao <00:12.50>mondo\n[01:02]Riga\n[00:01.5][00:03.25]Doppia\nsenza tempo");
+        assert_eq!(l.len(), 4);
+        assert_eq!(l[0], LrcLine { time_ms: 1000, text: "Doppia".into() });
+        assert_eq!(l[1].time_ms, 2750);
+        assert_eq!(l[2], LrcLine { time_ms: 11840, text: "Ciao mondo".into() });
+        assert_eq!(l[3].time_ms, 61500);
+    }
+
+    #[test]
+    fn current_index_is_last_started_line() {
+        let l = parse_lrc("[00:01]a\n[00:05]b\n[00:09]c");
+        assert_eq!(current_index(&l, 0), -1);
+        assert_eq!(current_index(&l, 1000), 0);
+        assert_eq!(current_index(&l, 8999), 1);
+        assert_eq!(current_index(&l, 99_000), 2);
+        assert_eq!(current_index(&[], 5), -1);
+    }
+
+    #[test]
+    fn cleans_titles_and_artists() {
+        assert_eq!(clean_title("Tutto qua (Official Video)"), "Tutto qua");
+        assert_eq!(clean_title("Song (Live) [Lyrics] feat. X"), "Song (Live)");
+        assert_eq!(clean_title("(Official Video)"), "(Official Video)");
+        assert_eq!(bare_title("Starting From Zero [From GTAVI: x]"), "Starting From Zero");
+        assert_eq!(clean_artist("Salmo - Topic"), "Salmo");
+        assert_eq!(clean_artist("SalmoVEVO"), "Salmo");
+    }
+
+    fn c(artist: &str, d: f64, synced: bool, plain: bool) -> Candidate {
+        Candidate {
+            title: "t".into(),
+            artist: artist.into(),
+            duration_sec: d,
+            synced: synced.then(|| "[00:01]x".into()),
+            plain: plain.then(|| "x".into()),
+            instrumental: false,
+        }
+    }
+
+    #[test]
+    fn pick_prefers_synced_close_and_same_artist() {
+        let list = vec![c("Altro", 200.0, true, true), c("Salmo", 260.0, true, true), c("Salmo", 201.0, false, true), c("Salmo feat. X", 202.5, true, false)];
+        let best = pick(&list, "Salmo", 200).unwrap();
+        assert_eq!(best.duration_sec, 202.5);
+        assert!(pick(&[c("Salmo", 250.0, true, true)], "Salmo", 200).is_none());
+        assert_eq!(pick(&[c("Salmo", 250.0, true, true)], "Salmo", 0).unwrap().duration_sec, 250.0);
+        assert!(pick(&[c("Salmo", 200.0, false, false)], "Salmo", 200).is_none());
+    }
+
+    #[test]
+    fn stale_and_cache_rules() {
+        assert!(!is_stale(None, 0.0, 200));
+        assert!(is_stale(Some("[00:01]x"), 0.0, 200));
+        assert!(is_stale(Some("[00:01]x"), 210.0, 200));
+        assert!(!is_stale(Some("[00:01]x"), 202.0, 200));
+        assert!(!is_stale(Some("[00:01]x"), 210.0, 0));
+        let mut e = BLyrics { track_id: "a".into(), synced: None, plain: None, instrumental: false, fetched_at: 0, duration_sec: 0.0, offset_ms: 0 };
+        assert!(!cached_is_usable(&e, 200, true, RETRY_NOT_FOUND_MS + 1));
+        assert!(cached_is_usable(&e, 200, true, RETRY_NOT_FOUND_MS - 1));
+        e.synced = Some("[00:01]x".into());
+        e.duration_sec = 250.0;
+        assert!(!cached_is_usable(&e, 200, true, 0));
+        assert!(cached_is_usable(&e, 200, false, 0));
+    }
+
+    #[test]
+    fn result_kinds() {
+        let mut e = BLyrics { track_id: "a".into(), synced: Some("[00:01]ciao".into()), plain: Some("ciao".into()), instrumental: false, fetched_at: 0, duration_sec: 203.0, offset_ms: 500 };
+        match to_result(&e, 200) {
+            LyricsResult::Synced { lines, offset_ms, version_diff_sec } => {
+                assert_eq!(lines.len(), 1);
+                assert_eq!(offset_ms, 500);
+                assert_eq!(version_diff_sec, 3.0);
+            }
+            other => panic!("{other:?}"),
+        }
+        e.synced = Some("[00:01]".into());
+        assert_eq!(to_result(&e, 200), LyricsResult::Plain("ciao".into()));
+        e.plain = None;
+        e.instrumental = true;
+        assert_eq!(to_result(&e, 200), LyricsResult::Instrumental);
+        e.instrumental = false;
+        assert_eq!(to_result(&e, 200), LyricsResult::NotFound);
+    }
+
+    #[test]
+    fn api_url_encodes_query() {
+        let u = api_url("api/get", "Tutto & qua", "Guè", Some(201));
+        assert_eq!(u, "https://lrclib.net/api/get?track_name=Tutto+%26+qua&artist_name=Gu%C3%A8&duration=201");
+    }
+}

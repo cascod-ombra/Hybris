@@ -513,6 +513,30 @@ impl Library {
         self.save();
     }
 
+    // ------------------------------------------------------------ testi
+
+    pub fn lyrics(&self, id: &str) -> Option<&BLyrics> {
+        self.data.lyrics.iter().find(|l| l.track_id == id)
+    }
+
+    pub fn put_lyrics(&mut self, entry: BLyrics) {
+        match self.data.lyrics.iter_mut().find(|l| l.track_id == entry.track_id) {
+            Some(l) => *l = entry,
+            None => self.data.lyrics.push(entry),
+        }
+        self.save();
+    }
+
+    /// Sposta il testo sincronizzato (±60 s al massimo); restituisce il valore applicato.
+    pub fn set_lyrics_offset(&mut self, id: &str, offset_ms: i64) -> i64 {
+        let v = offset_ms.clamp(-crate::lyrics::MAX_OFFSET_MS, crate::lyrics::MAX_OFFSET_MS);
+        if let Some(l) = self.data.lyrics.iter_mut().find(|l| l.track_id == id) {
+            l.offset_ms = v;
+            self.save();
+        }
+        v
+    }
+
     // ------------------------------------------------------------ ascolti
 
     pub fn plays(&self) -> &[BPlay] {
