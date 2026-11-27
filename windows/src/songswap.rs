@@ -115,6 +115,16 @@ pub fn pick_song<'a>(video: &VideoInfo, cands: &'a [Track], video_id: &str) -> O
     })
 }
 
+/// Il risultato principale di YouTube Music è spesso il videoclip, che non sta tra i Brani:
+/// al suo posto il brano con lo stesso titolo e artista (None se è già un brano o non c'è).
+pub fn top_song<'a>(top: &Track, songs: &'a [Track]) -> Option<&'a Track> {
+    if songs.iter().any(|s| s.id == top.id) {
+        return None;
+    }
+    let info = VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: top.title.clone(), author: top.artists.clone(), length_sec: top.duration_sec() };
+    pick_song(&info, songs, &top.id)
+}
+
 /// Decisioni già prese, per ID del video: Some(brano) se va scambiato, None se resta com'è.
 #[derive(Default)]
 pub struct SongSwap {
@@ -188,6 +198,17 @@ mod tests {
 
     fn omv(title: &str, author: &str, len: u64) -> VideoInfo {
         VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: title.into(), author: author.into(), length_sec: len }
+    }
+
+    #[test]
+    fn top_video_becomes_the_song() {
+        let songs = vec![t("A1", "Patient Zero", "Taylor Swift", "3:46"), t("B2", "Patient Zero", "Robert Ruth", "4:00")];
+        // Il videoclip in cima (5:12) lascia il posto al brano dell'album.
+        assert_eq!(top_song(&t("V9", "Patient Zero", "Taylor Swift", "5:12"), &songs).map(|s| s.id.as_str()), Some("A1"));
+        // Se il primo risultato è già tra i Brani resta com'è.
+        assert!(top_song(&songs[0], &songs).is_none());
+        // Senza un brano corrispondente resta il video.
+        assert!(top_song(&t("V8", "Cruel Summer", "Taylor Swift", "3:00"), &songs).is_none());
     }
 
     #[test]

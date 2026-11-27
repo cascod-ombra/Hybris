@@ -1650,7 +1650,13 @@ fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult,
             let all = yt.search_all(q);
             (all, h.join().unwrap_or_default())
         });
-        let all = ranking::fill_durations(all.map_err(|e| e.to_string())?, &songs);
+        let mut all = ranking::fill_durations(all.map_err(|e| e.to_string())?, &songs);
+        if let Some(TopResult::Song(t)) = &all.top {
+            if let Some(s) = crate::songswap::top_song(t, &songs) {
+                diag::log(format!("Risultato principale: videoclip {} → brano {}", t.id, s.id));
+                all.top = Some(TopResult::Song(s.clone()));
+            }
+        }
         let top_song: std::collections::HashSet<String> = match &all.top {
             Some(TopResult::Song(t)) => [t.id.clone()].into_iter().collect(),
             _ => Default::default(),
