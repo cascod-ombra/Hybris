@@ -488,6 +488,14 @@ impl App {
 }
 
 pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::PlatformError> {
+    // FemtoVG (OpenGL) disegna testo e bordi lisci; HYBRIS_RENDERER=software torna al renderer CPU.
+    let wanted = std::env::var("HYBRIS_RENDERER").unwrap_or_default();
+    let renderer = if wanted == "software" { "software" } else { "femtovg" };
+    if let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer.into()).select() {
+        diag::log(format!("UI: renderer {renderer} non disponibile ({e}), uso software"));
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
+    }
+    diag::log(format!("UI: renderer {renderer}"));
     {
         let (repo, http) = (repo.clone(), http.clone());
         std::thread::spawn(move || {

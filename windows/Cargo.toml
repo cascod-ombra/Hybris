@@ -12,7 +12,7 @@ regex-lite = "0.1.9"
 rtrb = "0.4.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility"] }
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "renderer-femtovg", "accessibility"] }
 symphonia = { version = "0.6.1", default-features = false, features = ["mkv", "isomp4", "aac"] }
 symphonia-adapter-libopus = "0.3.0"
 ureq = { version = "3.5.2", default-features = false, features = ["native-tls", "gzip"] }
