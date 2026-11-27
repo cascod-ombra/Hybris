@@ -280,8 +280,51 @@ pub struct CoverEntry {
     pub tint: Option<[u8; 3]>,
 }
 
+/// Copertine pronte, con un tetto di memoria: oltre si tolgono le meno usate di recente. Quelle
+/// mostrate restano comunque a schermo (Slint tiene l'immagine) e, se servono di nuovo, si richiedono.
+#[derive(Default)]
+struct Cache {
+    map: HashMap<String, (CoverEntry, u64, usize)>,
+    clock: u64,
+    bytes: usize,
+}
+
+/// Tetto della cache delle copertine (pixel RGBA in memoria).
+const CACHE_BYTES: usize = 48 * 1024 * 1024;
+
+impl Cache {
+    fn get(&mut self, key: &str) -> Option<CoverEntry> {
+        self.clock += 1;
+        let now = self.clock;
+        self.map.get_mut(key).map(|(e, used, _)| {
+            *used = now;
+            e.clone()
+        })
+    }
+
+    fn insert(&mut self, key: String, e: CoverEntry, bytes: usize) {
+        self.clock += 1;
+        if let Some((_, _, old)) = self.map.insert(key.clone(), (e, self.clock, bytes)) {
+            self.bytes -= old;
+        }
+        self.bytes += bytes;
+        if self.bytes > CACHE_BYTES {
+            // Si scende all'80 %, così non si ripulisce a ogni copertina nuova.
+            let mut by_age: Vec<(u64, String, usize)> = self.map.iter().filter(|(k, _)| **k != key).map(|(k, (_, u, b))| (*u, k.clone(), *b)).collect();
+            by_age.sort_unstable();
+            for (_, k, b) in by_age {
+                if self.bytes <= CACHE_BYTES * 4 / 5 {
+                    break;
+                }
+                self.map.remove(&k);
+                self.bytes -= b;
+            }
+        }
+    }
+}
+
 thread_local! {
-    static COVERS: RefCell<HashMap<String, CoverEntry>> = RefCell::new(HashMap::new());
+    static COVERS: RefCell<Cache> = RefCell::new(Cache::default());
     static IN_FLIGHT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
 }
@@ -295,11 +338,11 @@ pub fn image(url: &str, size: u32) -> Image {
     if url.is_empty() {
         return Image::default();
     }
-    COVERS.with(|c| c.borrow().get(&covers::key(url, size)).map(|e| e.image.clone())).unwrap_or_default()
+    COVERS.with(|c| c.borrow_mut().get(&covers::key(url, size)).map(|e| e.image)).unwrap_or_default()
 }
 
 pub fn cached(url: &str, size: u32) -> Option<CoverEntry> {
-    COVERS.with(|c| c.borrow().get(&covers::key(url, size)).cloned())
+    COVERS.with(|c| c.borrow_mut().get(&covers::key(url, size)))
 }
 
 /// Chiede la copertina (una volta sola). Restituisce true se è già in cache.
@@ -308,7 +351,7 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
         return false;
     }
     let key = covers::key(url, size);
-    if COVERS.with(|c| c.borrow().contains_key(&key)) {
+    if COVERS.with(|c| c.borrow().map.contains_key(&key)) {
         return true;
     }
     if IN_FLIGHT.with(|f| f.borrow_mut().insert(key)) {
@@ -324,16 +367,43 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
 /// Copertina scaricata (o fallita: immagine vuota, così non si richiede di continuo).
 pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
     IN_FLIGHT.with(|f| f.borrow_mut().remove(&done.key));
-    let image = match done.pixels {
+    let (image, bytes) = match done.pixels {
         Some(px) => {
             let (w, h) = px.dimensions();
             let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(px.as_raw(), w, h);
-            Image::from_rgba8(buf)
+            (Image::from_rgba8(buf), (w * h * 4) as usize)
         }
-        None => Image::default(),
+        None => (Image::default(), 64),
     };
     let entry = CoverEntry { image, tint: done.tint };
-    COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone()));
+    COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     let (size, url) = done.key.split_once('|').unwrap_or(("0", ""));
     (url.to_string(), size.parse().unwrap_or(0), entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry() -> CoverEntry {
+        CoverEntry { image: Image::default(), tint: None }
+    }
+
+    #[test]
+    fn cache_drops_least_recently_used_over_budget() {
+        let mut c = Cache::default();
+        let third = CACHE_BYTES / 3;
+        c.insert("a".into(), entry(), third);
+        c.insert("b".into(), entry(), third);
+        c.insert("c".into(), entry(), third);
+        assert!(c.get("a").is_some()); // "a" ora è la più recente dopo "c"
+        c.insert("d".into(), entry(), third);
+        assert!(c.bytes <= CACHE_BYTES);
+        assert!(c.map.contains_key("d") && c.map.contains_key("a"));
+        assert!(!c.map.contains_key("b"));
+        // Rimettere la stessa chiave non conta due volte i byte.
+        let before = c.bytes;
+        c.insert("d".into(), entry(), third);
+        assert_eq!(c.bytes, before);
+    }
 }

@@ -359,7 +359,7 @@ impl App {
             ("welcome", "button") => {
                 if j == 0 {
                     self.set_tab(1);
-                    self.ui.invoke_focus_keys();
+                    self.focus_field();
                 } else {
                     self.open_import();
                 }
@@ -505,6 +505,12 @@ impl App {
         }
     }
 
+    /// Mette il cursore nel campo in alto (ricerca), anche se nasce solo al prossimo disegno.
+    fn focus_field(&self) {
+        self.ui.set_field_autofocus(true);
+        self.ui.set_field_focus(self.ui.get_field_focus() + 1);
+    }
+
     fn render_scrolled_top(&mut self) {
         self.render();
         self.ui.set_page_y(0.0);
@@ -527,7 +533,7 @@ impl App {
                 self.ui.set_field_text(SharedString::new());
                 self.render();
                 if on {
-                    self.ui.invoke_focus_keys();
+                    self.focus_field();
                 }
             }
             1 => {

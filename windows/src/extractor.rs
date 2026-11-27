@@ -147,6 +147,8 @@ pub struct Extractor {
     pub it: InnerTube,
     rotation: Mutex<Rotation>,
     cache: Mutex<HashMap<(String, AudioQuality), Resolved>>,
+    /// Videoclip sostituiti dal brano di YouTube Music (vedi songswap.rs).
+    swap: crate::songswap::SongSwap,
     last_resort: Option<Box<dyn LastResort>>,
 }
 
@@ -156,6 +158,7 @@ impl Extractor {
             it,
             rotation: Mutex::new(Rotation::default()),
             cache: Mutex::new(HashMap::new()),
+            swap: Default::default(),
             // Nessuna ultima riserva per ora: il client IOS (percorso rustypipe) è stato tolto il
             // 27/11/2026 perché googlevideo rifiuta il suo audio senza PO token. L'aggancio resta
             // per una futura ultima riserva vera (l'equivalente di NewPipe).
@@ -186,6 +189,38 @@ impl Extractor {
         }
         let t0 = Instant::now();
         diag::log(format!("Risolvo {video_id} ({q:?})"));
+        // Videoclip → brano: la prima volta il tipo si controlla mentre si risolve il video, così
+        // i brani normali (la maggior parte) non aspettano niente in più.
+        let result = match self.swap.known(video_id) {
+            Some(Some(song)) => self.resolve_source(&song, q),
+            Some(None) => self.resolve_source(video_id, q),
+            None => std::thread::scope(|s| {
+                let check = s.spawn(|| self.swap.lookup(&self.it, video_id));
+                let original = self.resolve_source(video_id, q);
+                match check.join().ok().flatten() {
+                    Some(song) => match self.resolve_source(&song, q) {
+                        Ok(r) => Ok(r),
+                        Err(e) => {
+                            diag::log(format!("Il brano {song} al posto di {video_id} non va ({e}): tengo il video"));
+                            original
+                        }
+                    },
+                    None => original,
+                }
+            }),
+        };
+        match &result {
+            Ok(r) => {
+                diag::log(format!("Risolto {video_id} da {} in {} ms", r.client, t0.elapsed().as_millis()));
+                self.cache.lock().unwrap().insert((video_id.to_string(), q), r.clone());
+            }
+            Err(e) => diag::log(format!("Risoluzione di {video_id} non riuscita: {e}")),
+        }
+        result
+    }
+
+    /// Catena dei client e ultima riserva per un ID preciso (il video o il brano che lo sostituisce).
+    fn resolve_source(&self, video_id: &str, q: AudioQuality) -> Result<Resolved, ResolveError> {
         let chain = {
             let cfg = self.it.config.current();
             let published = cfg.published_names();
@@ -212,18 +247,10 @@ impl Extractor {
                 r
             }
         });
-        let result = match &lr {
+        match &lr {
             Some(f) => after_chain(chain, Some(f as &dyn Fn() -> Result<Resolved, ResolveError>)),
             None => after_chain(chain, None),
-        };
-        match &result {
-            Ok(r) => {
-                diag::log(format!("Risolto {video_id} da {} in {} ms", r.client, t0.elapsed().as_millis()));
-                self.cache.lock().unwrap().insert((video_id.to_string(), q), r.clone());
-            }
-            Err(e) => diag::log(format!("Risoluzione di {video_id} non riuscita: {e}")),
         }
-        result
     }
 
     fn resolve_with_chain(&self, video_id: &str, q: AudioQuality, chain: &[ClientConfig]) -> Result<Resolved, ResolveError> {

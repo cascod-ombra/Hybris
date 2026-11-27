@@ -17,7 +17,7 @@ use crate::ytmusic::{YtError, YtMusic};
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const SPOTIFY_PAGE: usize = 100;
 const BASE62: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const UNWANTED: [&str; 10] = ["karaoke", "cover", "live", "remix", "sped up", "slowed", "nightcore", "8d", "instrumental", "reverb"];
+pub(crate) const UNWANTED: [&str; 10] = ["karaoke", "cover", "live", "remix", "sped up", "slowed", "nightcore", "8d", "instrumental", "reverb"];
 
 #[derive(Clone, Debug, Default)]
 pub struct Progress {
@@ -86,18 +86,18 @@ pub fn spotify_gid(base62: &str) -> Option<String> {
     Some(format!("{n:032x}"))
 }
 
-fn strip_feat(title: &str) -> String {
-    let a = regex_lite::Regex::new(r"(?i)\s*[\(\[](feat\.?|ft\.?|with|from)[^\)\]]*[\)\]]").map(|r| r.replace_all(title, "").to_string()).unwrap_or_else(|_| title.into());
+pub(crate) fn strip_feat(title: &str) -> String {
+    let a = regex_lite::Regex::new(r"(?i)\s*[\(\[](feat\.?|ft\.?|featuring|with|con|from)\b[^\)\]]*[\)\]]").map(|r| r.replace_all(title, "").to_string()).unwrap_or_else(|_| title.into());
     regex_lite::Regex::new(r"(?i)\s+-\s+.*(remaster|version|edit).*$").map(|r| r.replace_all(&a, "").to_string()).unwrap_or(a).trim().to_string()
 }
 
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     let folded = crate::sort::fold(text);
     let cleaned: String = folded.chars().map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == ' ' { c } else { ' ' }).collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn tokens(text: &str) -> HashSet<String> {
+pub(crate) fn tokens(text: &str) -> HashSet<String> {
     normalize(text).split(' ').filter(|t| t.len() > 1 || (!t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))).map(str::to_string).collect()
 }
 

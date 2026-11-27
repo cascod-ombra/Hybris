@@ -70,6 +70,8 @@ export component AppWindow inherits Window {
     in property <[Block]> page-blocks;
     in property <[Block]> fixed-blocks;
     in property <int> field-at: -1;
+    in-out property <int> field-focus;
+    in-out property <bool> field-autofocus;
     in property <string> field-placeholder;
     in-out property <string> field-text;
     in-out property <length> page-y;
@@ -162,6 +164,8 @@ export component AppWindow inherits Window {
                         text <=> root.field-text;
                         placeholder: root.field-placeholder;
                         icon: Icons.search;
+                        focus-serial: root.field-focus;
+                        autofocus <=> root.field-autofocus;
                         edited(t) => { root.field-edited(t); }
                         accepted(t) => { root.field-accepted(t); }
                         cleared => { root.field-cleared(); }

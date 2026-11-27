@@ -46,6 +46,20 @@ pub struct NowState {
     lyrics: LyricsView,
 }
 
+/// Come LEAD_MS di LyricsPanel.kt: la riga cambia un attimo prima, per non sembrare in ritardo.
+const LYRICS_LEAD_MS: i64 = 150;
+const LYRICS_TICK_MS: u64 = 50;
+
+/// Riga da evidenziare con quello che si sente ora e lo spostamento scelto (LyricsPanel.kt).
+fn lyric_line(lines: &[LrcLine], heard_ms: u64, offset_ms: i64) -> i32 {
+    lyrics::current_index(lines, heard_ms as i64 + LYRICS_LEAD_MS - offset_ms)
+}
+
+/// Punto del brano a cui saltare toccando una riga (inverso di `lyric_line`, senza anticipo).
+fn lyric_seek(line_ms: i64, offset_ms: i64) -> u64 {
+    (line_ms + offset_ms).max(0) as u64
+}
+
 #[derive(Default)]
 struct LyricsView {
     track_id: String,
@@ -53,6 +67,8 @@ struct LyricsView {
     lines: Vec<LrcLine>,
     offset: i64,
     current: i32,
+    /// Aggiorna la riga ogni 50 ms, solo mentre il testo è sullo schermo.
+    timer: slint::Timer,
 }
 
 impl NowState {
@@ -170,14 +186,8 @@ impl App {
                 self.toast(s.note.clone());
             }
         }
-        // Riga del testo sincronizzato.
-        if self.np().get_lyrics_open() && !self.now.lyrics.lines.is_empty() {
-            let i = lyrics::current_index(&self.now.lyrics.lines, s.position_ms as i64 + self.now.lyrics.offset);
-            if i != self.now.lyrics.current {
-                self.now.lyrics.current = i;
-                self.np().set_lyrics_current(i);
-            }
-        }
+        // Riga del testo sincronizzato (poi ci pensa il timer da 50 ms).
+        self.lyrics_tick();
         if changed_track && self.np().get_lyrics_open() {
             self.load_lyrics(false);
         }
@@ -513,6 +523,28 @@ impl App {
         );
     }
 
+    /// Riga corrente del testo come Android: si guarda 150 ms avanti e lo spostamento scelto
+    /// (+ = testo più tardi) si toglie. Il timer da 50 ms gira solo col testo sincronizzato a vista.
+    fn lyrics_tick(&mut self) {
+        let np = self.np();
+        let visible = self.ui.get_show_full() && np.get_lyrics_open() && !self.now.lyrics.lines.is_empty();
+        if !visible {
+            if self.now.lyrics.timer.running() {
+                self.now.lyrics.timer.stop();
+            }
+            return;
+        }
+        if !self.now.lyrics.timer.running() {
+            self.now.lyrics.timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(LYRICS_TICK_MS), || with_app(|app| app.lyrics_tick()));
+        }
+        let Some(pos) = self.player.heard_ms() else { return };
+        let i = lyric_line(&self.now.lyrics.lines, pos, self.now.lyrics.offset);
+        if i != self.now.lyrics.current {
+            np.set_lyrics_current(i);
+            self.now.lyrics.current = i;
+        }
+    }
+
     fn show_lyrics(&mut self, r: LyricsResult) {
         let ui = self.ui.clone_strong();
         let np = ui.global::<NowPlaying>();
@@ -633,7 +665,7 @@ pub fn wire(ui: &AppWindow) {
     });
     np.on_lyrics_seek(|ms| {
         with_app(move |app| {
-            let to = (ms as i64 - app.now.lyrics.offset).max(0) as u64;
+            let to = lyric_seek(ms as i64, app.now.lyrics.offset);
             app.player.send(Cmd::Seek(to));
         })
     });
@@ -644,6 +676,25 @@ pub fn wire(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lyric_line_follows_android_offset_rule() {
+        let l = lyrics::parse_lrc("[00:10.00]a
+[00:20.00]b");
+        // 150 ms di anticipo: a 9,85 s la prima riga è già accesa, a 9,80 no.
+        assert_eq!(lyric_line(&l, 9_850, 0), 0);
+        assert_eq!(lyric_line(&l, 9_800, 0), -1);
+        // + 0,5 s = testo più tardi: serve mezzo secondo in più per accendere la riga.
+        assert_eq!(lyric_line(&l, 10_000, 500), -1);
+        assert_eq!(lyric_line(&l, 10_350, 500), 0);
+        // − 0,5 s = testo prima.
+        assert_eq!(lyric_line(&l, 9_400, -500), 0);
+        // Toccare la riga porta dove quella riga si accende davvero.
+        let to = lyric_seek(20_000, 500);
+        assert_eq!(to, 20_500);
+        assert_eq!(lyric_line(&l, to, 500), 1);
+        assert_eq!(lyric_seek(200, -500), 0);
+    }
 
     #[test]
     fn offset_label() {

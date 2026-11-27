@@ -18,6 +18,7 @@ mod ranking;
 mod releases;
 mod settings;
 mod smart;
+mod songswap;
 mod sort;
 mod stats;
 mod tags;
@@ -187,6 +188,21 @@ fn main() {
                     // Solo per le prove locali (URL legato al nostro IP).
                     if std::env::var_os("HYBRIS_PRINT_URL").is_some() {
                         println!("{}", r.format.url);
+                    }
+                }
+                Err(e) => println!("errore: {e}"),
+            }
+        }
+        Some("swap") => {
+            // hybris swap <playlist>: quali brani della playlist sono video e con cosa verrebbero sostituiti.
+            let it = InnerTube::new(http, repo);
+            let yt = ytmusic::YtMusic { it: &it };
+            let swap = songswap::SongSwap::default();
+            match yt.playlist(args.get(1).map(String::as_str).unwrap_or(""), None, 200, |_, _| {}) {
+                Ok(p) => {
+                    for t in &p.tracks {
+                        let s = swap.lookup(&it, &t.id);
+                        println!("{} | {} | {} | {} -> {}", t.id, t.title, t.artists, t.duration, s.as_deref().unwrap_or("="));
                     }
                 }
                 Err(e) => println!("errore: {e}"),

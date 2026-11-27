@@ -75,6 +75,8 @@ struct SessionCtl {
     seek: Mutex<Option<u64>>,
     frames: AtomicU64,
     rate: AtomicU32,
+    /// Ritardo tra la consegna dei campioni alla scheda audio e il suono (microsecondi, misurato).
+    latency_us: AtomicU32,
     flush: AtomicBool,
     /// L'uscita audio è sparita (dispositivo scollegato o flusso invalidato): si riparte dalla posizione.
     output_lost: AtomicBool,
@@ -92,6 +94,16 @@ impl SessionCtl {
             0 => self.start_ms,
             r => self.frames.load(Ordering::Relaxed) * 1000 / r as u64,
         }
+    }
+
+    /// Posizione di quello che si sente adesso: i campioni consegnati meno il ritardo dell'uscita
+    /// (in pausa la scheda ha già suonato tutto quello che aveva).
+    fn heard_ms(&self) -> u64 {
+        let p = self.position_ms();
+        if self.paused.load(Ordering::Relaxed) || self.rate.load(Ordering::Relaxed) == 0 {
+            return p;
+        }
+        p.saturating_sub(self.latency_us.load(Ordering::Relaxed) as u64 / 1000)
     }
 
     fn set_note(&self, n: &str) {
@@ -668,13 +680,18 @@ impl Player {
         let session = self.shared.session.lock().unwrap().clone();
         if let Some(c) = session {
             if s.state != PlayState::Idle {
-                s.position_ms = c.position_ms();
+                s.position_ms = c.heard_ms();
             }
             if s.note.is_empty() {
                 s.note = c.note.lock().unwrap().clone();
             }
         }
         s
+    }
+
+    /// Posizione di quello che si sente ora (leggera: per i testi sincronizzati).
+    pub fn heard_ms(&self) -> Option<u64> {
+        self.shared.session.lock().unwrap().as_ref().map(|c| c.heard_ms())
     }
 
     pub fn queue(&self) -> QueueView {
@@ -848,6 +865,7 @@ impl Control {
             paused: AtomicBool::new(paused),
             seek: Mutex::new(None),
             frames: AtomicU64::new(0),
+            latency_us: AtomicU32::new(0),
             rate: AtomicU32::new(0),
             flush: AtomicBool::new(false),
             output_lost: AtomicBool::new(false),
@@ -1496,7 +1514,11 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
     let stream = device
         .build_output_stream::<f32, _, _>(
             cfg,
-            move |out: &mut [f32], _: &cpal::OutputCallbackInfo| {
+            move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                // Ritardo fino al primo campione di questo blocco, più metà blocco (in media).
+                let ts = info.timestamp();
+                let lat = ts.playback.duration_since(ts.callback).as_micros() as u64 + (out.len() as u64 / ch) * 500_000 / rate.max(1) as u64;
+                ctl_cb.latency_us.store(lat.min(2_000_000) as u32, Ordering::Relaxed);
                 if ctl_cb.flush.load(Ordering::Acquire) {
                     let n = cons.slots();
                     if let Ok(c) = cons.read_chunk(n) {

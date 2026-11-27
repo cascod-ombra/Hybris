@@ -312,6 +312,7 @@ export component FullPlayer inherits Rectangle {
         spacing: 8px;
         HorizontalLayout {
             spacing: 4px;
+            height: 56px;
             IconBtn {
                 icon: Icons.arrow-down;
                 label: "Chiudi il player";
@@ -373,9 +374,11 @@ export component FullPlayer inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             padding-top: 8px;
+            vertical-stretch: 0;
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 2px;
+                alignment: start;
                 Text {
                     text: NowPlaying.title;
                     color: Theme.text;

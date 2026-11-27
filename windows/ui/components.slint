@@ -110,6 +110,13 @@ export component Cover inherits Rectangle {
             Bridge.need-cover(root.url, root.size-hint);
         }
     }
+    // Copertina tolta dalla cache e riga ridisegnata: si richiede.
+    property <bool> missing: root.url != "" && root.source.width == 0;
+    changed missing => {
+        if (root.missing) {
+            Bridge.need-cover(root.url, root.size-hint);
+        }
+    }
     if root.source.width == 0: Icon {
         width: root.width * 0.45;
         height: self.width;
@@ -327,12 +334,25 @@ export component Field inherits Rectangle {
     in property <string> icon;
     in property <length> radius: 24px;
     in property <bool> clearable: true;
+    // Cambia per chiedere il cursore nel campo; `autofocus` lo chiede appena il campo nasce.
+    in property <int> focus-serial;
+    in-out property <bool> autofocus;
     in property <string> error;
     callback edited(string);
     callback accepted(string);
     callback cleared();
     public function focus-field() {
         input.focus();
+    }
+    changed focus-serial => {
+        root.autofocus = false;
+        input.focus();
+    }
+    init => {
+        if (root.autofocus) {
+            root.autofocus = false;
+            input.focus();
+        }
     }
     height: 56px;
     border-radius: root.radius;
