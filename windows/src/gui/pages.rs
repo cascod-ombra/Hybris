@@ -357,7 +357,7 @@ pub fn tagfilter_block(available: &[String], filter: &TagFilter, open: bool, sho
     B {
         kind: K::Tagfilter,
         title: summary,
-        meta: "Nessun tag in questa lista. Aggiungili dal menu ⋮ di un brano (es. #corsa) per filtrare.".into(),
+        meta: "Nessun tag in questa lista. Aggiungili dal menu di un brano (es. #corsa) per filtrare.".into(),
         flag: open,
         flag2: filter.is_active(),
         number: filter.include.len() as i32,
@@ -774,7 +774,7 @@ impl App {
             },
             Act::Key("library-title"),
         );
-        let labels = ["Playlist", "Preferiti", "Cronologia"];
+        let labels = ["Playlist", "Preferiti", "Offline", "Cronologia"];
         out.fix(B { kind: K::Chips, cards: labels.iter().enumerate().map(|(i, l)| chip(l, i == self.libv.section)).collect(), ..Default::default() }, Act::Key("library-section"));
         match self.libv.section {
             0 => {
@@ -790,10 +790,10 @@ impl App {
                 }
             }
             s => {
-                let (tracks, source, empty_t, empty_b) = if s == 1 {
-                    (self.lib.favorites(), "Preferiti", "Nessun preferito", "Tocca il cuore su un brano per salvarlo qui.")
-                } else {
-                    (self.lib.recent(200), "Cronologia", "Cronologia vuota", "I brani che ascolti compariranno qui.")
+                let (tracks, source, empty_t, empty_b) = match s {
+                    1 => (self.lib.favorites(), "Preferiti", "Nessun preferito", "Tocca il cuore su un brano per salvarlo qui."),
+                    2 => (self.offline_tracks(), "Brani offline", "Nessun brano offline", "Scarica un brano dal suo menu per ascoltarlo senza rete."),
+                    _ => (self.lib.recent(200), "Cronologia", "Cronologia vuota", "I brani che ascolti compariranno qui."),
                 };
                 if tracks.is_empty() {
                     out.add(B { kind: K::Empty, title: empty_t.into(), subtitle: empty_b.into(), ..Default::default() });
@@ -1058,10 +1058,10 @@ impl App {
                 B {
                     kind: K::Bar,
                     title: if sel.is_empty() { "Seleziona i brani".into() } else if sel.len() == 1 { "1 selezionato".into() } else { format!("{} selezionati", sel.len()) },
-                    cards: ["Tutti", "Aggiungi a playlist", "Tag…", "Preferiti", "Rimuovi", "Fine"]
+                    cards: ["Tutti", "Aggiungi a playlist", "Tag…", "Preferiti", "Scarica", "Rimuovi", "Fine"]
                         .iter()
                         .enumerate()
-                        .map(|(i, t)| C { title: (*t).into(), state: if i == 0 || i == 5 || !sel.is_empty() { 0 } else { 1 }, ..Default::default() })
+                        .map(|(i, t)| C { title: (*t).into(), state: if i == 0 || i == 6 || !sel.is_empty() { 0 } else { 1 }, ..Default::default() })
                         .collect(),
                     ..Default::default()
                 },
@@ -1095,7 +1095,7 @@ impl App {
             Act::Key("collection"),
         );
         if total == 0 {
-            out.add(B { kind: K::Empty, title: "Playlist vuota".into(), subtitle: "Aggiungi brani dal menu ⋮ di una canzone.".into(), ..Default::default() });
+            out.add(B { kind: K::Empty, title: "Playlist vuota".into(), subtitle: "Aggiungi brani dal menu di una canzone.".into(), ..Default::default() });
             return out;
         }
         let tagmap = self.lib.tag_map();
@@ -1252,6 +1252,7 @@ impl App {
         let cats = [
             ("Qualità audio", "Streaming", Ic::Equalizer, SettingsPage::Quality),
             ("Aspetto", "Tema dell'app", Ic::Palette, SettingsPage::Appearance),
+            ("Dati e spazio", "Cache audio, brani offline", Ic::Download, SettingsPage::Storage),
             ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::BarChart, SettingsPage::Privacy),
             ("Backup", "Esporta e importa la libreria", Ic::Backup, SettingsPage::Backup),
             ("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Ic::Info, SettingsPage::Info),
@@ -1297,6 +1298,33 @@ impl App {
                 );
                 out.add(B { kind: K::Info, title: "Ascolti registrati".into(), subtitle: num(self.lib.plays().len() as i64), ..Default::default() });
                 out.push(B { kind: K::Buttons, cards: vec![button("Azzera statistiche", Ic::Delete, 1)], ..Default::default() }, Act::Key("stats-reset"));
+            }
+            SettingsPage::Storage => {
+                out.back_title = "Dati e spazio".into();
+                let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
+                let limit = crate::store::limit_mb();
+                let used = crate::store::cache_bytes();
+                out.section("Cache audio");
+                out.text("", "I brani ascoltati restano qui e non consumano più dati. Quando è piena si eliminano quelli ascoltati meno di recente.");
+                out.add(B { kind: K::Info, title: "In uso".into(), subtitle: format!("{:.0} MB di {limit} MB", mb(used)), ..Default::default() });
+                out.add(B { kind: K::Info, title: "Spazio massimo".into(), subtitle: format!("{limit} MB (da {} a {} MB)", crate::store::MIN_MB, crate::store::MAX_MB), ..Default::default() });
+                out.push(
+                    B {
+                        kind: K::Buttons,
+                        cards: vec![
+                            button("− 100 MB", Ic::None, 1),
+                            button("+ 100 MB", Ic::None, 1),
+                            button("Svuota cache audio", Ic::Delete, 1),
+                        ],
+                        ..Default::default()
+                    },
+                    Act::Key("cache"),
+                );
+                out.section("Brani offline");
+                out.text("", "Scaricati sul PC: non contano nella cache e non vengono mai eliminati da soli. Si scaricano dal menu di un brano o selezionando i brani di una playlist.");
+                let n = crate::store::offline_ids().len();
+                out.add(B { kind: K::Info, title: "Occupano".into(), subtitle: format!("{:.0} MB · {}", mb(crate::store::offline_bytes()), count_label(n)), ..Default::default() });
+                out.add(B { kind: K::Info, title: "Cartella".into(), subtitle: crate::store::offline_dir().display().to_string(), ..Default::default() });
             }
             SettingsPage::Backup => {
                 out.back_title = "Backup".into();

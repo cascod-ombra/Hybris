@@ -99,6 +99,7 @@ pub(crate) enum SettingsPage {
     Quality,
     Appearance,
     Privacy,
+    Storage,
     Backup,
     Info,
 }
@@ -503,6 +504,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         });
     }
     let settings = Settings::load_from(&Settings::path());
+    crate::store::set_limit_mb(settings.cache_limit_mb);
     let ex = Arc::new(Extractor::new(InnerTube::new(http.clone(), repo.clone())));
     let player = Player::new(ex.clone(), settings.quality());
     player.send(Cmd::Volume(settings.volume));

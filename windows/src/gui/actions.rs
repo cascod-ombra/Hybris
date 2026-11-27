@@ -48,6 +48,8 @@ pub enum MenuAction {
     MovePlaylist(String, isize),
     Rename(String),
     Delete(String),
+    Download(Track),
+    DeleteDownload(Track),
 }
 
 pub enum Dialog {
@@ -125,6 +127,11 @@ impl App {
                     MenuItem { label: "Tag…".into(), action: MenuAction::Tags(tr.clone()) },
                     MenuItem { label: "Aggiungi a playlist".into(), action: MenuAction::AddTo(tr.clone()) },
                 ];
+                if crate::store::is_offline(&tr.id) {
+                    v.push(MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(tr.clone()) });
+                } else if !crate::store::is_downloading(&tr.id) {
+                    v.push(MenuItem { label: "Scarica offline".into(), action: MenuAction::Download(tr.clone()) });
+                }
                 match &t.origin {
                     Origin::Local(uid) => v.push(MenuItem { label: "Rimuovi dalla playlist".into(), action: MenuAction::RemoveFrom(uid.clone(), tr) }),
                     Origin::Queue(i) if Some(*i) != self.now.queue.current => v.push(MenuItem { label: "Togli dalla coda".into(), action: MenuAction::RemoveQueued(*i, tr.id.clone()) }),
@@ -172,6 +179,16 @@ impl App {
             MenuAction::AddTo(t) => self.add_to_playlist(vec![t]),
             MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
             MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
+            MenuAction::Download(t) => self.download_tracks(vec![t]),
+            MenuAction::DeleteDownload(t) => {
+                if crate::store::delete_offline(&t.id) {
+                    diag::log(format!("Offline: {} eliminato", t.id));
+                    self.toast("Download eliminato");
+                } else {
+                    self.toast("Download già eliminato");
+                }
+                self.render();
+            }
             MenuAction::Sort(uid, k) => {
                 let st = self.lib.sort_state(&uid).tap(k);
                 self.lib.set_sort_state(&uid, st);
@@ -392,7 +409,7 @@ impl App {
                 _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new() }),
             },
             ("library-section", "chip") => {
-                self.libv.section = j.min(2);
+                self.libv.section = j.min(3);
                 self.libv.filter = TagFilter::default();
                 self.libv.tags_open = false;
                 self.render_scrolled_top();
@@ -458,6 +475,27 @@ impl App {
                 }
             }
             ("stats-reset", "button") => self.open_dialog(Dialog::ResetStats),
+            ("cache", "button") => {
+                let cur = crate::store::limit_mb();
+                match j {
+                    0 | 1 => {
+                        let mb = if j == 0 { cur.saturating_sub(crate::store::STEP_MB) } else { cur + crate::store::STEP_MB };
+                        let mb = crate::store::clamp_mb(mb as i64);
+                        if mb != cur {
+                            crate::store::set_limit_mb(mb);
+                            self.settings.cache_limit_mb = mb;
+                            self.save_settings();
+                            diag::log(format!("Limite cache audio: {mb} MB (in uso {} MB)", crate::store::cache_bytes() / (1024 * 1024)));
+                        }
+                    }
+                    _ => {
+                        crate::store::clear_cache();
+                        diag::log("Cache audio svuotata");
+                        self.toast("Cache audio svuotata");
+                    }
+                }
+                self.render();
+            }
             ("quality-saver", _) | ("quality-high", _) => {
                 let q = if k == "quality-saver" { AudioQuality::DataSaver } else { AudioQuality::High };
                 self.settings.set_quality(q);
@@ -573,6 +611,66 @@ impl App {
         }
     }
 
+    /// Brani offline con i loro dati dalla libreria, dal più recente.
+    pub fn offline_tracks(&self) -> Vec<Track> {
+        crate::store::offline_ids().iter().filter_map(|id| self.lib.track(id)).collect()
+    }
+
+    /// Scarica i brani scelti due alla volta (come downloadTracks su Android); quelli già offline
+    /// o in corso si saltano.
+    pub fn download_tracks(&mut self, tracks: Vec<Track>) {
+        let mut seen = BTreeSet::new();
+        let todo: Vec<Track> = tracks
+            .into_iter()
+            .filter(|t| seen.insert(t.id.clone()) && !crate::store::is_offline(&t.id) && !crate::store::is_downloading(&t.id))
+            .collect();
+        if todo.is_empty() {
+            self.toast("Sono già tutti offline");
+            return;
+        }
+        for t in &todo {
+            self.lib.remember(t);
+            crate::store::set_downloading(&t.id, true);
+        }
+        let n = todo.len();
+        self.toast(if n == 1 { format!("Scarico {}…", todo[0].title) } else { format!("Scarico {n} brani…") });
+        let q = self.settings.quality();
+        spawn(
+            &self.net,
+            move |net| {
+                let http = crate::audio::stream_agent();
+                let queue = std::sync::Mutex::new(todo.into_iter().collect::<std::collections::VecDeque<_>>());
+                let results = std::sync::Mutex::new(Vec::new());
+                std::thread::scope(|s| {
+                    for _ in 0..2 {
+                        s.spawn(|| loop {
+                            let Some(t) = queue.lock().unwrap().pop_front() else { break };
+                            let r = crate::store::download_offline(&net.ex, &http, &t.id, q);
+                            if let Err(e) = &r {
+                                diag::log(format!("Download {} non riuscito: {e}", t.id));
+                            }
+                            crate::store::set_downloading(&t.id, false);
+                            results.lock().unwrap().push((t, r));
+                        });
+                    }
+                });
+                results.into_inner().unwrap()
+            },
+            move |app, results: Vec<(Track, Result<u64, String>)>| {
+                let failed = results.iter().filter(|r| r.1.is_err()).count();
+                let ok = results.len() - failed;
+                let first_err = results.iter().find_map(|r| r.1.as_ref().err().cloned());
+                app.toast(match (results.len(), first_err) {
+                    (1, None) => format!("Disponibile offline: {}", results[0].0.title),
+                    (1, Some(e)) => format!("Download non riuscito: {e}"),
+                    (_, None) => format!("Scaricati {ok} brani"),
+                    _ => format!("Scaricati {ok} brani, {failed} non riusciti"),
+                });
+                app.render();
+            },
+        );
+    }
+
     fn selection_act(&mut self, j: usize) {
         let Some(v) = self.top_local() else { return };
         let uid = v.uid.clone();
@@ -597,11 +695,12 @@ impl App {
                 self.update_track_flags();
                 self.render();
             }
-            4 if !chosen.is_empty() => {
+            4 if !chosen.is_empty() => self.download_tracks(chosen),
+            5 if !chosen.is_empty() => {
                 let ids = chosen.iter().map(|t| t.id.clone()).collect();
                 self.remove_with_undo(&uid, ids);
             }
-            5 => {
+            6 => {
                 if let Some(v) = self.top_local() {
                     v.selection = None;
                 }
@@ -619,7 +718,14 @@ impl App {
         let empty = BTreeSet::new();
         let (tracks, filter) = match self.stack.last() {
             Some((Page::Local(v), _)) => (self.lib.playlist_tracks(&v.uid), v.filter.clone()),
-            _ => (if self.libv.section == 1 { self.lib.favorites() } else { self.lib.recent(200) }, self.libv.filter.clone()),
+            _ => (
+                match self.libv.section {
+                    1 => self.lib.favorites(),
+                    2 => self.offline_tracks(),
+                    _ => self.lib.recent(200),
+                },
+                self.libv.filter.clone(),
+            ),
         };
         TagFilter::available(tracks.iter().map(|t| tagmap.get(&t.id).unwrap_or(&empty)), &filter)
     }

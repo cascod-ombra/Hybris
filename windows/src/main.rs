@@ -20,6 +20,7 @@ mod releases;
 mod settings;
 mod smart;
 mod songswap;
+mod store;
 mod sort;
 mod stats;
 mod tags;

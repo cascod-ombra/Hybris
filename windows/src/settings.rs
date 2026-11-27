@@ -16,11 +16,13 @@ pub struct Settings {
     pub theme: String,
     /// Volume 0..1, ricordato tra un avvio e l'altro.
     pub volume: f32,
+    /// Spazio massimo della cache audio su disco, 100–2000 MB a passi di 100 (come su Android).
+    pub cache_limit_mb: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "emerald".into(), volume: 1.0 }
+        Settings { audio_quality: "HIGH".into(), theme: "emerald".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB }
     }
 }
 

@@ -221,6 +221,12 @@ impl Library {
         true
     }
 
+    /// Tiene i dati del brano in libreria (per i brani offline), senza toccare cuore e ascolti.
+    pub fn remember(&mut self, t: &Track) {
+        self.upsert(t);
+        self.save();
+    }
+
     pub fn is_favorite(&self, id: &str) -> bool {
         self.index.get(id).is_some_and(|&i| self.data.tracks[i].favorite)
     }

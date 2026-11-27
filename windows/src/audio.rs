@@ -191,7 +191,8 @@ fn parse_total(content_range: &str) -> Option<u64> {
 
 impl HttpStream {
     /// Avvia il download; `known_len` è contentLength del formato (0 se ignoto).
-    fn open(http: ureq::Agent, url: String, known_len: u64, resolved_at: Instant, ctl: Arc<SessionCtl>, refresh: Refresh) -> Self {
+    /// `save`: qualità e formato con cui mettere il brano in cache quando il download finisce.
+    fn open(http: ureq::Agent, url: String, known_len: u64, resolved_at: Instant, ctl: Arc<SessionCtl>, refresh: Refresh, save: Option<(AudioQuality, bool)>) -> Self {
         let sh = Arc::new(DlShared {
             st: Mutex::new(DlState { total: known_len, ..Default::default() }),
             cv: Condvar::new(),
@@ -201,7 +202,12 @@ impl HttpStream {
         let bg = sh.clone();
         thread::Builder::new()
             .name("hybris-download".into())
-            .spawn(move || download(http, url, resolved_at, bg, refresh))
+            .spawn(move || {
+                download(http, url, resolved_at, bg.clone(), refresh);
+                if let Some((q, opus)) = save {
+                    save_complete(&bg, q, opus);
+                }
+            })
             .expect("thread download");
         HttpStream { sh, pos: 0 }
     }
@@ -375,6 +381,21 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
     }
     drop(st);
     sh.cv.notify_all();
+}
+
+/// Download finito senza errori e con tutti i byte: il brano va nella cache su disco.
+fn save_complete(sh: &DlShared, q: AudioQuality, opus: bool) {
+    if sh.cancel.load(Ordering::Relaxed) {
+        return;
+    }
+    let data = {
+        let st = sh.st.lock().unwrap();
+        if !st.done || st.error.is_some() || st.data.is_empty() || st.data.len() as u64 != st.total {
+            return;
+        }
+        st.data.clone()
+    };
+    crate::store::put_cache(&sh.ctl.video_id, q, opus, &data);
 }
 
 fn fail(sh: &DlShared, e: DlError) {
@@ -716,7 +737,7 @@ fn set_status(sh: &Shared, ctl: &SessionCtl, f: impl FnOnce(&mut Status)) {
     }
 }
 
-fn stream_agent() -> ureq::Agent {
+pub(crate) fn stream_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_recv_body(Some(Duration::from_secs(30)))
@@ -1298,6 +1319,20 @@ fn play_track(
     if !crate::extractor::is_video_id(id) {
         return Some(Outcome::Unplayable("ID del brano non valido".into()));
     }
+    // Brano già su disco (offline o in cache): niente rete.
+    let local = crate::store::find(id, q).and_then(|l| match std::fs::File::open(&l.path) {
+        Ok(f) => Some((l, f)),
+        Err(e) => {
+            diag::log(format!("{id}: file su disco non leggibile ({e}), lo prendo dalla rete"));
+            None
+        }
+    });
+    let (media, dl, opus, length_ms, kbps, client): (Box<dyn MediaSource>, Option<Arc<DlShared>>, bool, u64, i64, String) = if let Some((l, f)) = local {
+        let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
+        let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
+        (Box::new(f), None, l.opus, len_ms, kbps, if l.offline { "brano offline".into() } else { "cache su disco".into() })
+    } else {
     // Un 403 sul primo blocco: il client viene penalizzato e si riprova una volta con un altro.
     let mut attempt = 0;
     let (resolved, src) = loop {
@@ -1315,7 +1350,7 @@ fn play_track(
         }
         let url = if attempt == 0 { hooks::first_url(&r.format.url) } else { r.format.url.clone() };
         let refresh = make_refresh(ex.clone(), ctl.clone(), q, r.format.itag, r.format.content_length);
-        let src = HttpStream::open(http.clone(), url, r.format.content_length, r.resolved_at, ctl.clone(), refresh);
+        let src = HttpStream::open(http.clone(), url, r.format.content_length, r.resolved_at, ctl.clone(), refresh, Some((q, r.format.is_opus())));
         match src.wait_first() {
             Ok(()) => break (r, src),
             Err(_) if ctl.stopped() => return None,
@@ -1329,9 +1364,11 @@ fn play_track(
         }
     };
     let dl = src.sh.clone();
+    (Box::new(src), Some(dl), resolved.format.is_opus(), resolved.length_seconds * 1000, resolved.format.kbps(), resolved.client.clone())
+    };
     let mut hint = Hint::new();
-    hint.with_extension(if resolved.format.is_opus() { "webm" } else { "m4a" });
-    let mss = MediaSourceStream::new(Box::new(src), MediaSourceStreamOptions::default());
+    hint.with_extension(if opus { "webm" } else { "m4a" });
+    let mss = MediaSourceStream::new(media, MediaSourceStreamOptions::default());
     let probed = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default());
     let mut format = match probed {
         Ok(f) => f,
@@ -1351,6 +1388,11 @@ fn play_track(
         Err(e) => return Some(Outcome::Unplayable(format!("decoder: {e}"))),
     };
     let rate = params.sample_rate.unwrap_or(48_000);
+    // Da disco la durata viene dal file (frame suonabili), se il contenitore la dice.
+    let length_ms = match (dl.is_none(), track.num_frames) {
+        (true, Some(n)) if n > 0 => n * 1000 / rate as u64,
+        _ => length_ms,
+    };
     let channels = params.channels.as_ref().map(|c| c.count()).unwrap_or(2).max(1) as u16;
 
     // Uscita audio: WASAPI a volte rifiuta l'attivazione subito dopo il brano precedente
@@ -1383,17 +1425,17 @@ fn play_track(
     if ctl.start_ms > 0 {
         ctl.seek.lock().unwrap().get_or_insert(ctl.start_ms);
     }
-    let codec = if resolved.format.is_opus() { "Opus" } else { "AAC" };
+    let codec = if opus { "Opus" } else { "AAC" };
     set_status(sh, ctl, |st| {
         st.state = if ctl.paused.load(Ordering::Relaxed) { PlayState::Paused } else { PlayState::Playing };
-        st.duration_ms = resolved.length_seconds * 1000;
+        st.duration_ms = length_ms;
         st.codec = codec.into();
-        st.kbps = resolved.format.kbps();
-        st.client = resolved.client.clone();
+        st.kbps = kbps;
+        st.client = client.clone();
         st.rate = rate;
         st.note.clear();
     });
-    diag::log(format!("Riproduco {id}: {codec} {} kbps da {}, {rate} Hz, {channels} canali", resolved.format.kbps(), resolved.client));
+    diag::log(format!("Riproduco {id}: {codec} {kbps} kbps da {client}, {rate} Hz, {channels} canali"));
 
     let mut samples: Vec<f32> = Vec::with_capacity(16 * 1024);
     let mut decode_errors = 0;
@@ -1428,6 +1470,9 @@ fn play_track(
                 if ctl.stopped() {
                     return None;
                 }
+                let Some(dl) = &dl else {
+                    return Some(Outcome::Recoverable(format!("lettura del file su disco: {e}")));
+                };
                 let (got, total, err) = {
                     let s = dl.st.lock().unwrap();
                     (s.data.len(), s.total, s.error.clone())
@@ -1476,11 +1521,13 @@ fn play_track(
                 off += n;
             }
         }
-        let downloaded = {
-            let s = dl.st.lock().unwrap();
-            (s.data.len() as u64, s.total)
-        };
-        set_status(sh, ctl, |st| st.downloaded = downloaded);
+        if let Some(dl) = &dl {
+            let downloaded = {
+                let s = dl.st.lock().unwrap();
+                (s.data.len() as u64, s.total)
+            };
+            set_status(sh, ctl, |st| st.downloaded = downloaded);
+        }
     }
     // Fine brano: lascia suonare quello che resta nell'anello.
     while !ctl.stopped() && prod.slots() < prod.buffer().capacity() && !ctl.output_lost.load(Ordering::Relaxed) {
