@@ -2,7 +2,7 @@
 // item di una LazyColumn su Android). `BlockView` disegna un blocco secondo il suo tipo; le azioni
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
-import { Theme, Icons, Bridge } from "theme.slint";
+import { Theme, Icons, Bridge, Logo } from "theme.slint";
 import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow } from "components.slint";
 
 export enum BlockKind {
@@ -238,7 +238,7 @@ component CoverCard inherits Rectangle {
         border-radius: root.c.round ? root.size / 2 : 8px;
         source: root.c.cover;
         url: root.c.cover-url;
-        size-hint: 256;
+        size-hint: 192;
         person: root.c.round;
     }
     Text {
@@ -831,32 +831,32 @@ export component BlockView inherits VerticalLayout {
     if root.block.kind == BlockKind.space: Rectangle {
         height: root.block.value * 1px;
     }
+    // Intestazione della Home: solo il simbolo, in alto a destra, nel colore del tema.
     if root.block.kind == BlockKind.logo: HorizontalLayout {
         padding-left: 16px;
-        padding-right: 8px;
-        padding-top: 20px;
+        padding-right: 16px;
+        padding-top: 18px;
         padding-bottom: 8px;
         spacing: 10px;
-        VerticalLayout {
-            alignment: center;
-            Image {
-                width: 32px;
-                height: 32px;
-                source: @image-url("logo_mark.png");
-            }
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: "Hybris";
-            color: Theme.text;
-            font-size: 26px;
-            font-weight: 900;
-            vertical-alignment: center;
-        }
         for c[j] in root.block.cards: IconBtn {
             icon: c.icon;
             label: c.title;
             clicked => { root.act("icon", j); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            Path {
+                accessible-role: image;
+                accessible-label: "Hybris";
+                width: 40px;
+                height: 40px * Logo.height / Logo.width;
+                viewbox-width: Logo.width;
+                viewbox-height: Logo.height;
+                commands: Logo.path;
+                fill: Theme.accent;
+                fill-rule: evenodd;
+            }
         }
     }
     if root.block.kind == BlockKind.title: HorizontalLayout {
@@ -970,7 +970,7 @@ export component BlockView inherits VerticalLayout {
                     border-radius: root.block.round ? 48px : 8px;
                     source: root.block.cover;
                     url: root.block.cover-url;
-                    size-hint: 256;
+                    size-hint: 192;
                     person: root.block.round;
                 }
                 VerticalLayout {

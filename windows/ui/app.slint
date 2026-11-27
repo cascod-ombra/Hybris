@@ -55,7 +55,9 @@ component NavItem inherits Rectangle {
 
 export component AppWindow inherits Window {
     title: "Hybris";
-    icon: @image-url("logo_mark.png");
+    // Simbolo nel colore del tema, preparato da Rust (apply_theme).
+    in property <image> app-icon;
+    icon: root.app-icon;
     preferred-width: 460px;
     preferred-height: 860px;
     min-width: 360px;
@@ -123,6 +125,16 @@ export component AppWindow inherits Window {
                 return accept;
             }
             reject
+        }
+
+        // Alone del colore del tema in cima alle pagine: senza, cambiare tema si notava solo
+        // sull'icona della scheda attiva (scelta di Windows, Android non ce l'ha).
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: min(360px, parent.height * 0.45);
+            background: @linear-gradient(180deg, Theme.story1 0%, Theme.background 100%);
         }
 
         VerticalLayout {

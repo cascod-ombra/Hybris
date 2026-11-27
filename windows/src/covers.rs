@@ -2,18 +2,36 @@
 //! player e il player grande calcolato come su Android (CoverColor.kt). Le immagini pronte
 //! tornano all'interfaccia come pixel RGBA; la cache vive nel thread dell'interfaccia (gui.rs).
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
 use image::imageops::FilterType;
 use image::{DynamicImage, RgbaImage};
 
-/// Lato in pixel delle copertine delle righe (52 px di riga, il doppio per gli schermi HiDPI).
-pub const SMALL: u32 = 128;
-/// Lato delle copertine delle schede (156 px, scende a 256 per restare leggeri).
-pub const MEDIUM: u32 = 256;
-/// Lato della copertina del player grande.
+// Misure in pixel logici, vicine a quelle mostrate: il renderer software di Slint, quando
+// rimpicciolisce un'immagine più di 2 volte, salta dei pixel e la copertina viene sgranata.
+// Il ridimensionamento di qualità (filtro a media) lo fa quindi il loader, alla misura giusta.
+/// Lato delle copertine delle righe (righe da 44–56 px).
+pub const SMALL: u32 = 56;
+/// Lato delle copertine delle schede (156 px) e del risultato principale (96 px).
+pub const MEDIUM: u32 = 192;
+/// Lato delle copertine grandi (player, intestazioni di album e artista).
 pub const BIG: u32 = 544;
+
+/// Scala dello schermo (1.0 = 96 DPI), in bit di f32: le misure qui sopra la moltiplicano.
+static SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
+
+pub fn set_scale(scale: f32) {
+    if scale.is_finite() && scale > 0.0 {
+        SCALE.store(scale.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// Lato in pixel fisici per una misura logica.
+pub fn physical(size: u32) -> u32 {
+    ((size as f32) * f32::from_bits(SCALE.load(Ordering::Relaxed))).round().max(1.0) as u32
+}
 
 pub struct Loaded {
     pub key: String,
@@ -54,9 +72,10 @@ impl Loader {
                             Err(_) => return,
                         }
                     };
-                    let img = fetch(&http, &sized_url(&job.url, job.size)).and_then(|bytes| prepare(&bytes, &job.url));
+                    let px = physical(job.size);
+                    let img = fetch(&http, &sized_url(&job.url, px)).and_then(|bytes| prepare(&bytes, &job.url));
                     let tint = if job.tint { img.as_ref().map(tone) } else { None };
-                    let pixels = img.map(|i| image::imageops::resize(&i, job.size, job.size, FilterType::Triangle));
+                    let pixels = img.map(|i| image::imageops::resize(&i, px, px, FilterType::Triangle));
                     done(Loaded { key: job.key, pixels, tint });
                 }
             });

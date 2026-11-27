@@ -229,6 +229,22 @@ pub(crate) fn apply_theme(ui: &AppWindow, key: &str) {
     t.set_cta_ink(color(p.cta_ink));
     t.set_story1(color(p.story[0]));
     t.set_story2(color(p.story[1]));
+    ui.set_app_icon(tinted_icon(p.accent));
+}
+
+/// Icona della finestra e della barra delle applicazioni: il simbolo (maschera bianca 256 px) nel
+/// colore del tema, come l'icona di Android che cambia con il tema.
+fn tinted_icon(c: Rgb) -> slint::Image {
+    static MASK: &[u8] = include_bytes!("../../assets/logo_mask_256.png");
+    let Ok(img) = image::load_from_memory_with_format(MASK, image::ImageFormat::Png) else { return slint::Image::default() };
+    let mut rgba = img.to_rgba8();
+    for px in rgba.pixels_mut() {
+        px.0[0] = c.0;
+        px.0[1] = c.1;
+        px.0[2] = c.2;
+    }
+    let (w, h) = rgba.dimensions();
+    slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(rgba.as_raw(), w, h))
 }
 
 impl App {
@@ -463,6 +479,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let player = Player::new(ex.clone(), settings.quality());
     player.send(Cmd::Volume(settings.volume));
     let ui = AppWindow::new()?;
+    covers::set_scale(ui.window().scale_factor());
     apply_theme(&ui, &settings.theme);
     if let Some(area) = crate::win::work_area() {
         let (x, y, w, h) = crate::win::initial_geometry(area, ui.window().scale_factor());
