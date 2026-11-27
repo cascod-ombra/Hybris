@@ -19,12 +19,25 @@ use crate::innertube::InnerTube;
 use crate::queue::Track;
 use crate::ytmusic::YtMusic;
 
-/// Un brano può durare un po' più del video solo per arrotondamenti: oltre, è un'altra versione.
-const LONGER_TOLERANCE_SEC: u64 = 20;
+/// Quanto il brano può durare più del video: la versione del disco è spesso più lunga del
+/// montaggio del videoclip (Africa: 4:31 il video, 4:56 il brano; NON METTERCI BECCO: 2:40 e
+/// 3:03). Oltre il 20% (e almeno 30 s) è un'altra versione.
+fn longer_tolerance(video_sec: u64) -> u64 {
+    (video_sec / 5).max(30)
+}
 
-/// Parole che nei titoli dei video non fanno parte del titolo del brano.
-const NOISE: [&str; 16] = [
-    "official", "video", "music", "audio", "lyric", "lyrics", "visualizer", "visualiser", "mv", "hd", "4k", "clip", "videoclip", "ufficiale", "testo", "vevo",
+/// Parole dei titoli dei video che non fanno parte del titolo del brano: possono mancare nel brano.
+const NOISE: [&str; 30] = [
+    "official", "oficial", "ofical", "officiel", "officielle", "offizielles", "video", "music", "audio", "lyric", "lyrics", "lyrical", "visualizer", "visualiser",
+    "visual", "performance", "mv", "hd", "4k", "8k", "clip", "videoclip", "ufficiale", "testo", "vevo", "full", "song", "new", "premiere", "explicit",
+];
+
+/// Parole che indicano un'altra incisione: tra parentesi restano nel titolo e devono esserci
+/// anche nel brano ("Training Season (Live)" non è il brano dell'album).
+const VERSION: [&str; 34] = [
+    "remix", "rmx", "mix", "edit", "live", "vivo", "acoustic", "acustico", "acustica", "unplugged", "version", "versione", "cover", "slowed", "sped", "reverb",
+    "nightcore", "instrumental", "strumentale", "karaoke", "extended", "session", "sessions", "demo", "medley", "mashup", "piano", "orchestral", "8d", "lofi",
+    "boosted", "tribute", "rework", "bootleg",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -56,7 +69,10 @@ pub fn parse_info(v: &Value) -> Option<VideoInfo> {
 /// Minuscole senza accenti, solo lettere e cifre di ogni alfabeto (i titoli in cirillico o thai
 /// contano come gli altri).
 pub(crate) fn normalize(text: &str) -> String {
-    let folded = crate::sort::fold(text).to_lowercase();
+    // I segni diacritici staccati ("C" + U+0327 invece di "Ç", come nel titolo di ÇOK GÜZEL
+    // GÜLÜYORSUN) si tolgono, altrimenti diventano spazi e spezzano la parola.
+    let joined: String = text.chars().filter(|c| !matches!(*c as u32, 0x300..=0x36F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)).collect();
+    let folded = crate::sort::fold(&joined).to_lowercase();
     let cleaned: String = folded.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
     cleaned.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -65,21 +81,32 @@ fn tokens(text: &str) -> HashSet<String> {
     normalize(text).split(' ').filter(|t| !t.is_empty()).map(str::to_string).collect()
 }
 
-/// Titolo del video senza "(Official Video)", "[4K]" e simili e senza "Artista - " davanti.
+fn is_version(text: &str) -> bool {
+    normalize(text).split(' ').any(|w| VERSION.contains(&w))
+}
+
+/// Titolo senza le parentesi che non indicano un'altra versione ("(Official Video)", "[4K]",
+/// "(Visual)", "(Sanremo 2025)", "(Telugu)"), senza i pezzi dopo " | " (attori, regista, canale),
+/// senza " ft. ..." e senza "Artista - " davanti quando l'artista è chi ha caricato il video.
 fn clean_title(title: &str, author: &str) -> String {
     let re = regex_lite::Regex::new(r"[\(\[【「]([^\)\]】」]*)[\)\]】」]").unwrap();
-    let mut t = re
-        .replace_all(title, |c: &regex_lite::Captures| {
-            let inner = normalize(&c[1]);
-            if inner.split(' ').any(|w| NOISE.contains(&w)) { String::new() } else { c[0].to_string() }
-        })
-        .to_string();
-    if let Some((head, tail)) = t.split_once(" - ") {
-        if !author.is_empty() && normalize(head).contains(&normalize(author)) {
-            t = tail.to_string();
-        }
+    let t = re.replace_all(title, |c: &regex_lite::Captures| if is_version(&c[1]) { c[0].to_string() } else { String::new() }).to_string();
+    let bar = regex_lite::Regex::new(r"\s*[|｜]\s*").unwrap();
+    let mut segs = bar.split(&t);
+    let main = segs.next().unwrap_or("").to_string();
+    // "Postinho De Gasolina | Ao Vivo Em Goiânia": il pezzo con la versione resta.
+    let extra: Vec<&str> = segs.filter(|s| is_version(s)).collect();
+    let feat = regex_lite::Regex::new(r"(?i)\s+(?:feat\.?|ft\.?|featuring)\s.*$").unwrap();
+    let mut parts: Vec<String> = main.split(" - ").map(|p| feat.replace(p, "").trim().to_string()).filter(|p| !p.is_empty()).collect();
+    if parts.len() > 1 && !author.is_empty() && normalize(&parts[0]).contains(&normalize(author)) {
+        parts.remove(0);
     }
-    t.trim().to_string()
+    let mut out = parts.join(" - ");
+    for e in extra {
+        out.push(' ');
+        out.push_str(e);
+    }
+    out.trim().to_string()
 }
 
 /// Gli artisti del video, uno per nome: "Mitta Ror e Swara Verma" → [mitta ror], [swara verma].
@@ -93,24 +120,36 @@ fn artist_names(author: &str) -> Vec<HashSet<String>> {
 }
 
 /// Il primo dei risultati (l'ordine di YouTube Music mette prima l'originale) con lo stesso titolo,
-/// almeno un artista in comune e una durata non più lunga del video.
+/// almeno un artista in comune e una durata non troppo più lunga del video.
 pub fn pick_song<'a>(video: &VideoInfo, cands: &'a [Track], video_id: &str) -> Option<&'a Track> {
     let core = tokens(&strip_feat(&clean_title(&video.title, &video.author)));
     if core.is_empty() {
         return None;
     }
-    let seed_all: HashSet<String> = tokens(&format!("{} {}", video.title, video.author));
+    let title_all = tokens(&video.title);
+    let seed_all: HashSet<String> = title_all.union(&tokens(&video.author)).cloned().collect();
     let artists = artist_names(&video.author);
     cands.iter().find(|c| {
         if c.id == video_id {
             return false;
         }
-        let ct = tokens(&strip_feat(&c.title));
+        let ct = tokens(&strip_feat(&clean_title(&c.title, "")));
         let ca = tokens(&c.artists);
-        let same_title = !ct.is_empty() && core.iter().all(|t| ct.contains(t)) && ct.iter().all(|t| seed_all.contains(t) || ca.contains(t));
-        let same_artist = artists.is_empty() || artists.iter().any(|n| n.iter().all(|t| ca.contains(t)));
+        // Le parole del titolo del video che il brano deve avere: non contano quelle di contorno
+        // ("Rathinamo - Official Music Video") né il nome dell'artista ("K/DA - FIRESTARTER"
+        // caricato da League of Legends). Se resta vuoto, si torna al titolo intero.
+        let without_noise: HashSet<String> = core.iter().filter(|t| !NOISE.contains(&t.as_str())).cloned().collect();
+        let without_artist: HashSet<String> = without_noise.iter().filter(|t| !ca.contains(*t)).cloned().collect();
+        let required = [without_artist, without_noise, core.clone()].into_iter().find(|s| !s.is_empty()).unwrap_or_default();
+        let same_title = !ct.is_empty() && required.iter().all(|t| ct.contains(t)) && ct.iter().all(|t| seed_all.contains(t) || ca.contains(t));
+        // Artista in comune con chi ha caricato il video, oppure scritto nel titolo fuori dal nome
+        // del brano ("Perdóname - La Factoría" caricato da panamamusic).
+        let title_extra: HashSet<&String> = title_all.iter().filter(|t| !ct.contains(*t)).collect();
+        let same_artist = artists.is_empty()
+            || artists.iter().any(|n| n.iter().all(|t| ca.contains(t)))
+            || artist_names(&c.artists).iter().any(|n| n.iter().all(|t| title_extra.contains(t)));
         let d = c.duration_sec();
-        let length_ok = video.length_sec == 0 || d == 0 || d <= video.length_sec + LONGER_TOLERANCE_SEC;
+        let length_ok = video.length_sec == 0 || d == 0 || d <= video.length_sec + longer_tolerance(video.length_sec);
         same_title && same_artist && length_ok
     })
 }
@@ -245,7 +284,7 @@ mod tests {
         assert_eq!(clean_title(&v.title, &v.author), "drop dead");
         assert_eq!(pick_song(&v, &cands, "x").map(|t| t.id.as_str()), Some("a"));
         // Un brano molto più lungo del video è un'altra versione.
-        let long = vec![t("c", "drop dead", "Olivia Rodrigo", "6:30")];
+        let long = vec![t("c", "drop dead", "Olivia Rodrigo", "5:30")];
         assert_eq!(pick_song(&v, &long, "x"), None);
         // Lo stesso ID non è uno scambio.
         assert_eq!(pick_song(&v, &cands[..1], "a"), None);
@@ -273,6 +312,73 @@ mod tests {
         let right = vec![t("r", "Sheesha", "Swara Verma e Mitta Ror", "3:10")];
         assert_eq!(pick_song(&v, &right, "x").map(|t| t.id.as_str()), Some("r"));
         assert_eq!(artist_names("Shakira & Burna Boy, SPINALL").len(), 3);
+    }
+
+    /// Casi veri dal diagnostics.log del 28/11/2026: video, primi brani trovati, brano giusto.
+    #[test]
+    fn swaps_real_videos_that_were_kept() {
+        let id = |v: VideoInfo, c: Vec<Track>| pick_song(&v, &c, "x").map(|t| t.id.clone());
+        // Il brano del disco dura più del montaggio del video.
+        assert_eq!(id(omv("Africa", "Toto", 271), vec![t("a", "Africa", "Toto", "4:56"), t("r", "Rosanna", "Toto", "5:32")]), Some("a".into()));
+        assert_eq!(id(omv("NON METTERCI BECCO", "Sfera Ebbasta e Shiva", 160), vec![t("n", "NON METTERCI BECCO", "Sfera Ebbasta e Shiva", "3:03")]), Some("n".into()));
+        let dh = "DHURANDHAR THE REVENGE (Official Playlist): Ranveer Singh | Aditya Dhar | Shashwat Sachdev";
+        assert_eq!(
+            id(omv("Vaari Jaavan", dh, 220), vec![t("v", "Vaari Jaavan (From \"Dhurandhar The Revenge\") (con Reble)", "Shashwat Sachdev, Jyoti Nooran e Jasmine Sandlas", "4:10")]),
+            Some("v".into())
+        );
+        // Parentesi che non sono un'altra versione.
+        assert_eq!(id(omv("TU MI HAI CAPITO (Visual)", "Madame e Sfera Ebbasta", 212), vec![t("m", "TU MI HAI CAPITO", "Madame e Sfera Ebbasta", "3:32")]), Some("m".into()));
+        assert_eq!(id(omv("La Mia Parola (Sanremo 2025)", "Shablo, Guè e Joshua", 170), vec![t("p", "La Mia Parola", "Shablo, Guè, Joshua e Tormento", "2:51")]), Some("p".into()));
+        assert_eq!(id(omv("Gabriela (Performance)", "KATSEYE", 198), vec![t("g", "Gabriela", "KATSEYE", "3:18")]), Some("g".into()));
+        assert_eq!(
+            id(omv("Yeshanagula", "Singer Prabha, Jangi Reddy, Anirudh Ravichander e Kasarla Shyam", 204), vec![t("y", "Yeshanagula (From \"The Paradise\") (Telugu)", "Anirudh Ravichander, Singer Prabha", "3:09")]),
+            Some("y".into())
+        );
+        assert_eq!(
+            id(omv("All I Want for Christmas Is You (Make My Wish Come True Edition)", "Mariah Carey", 243), vec![t("c", "All I Want for Christmas Is You", "Mariah Carey", "4:02")]),
+            Some("c".into())
+        );
+        // Artista nel titolo, caricato da un altro canale.
+        assert_eq!(
+            id(
+                omv("K/DA - FIRESTARTER ft. MIYEON and SOYEON of i-dle, Sophie Powers, Mimi Webb (Official Music Video)", "League of Legends", 207),
+                vec![t("k", "FIRESTARTER (con Sophie Powers, MIYEON e SOYEON)", "K/DA, League of Legends, i-dle e Mimi Webb", "3:08")]
+            ),
+            Some("k".into())
+        );
+        assert_eq!(
+            id(omv("Perdóname - La Factoría ft. Eddy Lover (Video Ofical HD)", "panamamusic", 226), vec![t("f", "Perdóname", "LA FACTORIA e Eddy Lover", "4:03")]),
+            Some("f".into())
+        );
+        assert_eq!(
+            id(omv("Aeroplane Lyric Video | SCENE | Suriya | Sushin Shyam", "Rajpriyan, Sushin Shyam e Gana Bala", 151), vec![t("e", "Aeroplane (From \"Scene\")", "Sushin Shyam, Gana Bala e Rajpriyan", "2:28")]),
+            Some("e".into())
+        );
+        // Lettere con il segno staccato (C + U+0327).
+        assert_eq!(id(omv("C\u{327}OK GU\u{308}ZEL GU\u{308}LU\u{308}YORSUN", "Blok3 e Poizi", 241), vec![t("t", "Çok Güzel Gülüyorsun", "BLOK3 e Poizi", "4:01")]), Some("t".into()));
+        assert_eq!(normalize("C\u{327}OK"), "cok");
+    }
+
+    #[test]
+    fn keeps_videos_of_other_versions() {
+        let id = |v: VideoInfo, c: Vec<Track>| pick_song(&v, &c, "x").map(|t| t.id.clone());
+        // Live, session e remix non diventano il brano dell'album.
+        let ts = vec![t("l", "Training Season (Live from the Royal Albert Hall)", "Dua Lipa", "3:41"), t("s", "Training Season", "Dua Lipa", "3:30")];
+        assert_eq!(id(omv("Training Season (Live)", "Dua Lipa", 214), ts), None);
+        assert_eq!(id(omv("GAVIN:D x Violette Wautier - อย่ามากกว่าฉันก็พอ [IN MY ROOM SESSION]", "GAVIN:D", 227), vec![t("j", "อย่ามากกว่าฉันก็พอ (Jealous)", "GAVIN:D", "4:03")]), None);
+        assert_eq!(id(omv("KALYANI (Remix)", "Vedan", 200), vec![t("k", "KALYANI", "Vedan", "3:20")]), None);
+        assert_eq!(id(omv("Postinho De Gasolina | Ao Vivo Em Goiânia", "João Gustavo e Murilo", 149), vec![t("p", "Postinho de Gasolina", "João Gustavo e Murilo", "2:24")]), None);
+        // Un medley non è uno dei due brani.
+        assert_eq!(id(omv("La Diabla/Mi Santa (Official Video)", "Romeo Santos", 351), vec![t("d", "La Diabla", "Romeo Santos", "4:00")]), None);
+        // Il nome dell'artista uguale al titolo non basta ("the weekend" di Hong kong).
+        assert_eq!(id(omv("Hong Kong", "The Weeknd", 223), vec![t("h", "the weekend", "Hong kong", "3:00")]), None);
+        // Canale di raccolte senza l'artista nel titolo: niente scambio.
+        assert_eq!(id(omv("Dhodhi Pe Nimbu", "New Releases - Bhojpuri Songs Hitlist", 171), vec![t("b", "Dhodhi Pe Nimbu", "Chintu Raja", "2:53")]), None);
+        // Molto più lungo del video (Tu Mil Jaaye: 3:43 il video, 5:16 il brano con Ed Sheeran).
+        assert_eq!(
+            id(omv("Tu Mil Jaaye", "Arijit Singh, Madhubanti Bagchi, Sachin-Jigar e Kumaar", 223), vec![t("u", "Tu Mil Jaaye (From \"KING\")", "Sachin-Jigar, Ed Sheeran, Arijit Singh", "5:16")]),
+            None
+        );
     }
 
     #[test]

@@ -3,6 +3,9 @@
 //!   passi di 100); quando è piena si eliminano i brani usati meno di recente;
 //! - brani offline scaricati: non contano nella cache e non si eliminano mai da soli.
 //! I file stanno in %LOCALAPPDATA%\Hybris (dati locali del PC, non sincronizzati col profilo).
+//! Il nome dice da dove viene l'audio: "{id}" è l'audio del video stesso, "{id}~{brano}" quello
+//! del brano di YouTube Music che sostituisce il videoclip (vedi songswap.rs). Un file "{id}"
+//! salvato prima che lo scambio fosse deciso si scarta appena si scopre che è un videoclip.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -48,28 +51,74 @@ fn ext(opus: bool) -> &'static str {
     if opus { "webm" } else { "m4a" }
 }
 
-/// Un brano su disco: dove sta, se è Opus (webm) o AAC (m4a), se è un download offline.
+/// Un brano su disco: dove sta, se è Opus (webm) o AAC (m4a), se è un download offline e l'ID
+/// da cui viene l'audio (lo stesso del brano, o il brano che sostituisce il videoclip).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Local {
     pub path: PathBuf,
     pub opus: bool,
     pub offline: bool,
+    pub src: String,
+}
+
+impl Local {
+    /// Audio del video stesso: va bene solo se il video non va sostituito da un brano.
+    pub fn is_original(&self, id: &str) -> bool {
+        self.src == id
+    }
 }
 
 fn non_empty(p: &Path) -> bool {
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() > 0)
 }
 
+fn stem(id: &str, src: &str) -> String {
+    if src.is_empty() || src == id { id.to_string() } else { format!("{id}~{src}") }
+}
+
+/// File di `dir` del brano `id` che finiscono con `suffix` (".webm", ".high.m4a"...), con l'ID
+/// da cui viene l'audio; prima quelli del brano sostitutivo.
+fn variants(dir: &Path, id: &str, suffix: &str) -> Vec<(PathBuf, String)> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let swapped = format!("{id}~");
+    let mut v: Vec<(PathBuf, String)> = rd
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let rest = name.strip_suffix(suffix)?;
+            let src = if rest == id { id.to_string() } else { rest.strip_prefix(&swapped)?.to_string() };
+            (!src.is_empty() && !src.contains('.')).then(|| (e.path(), src))
+        })
+        .collect();
+    v.sort_by_key(|(_, src)| src == id);
+    v
+}
+
+fn local_in(dir: &Path, id: &str, suffix: impl Fn(bool) -> String, offline: bool) -> Option<Local> {
+    [true, false].into_iter().find_map(|opus| {
+        variants(dir, id, &suffix(opus)).into_iter().find(|(p, _)| non_empty(p)).map(|(path, src)| Local { path, opus, offline, src })
+    })
+}
+
 fn offline_in(dir: &Path, id: &str) -> Option<Local> {
-    [true, false].into_iter().map(|opus| (dir.join(format!("{id}.{}", ext(opus))), opus)).find(|(p, _)| non_empty(p)).map(|(path, opus)| Local { path, opus, offline: true })
+    local_in(dir, id, |opus| format!(".{}", ext(opus)), true)
 }
 
 fn cached_in(dir: &Path, id: &str, q: AudioQuality) -> Option<Local> {
-    [true, false]
-        .into_iter()
-        .map(|opus| (dir.join(format!("{id}.{}.{}", qtag(q), ext(opus))), opus))
-        .find(|(p, _)| non_empty(p))
-        .map(|(path, opus)| Local { path, opus, offline: false })
+    local_in(dir, id, |opus| format!(".{}.{}", qtag(q), ext(opus)), false)
+}
+
+/// Toglie i file del brano con l'audio del video stesso (cache e offline), salvati prima che si
+/// sapesse che è un videoclip. true se c'era un download offline.
+pub fn drop_original(id: &str) -> bool {
+    let mut offline = false;
+    for opus in [true, false] {
+        for q in [AudioQuality::High, AudioQuality::DataSaver] {
+            let _ = std::fs::remove_file(cache_dir().join(format!("{id}.{}.{}", qtag(q), ext(opus))));
+        }
+        offline |= std::fs::remove_file(offline_dir().join(format!("{id}.{}", ext(opus)))).is_ok();
+    }
+    offline
 }
 
 /// Il brano su disco, se c'è: prima il download offline (qualunque qualità), poi la cache della
@@ -154,7 +203,8 @@ fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf>
 }
 
 /// Brano ascoltato fino in fondo al download: resta in cache per i prossimi ascolti.
-pub fn put_cache(id: &str, q: AudioQuality, opus: bool, data: &[u8]) {
+/// `src` è l'ID da cui viene davvero l'audio (il brano, se ha sostituito il videoclip).
+pub fn put_cache(id: &str, src: &str, q: AudioQuality, opus: bool, data: &[u8]) {
     if data.is_empty() || is_offline(id) {
         return;
     }
@@ -163,7 +213,12 @@ pub fn put_cache(id: &str, q: AudioQuality, opus: bool, data: &[u8]) {
         return;
     }
     let dir = cache_dir();
-    match write_atomic(&dir, &format!("{id}.{}.{}", qtag(q), ext(opus)), data) {
+    for o in [true, false] {
+        for (old, _) in variants(&dir, id, &format!(".{}.{}", qtag(q), ext(o))) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    match write_atomic(&dir, &format!("{}.{}.{}", stem(id, src), qtag(q), ext(opus)), data) {
         Ok(_) => {
             evict_in(&dir, limit);
         }
@@ -181,13 +236,23 @@ pub fn clear_cache() {
 pub fn offline_ids() -> Vec<String> {
     let mut all = files(&offline_dir());
     all.sort_by(|a, b| b.2.cmp(&a.2));
-    all.into_iter().filter_map(|(p, _, _)| p.file_stem().map(|s| s.to_string_lossy().to_string())).collect()
+    let mut ids: Vec<String> = Vec::new();
+    for (p, _, _) in all {
+        let Some(s) = p.file_stem() else { continue };
+        let id = s.to_string_lossy().split('~').next().unwrap_or("").to_string();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
 }
 
 pub fn delete_offline(id: &str) -> bool {
     let mut any = false;
     for opus in [true, false] {
-        any |= std::fs::remove_file(offline_dir().join(format!("{id}.{}", ext(opus)))).is_ok();
+        for (p, _) in variants(&offline_dir(), id, &format!(".{}", ext(opus))) {
+            any |= std::fs::remove_file(p).is_ok();
+        }
     }
     any
 }
@@ -216,8 +281,8 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
     }
     let dir = offline_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    if let Some(c) = cached_in(&cache_dir(), id, q) {
-        let target = dir.join(format!("{id}.{}", ext(c.opus)));
+    if let Some(c) = cached_in(&cache_dir(), id, q).filter(|c| !c.is_original(id) || ex.swap_known(id) == Some(None)) {
+        let target = dir.join(format!("{}.{}", stem(id, &c.src), ext(c.opus)));
         let n = std::fs::copy(&c.path, &target).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&c.path);
         diag::log(format!("Offline: {id} dalla cache ({n} byte)"));
@@ -225,6 +290,7 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
     }
     // Il brano dell'album al posto del videoclip vale anche per i download.
     let r = ex.resolve(id, q).map_err(|e| e.to_string())?;
+    let src = ex.audio_source(id);
     let opus = r.format.is_opus();
     let tmp = dir.join(format!("{id}.tmp"));
     let res = fetch_to(http, &r.format.url, &tmp);
@@ -239,7 +305,7 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
             return Err(e);
         }
     };
-    std::fs::rename(&tmp, dir.join(format!("{id}.{}", ext(opus)))).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, dir.join(format!("{}.{}", stem(id, &src), ext(opus)))).map_err(|e| e.to_string())?;
     diag::log(format!("Offline: {id} scaricato ({n} byte, {})", if opus { "Opus" } else { "AAC" }));
     Ok(n)
 }
@@ -352,6 +418,28 @@ mod tests {
         std::fs::write(dir.join("empty.webm"), b"").unwrap();
         assert_eq!(offline_in(&dir, "abc").map(|l| (l.opus, l.offline)), Some((false, true)));
         assert!(offline_in(&dir, "empty").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn names_say_where_the_audio_comes_from() {
+        let dir = std::env::temp_dir().join(format!("hybris-src-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(stem("vid", "vid"), "vid");
+        assert_eq!(stem("vid", "song"), "vid~song");
+        std::fs::write(dir.join("vid.high.webm"), b"x").unwrap();
+        let l = cached_in(&dir, "vid", AudioQuality::High).unwrap();
+        assert!(l.is_original("vid"));
+        // Con anche il file del brano sostitutivo vince quello.
+        std::fs::write(dir.join("vid~song.high.m4a"), b"y").unwrap();
+        std::fs::write(dir.join("vid~song.high.webm"), b"y").unwrap();
+        let l = cached_in(&dir, "vid", AudioQuality::High).unwrap();
+        assert_eq!((l.src.as_str(), l.opus), ("song", true));
+        // Un altro brano con l'ID che comincia allo stesso modo non si confonde.
+        std::fs::write(dir.join("vidX.high.webm"), b"z").unwrap();
+        assert_eq!(variants(&dir, "vid", ".high.webm").len(), 2);
+        assert!(cached_in(&dir, "vi", AudioQuality::High).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

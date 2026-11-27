@@ -210,6 +210,15 @@ fn main() {
                 Err(e) => println!("errore: {e}"),
             }
         }
+        Some("swapids") => {
+            // hybris swapids <id>...: per ogni video, il brano che lo sostituisce (o "=").
+            let it = InnerTube::new(http, repo);
+            let swap = songswap::SongSwap::default();
+            for id in &args[1..] {
+                let s = swap.lookup(&it, id);
+                println!("{id} -> {}", s.map(|t| format!("{} \"{}\" di {} ({})", t.id, t.title, t.artists, t.duration)).unwrap_or("=".into()));
+            }
+        }
         Some("suggest") => {
             // hybris suggest <testo>: suggerimenti di YouTube Music come li vede la ricerca.
             let it = InnerTube::new(http, repo);

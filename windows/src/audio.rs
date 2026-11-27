@@ -192,7 +192,7 @@ fn parse_total(content_range: &str) -> Option<u64> {
 impl HttpStream {
     /// Avvia il download; `known_len` è contentLength del formato (0 se ignoto).
     /// `save`: qualità e formato con cui mettere il brano in cache quando il download finisce.
-    fn open(http: ureq::Agent, url: String, known_len: u64, resolved_at: Instant, ctl: Arc<SessionCtl>, refresh: Refresh, save: Option<(AudioQuality, bool)>) -> Self {
+    fn open(http: ureq::Agent, url: String, known_len: u64, resolved_at: Instant, ctl: Arc<SessionCtl>, refresh: Refresh, save: Option<(AudioQuality, bool, String)>) -> Self {
         let sh = Arc::new(DlShared {
             st: Mutex::new(DlState { total: known_len, ..Default::default() }),
             cv: Condvar::new(),
@@ -204,8 +204,8 @@ impl HttpStream {
             .name("hybris-download".into())
             .spawn(move || {
                 download(http, url, resolved_at, bg.clone(), refresh);
-                if let Some((q, opus)) = save {
-                    save_complete(&bg, q, opus);
+                if let Some((q, opus, src)) = save {
+                    save_complete(&bg, q, opus, &src);
                 }
             })
             .expect("thread download");
@@ -384,7 +384,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
 }
 
 /// Download finito senza errori e con tutti i byte: il brano va nella cache su disco.
-fn save_complete(sh: &DlShared, q: AudioQuality, opus: bool) {
+fn save_complete(sh: &DlShared, q: AudioQuality, opus: bool, src: &str) {
     if sh.cancel.load(Ordering::Relaxed) {
         return;
     }
@@ -395,7 +395,7 @@ fn save_complete(sh: &DlShared, q: AudioQuality, opus: bool) {
         }
         st.data.clone()
     };
-    crate::store::put_cache(&sh.ctl.video_id, q, opus, &data);
+    crate::store::put_cache(&sh.ctl.video_id, src, q, opus, &data);
 }
 
 fn fail(sh: &DlShared, e: DlError) {
@@ -1306,6 +1306,34 @@ fn make_refresh(ex: Arc<Extractor>, ctl: Arc<SessionCtl>, q: AudioQuality, itag:
     })
 }
 
+/// Il file su disco con l'audio del video stesso va bene solo se il video non è un videoclip da
+/// sostituire: altrimenti (file salvato prima dello scambio) si butta e si ascolta il brano. Il
+/// controllo costa una richiesta di pochi KB, una volta per brano a sessione; senza rete si
+/// suona il file. Un download offline buttato si rifà subito con l'audio del brano.
+fn keep_local(ex: &Arc<Extractor>, id: &str, l: &crate::store::Local, q: AudioQuality) -> bool {
+    if !l.is_original(id) {
+        return true;
+    }
+    let song = match ex.swap_known(id) {
+        Some(s) => s,
+        None => ex.check_swap(id),
+    };
+    let Some(song) = song else { return true };
+    let was_offline = crate::store::drop_original(id);
+    diag::log(format!("{id}: il file su disco ha l'audio del videoclip, lo scarto per il brano {}{}", song.id, if was_offline { " (riscarico l'offline)" } else { "" }));
+    if was_offline {
+        let (ex, id) = (ex.clone(), id.to_string());
+        let _ = thread::Builder::new().name("hybris-offline-swap".into()).spawn(move || {
+            crate::store::set_downloading(&id, true);
+            if let Err(e) = crate::store::download_offline(&ex, &stream_agent(), &id, q) {
+                diag::log(format!("Download {id} non riuscito: {e}"));
+            }
+            crate::store::set_downloading(&id, false);
+        });
+    }
+    false
+}
+
 /// Una sessione: risolve, scarica, decodifica e suona. None se è stata fermata.
 fn play_track(
     ex: &Arc<Extractor>,
@@ -1320,7 +1348,7 @@ fn play_track(
         return Some(Outcome::Unplayable("ID del brano non valido".into()));
     }
     // Brano già su disco (offline o in cache): niente rete.
-    let local = crate::store::find(id, q).and_then(|l| match std::fs::File::open(&l.path) {
+    let local = crate::store::find(id, q).filter(|l| keep_local(ex, id, l, q)).and_then(|l| match std::fs::File::open(&l.path) {
         Ok(f) => Some((l, f)),
         Err(e) => {
             diag::log(format!("{id}: file su disco non leggibile ({e}), lo prendo dalla rete"));
@@ -1350,7 +1378,7 @@ fn play_track(
         }
         let url = if attempt == 0 { hooks::first_url(&r.format.url) } else { r.format.url.clone() };
         let refresh = make_refresh(ex.clone(), ctl.clone(), q, r.format.itag, r.format.content_length);
-        let src = HttpStream::open(http.clone(), url, r.format.content_length, r.resolved_at, ctl.clone(), refresh, Some((q, r.format.is_opus())));
+        let src = HttpStream::open(http.clone(), url, r.format.content_length, r.resolved_at, ctl.clone(), refresh, Some((q, r.format.is_opus(), ex.audio_source(id))));
         match src.wait_first() {
             Ok(()) => break (r, src),
             Err(_) if ctl.stopped() => return None,

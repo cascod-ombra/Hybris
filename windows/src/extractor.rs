@@ -181,6 +181,25 @@ impl Extractor {
         self.cache.lock().unwrap().retain(|(id, _), _| id != video_id);
     }
 
+    /// Scambio videoclip → brano già deciso: Some(Some(brano)), Some(None) se resta il video,
+    /// None se non si sa ancora.
+    pub fn swap_known(&self, video_id: &str) -> Option<Option<crate::queue::Track>> {
+        self.swap.known(video_id)
+    }
+
+    /// Controlla adesso se `video_id` è un videoclip da sostituire (senza rete: None).
+    pub fn check_swap(&self, video_id: &str) -> Option<crate::queue::Track> {
+        self.swap.lookup(&self.it, video_id)
+    }
+
+    /// ID da cui arriva l'audio di `video_id`: il brano che lo sostituisce o lui stesso.
+    pub fn audio_source(&self, video_id: &str) -> String {
+        match self.swap.known(video_id) {
+            Some(Some(t)) => t.id,
+            _ => video_id.to_string(),
+        }
+    }
+
     pub fn resolve(&self, video_id: &str, q: AudioQuality) -> Result<Resolved, ResolveError> {
         if let Some(r) = self.cache.lock().unwrap().get(&(video_id.to_string(), q)) {
             if r.expires_at > Instant::now() {
