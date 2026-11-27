@@ -1,0 +1,34 @@
+//! Diagnostica: righe brevi su stderr e in %APPDATA%\Hybris\diagnostics.log (le ultime ~200 KB),
+//! come PlaybackDiagnostics su Android. Mai token, chiavi o dati personali.
+
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static LOCK: Mutex<()> = Mutex::new(());
+const MAX_BYTES: u64 = 200 * 1024;
+
+/// Cartella dati dell'app (%APPDATA%\Hybris); la crea se manca.
+pub fn data_dir() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let dir = base.join("Hybris");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn log(msg: impl AsRef<str>) {
+    let msg = msg.as_ref();
+    let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    let line = format!("[{}.{:03}] {msg}\n", ms / 1000, ms % 1000);
+    eprint!("{line}");
+    let _g = LOCK.lock();
+    let path = data_dir().join("diagnostics.log");
+    if std::fs::metadata(&path).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
+        let _ = std::fs::rename(&path, data_dir().join("diagnostics.old.log"));
+    }
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(line.as_bytes());
+    }
+}

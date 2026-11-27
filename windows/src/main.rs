@@ -1,0 +1,338 @@
+// Senza console quando si apre la finestra; `--features console` per le prove da riga di comando.
+#![cfg_attr(not(feature = "console"), windows_subsystem = "windows")]
+
+mod audio;
+mod backup;
+mod config;
+mod covers;
+mod diag;
+mod extractor;
+mod gate;
+mod gui;
+mod importer;
+mod innertube;
+mod library;
+mod queue;
+mod releases;
+mod settings;
+mod smart;
+mod sort;
+mod stats;
+mod tags;
+mod timeutil;
+mod tracker;
+mod theme;
+mod win;
+mod ytmusic;
+
+use std::sync::Arc;
+
+use config::{CONFIG_PUBLIC_KEY, CONFIG_URL, ConfigRepository};
+use extractor::{AudioQuality, Extractor};
+use innertube::{InnerTube, http_agent};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let http = http_agent();
+    let repo = Arc::new(ConfigRepository::new(diag::data_dir().join("innertube_config.json"), CONFIG_PUBLIC_KEY));
+    repo.load_saved();
+    match args.first().map(String::as_str) {
+        Some("config") => {
+            let changed = repo.refresh(&http, CONFIG_URL);
+            let c = repo.current();
+            let s = repo.state();
+            println!("aggiornata: {changed}, attiva: {}, in prova: {}", s.active_issued_at, s.on_trial());
+            for p in c.player_chain() {
+                println!("player {} {}", p.client_name, p.client_version);
+            }
+            println!("music {} {}", c.music.client_name, c.music.client_version);
+        }
+        Some("search") => {
+            let ex = Extractor::new(InnerTube::new(http, repo));
+            match ex.it.search_songs(&args[1..].join(" ")) {
+                Ok(items) => items.iter().take(10).for_each(|i| println!("{} | {} | {} | {}", i.video_id, i.title, i.artists, i.duration)),
+                Err(e) => println!("errore: {e}"),
+            }
+        }
+        Some("yt") => {
+            // Prova del client YouTube Music: hybris yt <search|artist|album|playlist|radio|meta|links|import|releases> <arg>
+            let it = InnerTube::new(http, repo);
+            let yt = ytmusic::YtMusic { it: &it };
+            let arg = args.get(2..).map(|a| a.join(" ")).unwrap_or_default();
+            let show = |t: &queue::Track| println!("  {} | {} | {} | {} | main={} | {}", t.id, t.title, t.artists, t.duration, t.main_artist, t.plays);
+            match args.get(1).map(String::as_str) {
+                Some("search") => match yt.search_all(&arg) {
+                    Ok(r) => {
+                        println!("top: {:?}", r.top.as_ref().map(|t| format!("{t:?}").chars().take(160).collect::<String>()));
+                        println!("brani ({}, video={}):", r.songs.len(), r.is_fallback);
+                        r.songs.iter().for_each(show);
+                        r.artists.iter().for_each(|a| println!("  artista {} | {} | {}", a.id, a.name, a.subtitle));
+                        r.albums.iter().for_each(|a| println!("  album {} | {} | {} | single={}", a.id, a.title, a.subtitle, a.is_single));
+                        r.playlists.iter().for_each(|p| println!("  playlist {} | {} | {}", p.id, p.title, p.subtitle));
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some(f @ ("songs" | "artists" | "albums" | "playlists")) => {
+                    let filter = match f {
+                        "songs" => ytmusic::SearchFilter::Songs,
+                        "artists" => ytmusic::SearchFilter::Artists,
+                        "albums" => ytmusic::SearchFilter::Albums,
+                        _ => ytmusic::SearchFilter::Playlists,
+                    };
+                    match yt.search_filtered(&arg, filter) {
+                        Ok(v) => v.iter().take(8).for_each(|x| println!("  {}", format!("{x:?}").chars().take(200).collect::<String>())),
+                        Err(e) => println!("errore: {e}"),
+                    }
+                }
+                Some("artist") => match yt.artist(&arg) {
+                    Ok(p) => {
+                        println!("{} | {} | img {} | desc {} car.", p.name, p.monthly_listeners, !p.image.is_empty(), p.description.len());
+                        p.top_songs.iter().for_each(show);
+                        println!("all_songs {:?}", p.all_songs);
+                        println!("album {} (more {:?}), singoli {} (more {:?}), playlist {}, correlati {}", p.albums.len(), p.albums_more.is_some(), p.singles.len(), p.singles_more.is_some(), p.playlists.len(), p.related.len());
+                        p.albums.iter().take(3).for_each(|a| println!("  album {} | {} | {}", a.id, a.title, a.subtitle));
+                        p.singles.iter().take(3).for_each(|a| println!("  singolo {} | {} | {}", a.id, a.title, a.subtitle));
+                        p.related.iter().take(3).for_each(|a| println!("  correlato {} | {} | {}", a.id, a.name, a.subtitle));
+                        if let Some(m) = &p.albums_more {
+                            match yt.discography(m) {
+                                Ok(d) => println!("discografia album: {}", d.len()),
+                                Err(e) => println!("discografia: errore {e}"),
+                            }
+                        }
+                        if let Some(rf) = &p.all_songs {
+                            match yt.artist_credits(rf) {
+                                Ok(c) => println!("crediti: {} (primo {:?})", c.len(), c.first().map(|x| (&x.track.title, &x.artist_ids, &x.album_title))),
+                                Err(e) => println!("crediti: errore {e}"),
+                            }
+                        }
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some("album") => match yt.album(&arg) {
+                    Ok(a) => {
+                        println!("{} | {} | {} ({:?}) | {} | thumb {}", a.title, a.type_and_year, a.artist, a.artist_id, a.info, !a.thumb.is_empty());
+                        a.tracks.iter().for_each(show);
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some("playlist") => match yt.playlist(&arg, None, usize::MAX, |t, n| println!("  … {t}: {n}")) {
+                    Ok(p) => {
+                        println!("{} | {} | {} brani, {} saltati", p.title, p.subtitle, p.tracks.len(), p.skipped.len());
+                        p.tracks.iter().take(5).for_each(show);
+                        p.skipped.iter().take(5).for_each(|s| println!("  saltato: {} ({}) x{}", s.label, s.reason, s.count));
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some("radio") => match yt.radio(&arg) {
+                    Ok(v) => {
+                        println!("{} brani", v.len());
+                        v.iter().take(8).for_each(show);
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some("meta") => {
+                    println!("{:?}", yt.track_meta(&arg).map_err(|e| e.to_string()));
+                    println!("{:?}", yt.publish_date(&arg).map_err(|e| e.to_string()));
+                    match yt.song_links(&arg) {
+                        Ok(l) => println!("artisti {:?} album {:?}", l.artists.iter().map(|a| (&a.id, &a.name)).collect::<Vec<_>>(), l.album.map(|a| (a.id, a.title))),
+                        Err(e) => println!("errore: {e}"),
+                    }
+                }
+                Some("releases") => match releases::refresh_artist(&yt, &arg, None, &[], true) {
+                    Ok((p, rs)) => {
+                        println!("{}: {} uscite", p.name, rs.len());
+                        let now = timeutil::now_ms();
+                        let y = timeutil::today().y;
+                        for r in releases::for_artist(&rs, now, y) {
+                            println!("  {:?} {} | {} | {:?} | {:?}", r.kind, r.id, r.title, r.year, r.released_at);
+                        }
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
+                Some("import") => {
+                    let cancel = std::sync::atomic::AtomicBool::new(false);
+                    let mut last = std::time::Instant::now();
+                    match importer::import(&it, &arg, &cancel, |p| {
+                        if last.elapsed().as_millis() > 1500 {
+                            println!("  … {} {}/{} trovati {} {}", p.title, p.processed, p.total, p.matched, p.label);
+                            last = std::time::Instant::now();
+                        }
+                    }) {
+                        Ok(r) => {
+                            println!("{} ({}) {} brani, {} saltati", r.name, r.source, r.tracks.len(), r.skipped.len());
+                            r.tracks.iter().take(5).for_each(show);
+                            r.skipped.iter().take(8).for_each(|s| println!("  saltato: {} ({}) x{}", s.label, s.reason, s.count));
+                        }
+                        Err(e) => println!("errore: {e}"),
+                    }
+                }
+                _ => println!("uso: hybris yt <search|songs|artists|albums|playlists|artist|album|playlist|radio|meta|releases|import> <arg>"),
+            }
+        }
+        Some("resolve") => {
+            let ex = Extractor::new(InnerTube::new(http, repo));
+            let q = if args.get(2).map(String::as_str) == Some("saver") { AudioQuality::DataSaver } else { AudioQuality::High };
+            match ex.resolve(args.get(1).map(String::as_str).unwrap_or(""), q) {
+                Ok(r) => {
+                    println!(
+                        "client {} itag {} {} {} kbps, {} byte, {} s",
+                        r.client, r.format.itag, r.format.mime_type, r.format.kbps(), r.format.content_length, r.length_seconds
+                    );
+                    // Solo per le prove locali (URL legato al nostro IP).
+                    if std::env::var_os("HYBRIS_PRINT_URL").is_some() {
+                        println!("{}", r.format.url);
+                    }
+                }
+                Err(e) => println!("errore: {e}"),
+            }
+        }
+        Some("play") => {
+            // Prova da riga di comando: un brano per N secondi, con pausa e seek opzionali.
+            let secs: u64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(10);
+            let mode = args.get(3).cloned().unwrap_or_default();
+            let ids = vec![args.get(1).cloned().unwrap_or_default()];
+            cli_queue(http, repo, secs, &mode, ids);
+        }
+        Some("queue") => {
+            // Prova della coda: hybris queue <secondi> [seekend|stress|nexts|prev|quality|add] <id>...
+            let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(60);
+            let mut rest: Vec<String> = args.iter().skip(2).cloned().collect();
+            let mode = if rest.first().is_some_and(|m| ["seekend", "stress", "nexts", "prev", "quality", "add"].contains(&m.as_str())) {
+                rest.remove(0)
+            } else {
+                String::new()
+            };
+            cli_queue(http, repo, secs, &mode, rest);
+        }
+        None => {
+            if let Err(e) = gui::run(http, repo) {
+                diag::log(format!("Finestra non avviata: {e}"));
+            }
+        }
+        _ => println!(
+            "uso: hybris [config | search <testo> | resolve <videoId> [saver] | play <videoId> [secondi] [seek|pause] | queue <secondi> [seekend|stress|nexts|prev|quality|add] <videoId>...]"
+        ),
+    }
+}
+
+fn epoch() -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("{}.{:03}", ms / 1000, ms % 1000)
+}
+
+/// Prova della riproduzione senza finestra. Modi:
+/// - seekend: ogni brano, appena suona, salta a 20 s dalla fine (cancello dei 15 s e passaggi);
+/// - stress: ogni brano salta a 2,5 s dalla fine (tanti passaggi naturali di fila);
+/// - nexts: a 5 s sei "Avanti" di fila in 150 ms, poi due "Indietro";
+/// - prev: a 6 s "Indietro" (ricomincia), a 6,5 s "Indietro" (brano precedente);
+/// - quality: a 6 s Risparmio dati, a 14 s di nuovo la qualità di partenza;
+/// - add: coda vuota, i brani arrivano con "Aggiungi alla coda";
+/// - seek / pause (solo play): come prima.
+fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &str, ids: Vec<String>) {
+    use audio::{Cmd, PlayState};
+    use std::time::{Duration, Instant};
+    let ex = Arc::new(Extractor::new(InnerTube::new(http, repo)));
+    let start_q = settings::Settings::load_from(&settings::Settings::path()).quality();
+    let player = audio::Player::new(ex, start_q);
+    let tracks: Vec<queue::Track> = ids.iter().map(|id| queue::Track { id: id.clone(), title: id.clone(), ..Default::default() }).collect();
+    player.send(Cmd::Volume(0.3));
+    if mode == "add" {
+        tracks.into_iter().for_each(|t| player.send(Cmd::Add(t)));
+    } else {
+        player.send(Cmd::SetQueue(tracks, 0));
+    }
+    let t0 = Instant::now();
+    let mut last = (String::new(), String::new(), String::new());
+    let mut last_print = 0u128;
+    let mut seeked_for = String::new();
+    let mut fired = 0u32;
+    while t0.elapsed().as_secs() < secs {
+        std::thread::sleep(Duration::from_millis(250));
+        let el = t0.elapsed().as_millis();
+        let s = player.status();
+        let qv = player.queue();
+        let state = format!("{:?}", s.state);
+        let key = (state.clone(), s.video_id.clone(), s.note.clone());
+        if key != last || el - last_print >= 2000 {
+            println!(
+                "[{}] +{el:>6} ms {state} {} {} / {} ms, coda {}/{}, {} {} kbps {} {} Hz, scaricati {:?}{}",
+                epoch(),
+                s.video_id,
+                s.position_ms,
+                s.duration_ms,
+                qv.current.map(|c| c + 1).unwrap_or(0),
+                qv.items.len(),
+                s.codec,
+                s.kbps,
+                s.client,
+                s.rate,
+                s.downloaded,
+                if s.note.is_empty() { String::new() } else { format!(" [{}]", s.note) }
+            );
+            last_print = el;
+        }
+        last = key;
+        let last_track = qv.current.is_some_and(|c| c + 1 >= qv.items.len());
+        if matches!(s.state, PlayState::Error(_)) || (s.state == PlayState::Ended && last_track) {
+            break;
+        }
+        let at = |ms: u128, n: u32, fired: &mut u32| {
+            if el >= ms && *fired < n {
+                *fired = n;
+                true
+            } else {
+                false
+            }
+        };
+        match mode {
+            "seek" if at(4000, 1, &mut fired) => player.send(Cmd::Seek(s.duration_ms.saturating_sub(8000))),
+            "pause" if at(4000, 1, &mut fired) => player.send(Cmd::Toggle),
+            "stress" if s.state == PlayState::Playing && seeked_for != s.video_id && s.position_ms > 300 && s.duration_ms > 10_000 => {
+                player.send(Cmd::Seek(s.duration_ms - 2_500));
+                seeked_for = s.video_id.clone();
+            }
+            "seekend" if s.state == PlayState::Playing && seeked_for != s.video_id && s.position_ms > 1500 && s.duration_ms > 25_000 => {
+                println!("[{}] seek a {} ms (20 s dalla fine)", epoch(), s.duration_ms - 20_000);
+                player.send(Cmd::Seek(s.duration_ms - 20_000));
+                seeked_for = s.video_id.clone();
+            }
+            "nexts" if at(5000, 1, &mut fired) => {
+                println!("[{}] 6 x Avanti in fila", epoch());
+                for _ in 0..6 {
+                    player.send(Cmd::Next);
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+            }
+            "nexts" if at(14000, 2, &mut fired) => {
+                println!("[{}] Indietro (oltre 3 s: ricomincia)", epoch());
+                player.send(Cmd::Prev);
+            }
+            "nexts" if at(14500, 3, &mut fired) => {
+                println!("[{}] Indietro (sotto 3 s: brano precedente)", epoch());
+                player.send(Cmd::Prev);
+            }
+            "prev" if at(6000, 1, &mut fired) => {
+                println!("[{}] Indietro a {} ms", epoch(), s.position_ms);
+                player.send(Cmd::Prev);
+            }
+            "prev" if at(6500, 2, &mut fired) => {
+                println!("[{}] Indietro a {} ms", epoch(), s.position_ms);
+                player.send(Cmd::Prev);
+            }
+            "quality" if at(6000, 1, &mut fired) => {
+                println!("[{}] Qualità Risparmio dati a {} ms", epoch(), s.position_ms);
+                player.send(Cmd::Quality(AudioQuality::DataSaver));
+            }
+            "quality" if at(14000, 2, &mut fired) => {
+                println!("[{}] Qualità {start_q:?} a {} ms", epoch(), s.position_ms);
+                player.send(Cmd::Quality(start_q));
+            }
+            _ => {}
+        }
+    }
+    if mode == "quality" {
+        player.send(Cmd::Quality(start_q));
+    }
+    player.send(Cmd::Stop);
+    std::thread::sleep(Duration::from_millis(300));
+}

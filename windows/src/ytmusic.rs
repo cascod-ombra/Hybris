@@ -1,0 +1,974 @@
+//! Client di YouTube Music (porting di YouTubeMusicClient.kt): ricerca con i filtri, pagine
+//! artista, album e playlist, radio di un brano, artisti e album di un brano, discografia.
+//! Solo richieste pubbliche, nessun account.
+
+use serde_json::{Value, json};
+
+use crate::innertube::{InnerTube, ItError};
+use crate::queue::{Track, format_duration, parse_duration};
+
+const PAGE_ARTIST: &str = "MUSIC_PAGE_TYPE_ARTIST";
+const PAGE_ALBUM: &str = "MUSIC_PAGE_TYPE_ALBUM";
+const PAGE_PLAYLIST: &str = "MUSIC_PAGE_TYPE_PLAYLIST";
+/// Rete di sicurezza contro token che non finiscono: 100 brani a pagina = 50.000 brani.
+const MAX_PAGES: usize = 500;
+const TYPE_LABELS: [&str; 4] = ["Brano", "Video", "Episodio", "Song"];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ArtistItem {
+    pub id: String,
+    pub name: String,
+    pub subtitle: String,
+    pub thumb: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AlbumItem {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumb: String,
+    pub is_single: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlaylistItem {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumb: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BrowseRef {
+    pub browse_id: String,
+    pub params: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TopResult {
+    Artist(ArtistItem),
+    Album(AlbumItem),
+    Playlist(PlaylistItem),
+    Song(Track),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SearchAll {
+    pub top: Option<TopResult>,
+    pub songs: Vec<Track>,
+    /// I brani sono video (nessun brano di YouTube Music trovato).
+    pub is_fallback: bool,
+    pub artists: Vec<ArtistItem>,
+    pub albums: Vec<AlbumItem>,
+    pub playlists: Vec<PlaylistItem>,
+}
+
+impl SearchAll {
+    pub fn is_empty(&self) -> bool {
+        self.top.is_none() && self.songs.is_empty() && self.artists.is_empty() && self.albums.is_empty() && self.playlists.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchFilter {
+    All,
+    Songs,
+    Artists,
+    Albums,
+    Playlists,
+}
+
+impl SearchFilter {
+    pub const ALL: [SearchFilter; 5] = [SearchFilter::All, SearchFilter::Songs, SearchFilter::Artists, SearchFilter::Albums, SearchFilter::Playlists];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchFilter::All => "Tutto",
+            SearchFilter::Songs => "Brani",
+            SearchFilter::Artists => "Artisti",
+            SearchFilter::Albums => "Album",
+            SearchFilter::Playlists => "Playlist",
+        }
+    }
+
+    /// Parametri dei filtri di music.youtube.com (gli stessi che invia il sito).
+    fn params(self) -> &'static str {
+        match self {
+            SearchFilter::Songs => "EgWKAQIIAWoMEA4QChADEAQQCRAF",
+            SearchFilter::Artists => "EgWKAQIgAWoMEA4QChADEAQQCRAF",
+            SearchFilter::Albums => "EgWKAQIYAWoMEA4QChADEAQQCRAF",
+            SearchFilter::Playlists => "EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=",
+            SearchFilter::All => "",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Filtered {
+    Song(Track),
+    Artist(ArtistItem),
+    Album(AlbumItem),
+    Playlist(PlaylistItem),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ArtistPage {
+    pub id: String,
+    pub name: String,
+    pub monthly_listeners: String,
+    pub image: String,
+    pub description: String,
+    pub top_songs: Vec<Track>,
+    pub all_songs: Option<BrowseRef>,
+    pub albums: Vec<AlbumItem>,
+    pub albums_more: Option<BrowseRef>,
+    pub singles: Vec<AlbumItem>,
+    pub singles_more: Option<BrowseRef>,
+    pub playlists: Vec<PlaylistItem>,
+    pub related: Vec<ArtistItem>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct AlbumPage {
+    pub id: String,
+    pub title: String,
+    pub type_and_year: String,
+    pub artist: String,
+    pub artist_id: Option<String>,
+    pub info: String,
+    pub thumb: String,
+    pub tracks: Vec<Track>,
+    pub artists: Vec<ArtistItem>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Skipped {
+    pub label: String,
+    pub reason: String,
+    /// Quanti brani rappresenta la riga: 1 di solito, N per "N video" nascosti, 0 se non si sa.
+    pub count: u32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct PlaylistPage {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumb: String,
+    pub tracks: Vec<Track>,
+    pub skipped: Vec<Skipped>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SongLinks {
+    pub artists: Vec<ArtistItem>,
+    pub album: Option<AlbumItem>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackMeta {
+    pub album: Option<String>,
+    pub year: Option<i32>,
+    pub duration_sec: u64,
+}
+
+/// Brano con gli artisti accreditati e il suo album (per riconoscere i featuring).
+#[derive(Clone, Debug)]
+pub struct CreditedSong {
+    pub track: Track,
+    pub artist_ids: Vec<String>,
+    pub album_id: Option<String>,
+    pub album_title: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum YtError {
+    Net(ItError),
+    Missing(&'static str),
+}
+
+impl std::fmt::Display for YtError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            YtError::Net(e) => write!(f, "{e}"),
+            YtError::Missing(what) => write!(f, "{what}"),
+        }
+    }
+}
+
+impl From<ItError> for YtError {
+    fn from(e: ItError) -> Self {
+        YtError::Net(e)
+    }
+}
+
+type R<T> = Result<T, YtError>;
+
+// ------------------------------------------------------------------ JSON
+
+fn get<'a>(v: &'a Value, path: &[&str]) -> Option<&'a Value> {
+    let mut cur = v;
+    for k in path {
+        cur = cur.get(*k)?;
+    }
+    Some(cur)
+}
+
+fn arr(v: Option<&Value>) -> &[Value] {
+    v.and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
+    v.get(k).and_then(Value::as_str).unwrap_or("")
+}
+
+fn runs(v: Option<&Value>) -> &[Value] {
+    arr(v.and_then(|x| x.get("runs")))
+}
+
+fn runs_text(v: Option<&Value>) -> String {
+    runs(v).iter().map(|r| str_of(r, "text")).collect()
+}
+
+fn page_type(nav: Option<&Value>) -> Option<&str> {
+    let nav = nav?;
+    if let Some(be) = nav.get("browseEndpoint") {
+        return get(be, &["browseEndpointContextSupportedConfigs", "browseEndpointContextMusicConfig", "pageType"]).and_then(Value::as_str);
+    }
+    get(nav, &["watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"]).and_then(Value::as_str)
+}
+
+fn browse_ref(nav: Option<&Value>) -> Option<BrowseRef> {
+    let be = nav?.get("browseEndpoint")?;
+    let id = str_of(be, "browseId");
+    if id.is_empty() {
+        return None;
+    }
+    let params = str_of(be, "params");
+    Some(BrowseRef { browse_id: id.into(), params: (!params.is_empty()).then(|| params.to_string()) })
+}
+
+/// Miniatura con larghezza più vicina a `prefer`.
+fn best_thumb(container: Option<&Value>, prefer: i64) -> String {
+    let Some(c) = container else { return String::new() };
+    let inner = c.get("musicThumbnailRenderer").unwrap_or(c);
+    let thumbs = get(inner, &["thumbnail", "thumbnails"])
+        .or_else(|| get(c, &["croppedSquareThumbnailRenderer", "thumbnail", "thumbnails"]));
+    arr(thumbs)
+        .iter()
+        .min_by_key(|t| (t.get("width").and_then(Value::as_i64).unwrap_or(prefer) - prefer).abs())
+        .map(|t| str_of(t, "url").to_string())
+        .unwrap_or_default()
+}
+
+/// Le copertine di YouTube Music si possono chiedere alla dimensione voluta.
+pub fn resize_thumb(url: &str, size: u32) -> String {
+    if url.contains("googleusercontent.com") || url.contains("ggpht.com") { crate::covers::sized_url(url, size) } else { url.to_string() }
+}
+
+fn is_single_label(subtitle: &str) -> bool {
+    let first = subtitle.split(" • ").next().unwrap_or("").trim().to_lowercase();
+    first == "singolo" || first == "ep" || first == "single"
+}
+
+fn make_track(id: &str, title: &str, artist: &str, duration_sec: u64, thumb: &str) -> Track {
+    Track {
+        id: id.into(),
+        title: title.into(),
+        artists: artist.into(),
+        duration: format_duration(duration_sec),
+        thumbnail: if thumb.is_empty() { String::new() } else { resize_thumb(thumb, 226) },
+        ..Default::default()
+    }
+}
+
+struct SubtitleParts {
+    type_label: String,
+    artists: String,
+    duration_sec: u64,
+    main_artist: Option<String>,
+}
+
+/// "Brano • The Chainsmokers e Coldplay • Memories • 4:03" → tipo, artisti, durata.
+fn split_subtitle(rs: &[Value]) -> SubtitleParts {
+    let texts: Vec<&str> = rs.iter().map(|r| str_of(r, "text")).collect();
+    let joined: String = texts.concat();
+    let fields: Vec<&str> = joined.split(" • ").map(str::trim).filter(|f| !f.is_empty()).collect();
+    let type_label = fields.first().copied().unwrap_or("").to_string();
+    let linked: Vec<&str> =
+        rs.iter().filter(|r| page_type(r.get("navigationEndpoint")) == Some(PAGE_ARTIST)).map(|r| str_of(r, "text").trim()).collect();
+    let duration_sec = fields.iter().find_map(|f| parse_duration(f)).unwrap_or(0);
+    let artists = if !linked.is_empty() {
+        // Conserva i separatori originali ("A e B", "A, B") tra il primo e l'ultimo artista.
+        let first = linked[0];
+        let last = linked[linked.len() - 1];
+        match joined.find(first) {
+            Some(start) => match joined[start..].find(last) {
+                Some(rel) => joined[start..start + rel + last.len()].to_string(),
+                None => linked.join(", "),
+            },
+            None => linked.join(", "),
+        }
+    } else {
+        let skip = usize::from(TYPE_LABELS.contains(&type_label.as_str()));
+        fields
+            .iter()
+            .skip(skip)
+            .find(|f| parse_duration(f).is_none() && !f.contains("riproduzioni") && !f.contains("visualizzazioni"))
+            .map(|f| f.to_string())
+            .unwrap_or_default()
+    };
+    SubtitleParts { type_label, artists, duration_sec, main_artist: linked.first().map(|s| s.to_string()) }
+}
+
+enum Parsed {
+    Song(Track, bool),
+    Artist(ArtistItem),
+    Album(AlbumItem),
+    Playlist(PlaylistItem),
+}
+
+fn flex_columns(r: &Value) -> Vec<Option<&Value>> {
+    arr(r.get("flexColumns")).iter().map(|c| get(c, &["musicResponsiveListItemFlexColumnRenderer", "text"])).collect()
+}
+
+fn parse_list_item(r: &Value, default_artist: Option<&str>, default_thumb: &str) -> Option<Parsed> {
+    let cols = flex_columns(r);
+    let col0 = runs(cols.first().copied().flatten());
+    let title = col0.first().map(|x| str_of(x, "text")).unwrap_or("");
+    if title.trim().is_empty() {
+        return None;
+    }
+    let second = runs(cols.get(1).copied().flatten());
+    let subtitle: String = second.iter().map(|x| str_of(x, "text")).collect();
+    let mut thumb = best_thumb(r.get("thumbnail"), 226);
+    if thumb.is_empty() {
+        thumb = default_thumb.to_string();
+    }
+    let video_id = r
+        .get("playlistItemData")
+        .map(|p| str_of(p, "videoId"))
+        .filter(|s| !s.is_empty())
+        .or_else(|| col0.first().and_then(|x| get(x, &["navigationEndpoint", "watchEndpoint", "videoId"])).and_then(Value::as_str))
+        .filter(|s| !s.is_empty());
+    if let Some(vid) = video_id {
+        let parts = split_subtitle(second);
+        let fixed = runs_text(get(r, &["fixedColumns"]).and_then(|f| f.get(0)).and_then(|f| get(f, &["musicResponsiveListItemFixedColumnRenderer", "text"])));
+        let duration = parse_duration(&fixed).unwrap_or(parts.duration_sec);
+        let artist = if parts.artists.is_empty() { default_artist.unwrap_or("Artista sconosciuto").to_string() } else { parts.artists.clone() };
+        let video_type = col0.first().and_then(|x| get(x, &["navigationEndpoint", "watchEndpoint", "watchEndpointMusicSupportedConfigs", "watchEndpointMusicConfig", "musicVideoType"])).and_then(Value::as_str);
+        let is_video = parts.type_label.eq_ignore_ascii_case("Video") || video_type == Some("MUSIC_VIDEO_TYPE_UGC");
+        let plays = cols
+            .iter()
+            .skip(1)
+            .flat_map(|c| runs_text(*c).split(" • ").map(|s| s.trim().to_string()).collect::<Vec<_>>())
+            .find(|s| s.contains("riproduzioni") || s.contains("visualizzazioni"))
+            .unwrap_or_default();
+        let main = parts.main_artist.clone().or_else(|| if parts.artists.is_empty() { default_artist.map(str::to_string) } else { None });
+        let mut t = make_track(vid, title, &artist, duration, &thumb);
+        t.plays = plays;
+        t.main_artist = main.unwrap_or_default();
+        return Some(Parsed::Song(t, is_video));
+    }
+    let nav = r.get("navigationEndpoint");
+    let rf = browse_ref(nav)?;
+    match page_type(nav) {
+        Some(PAGE_ARTIST) => Some(Parsed::Artist(ArtistItem { id: rf.browse_id, name: title.into(), subtitle, thumb })),
+        Some(PAGE_ALBUM) => Some(Parsed::Album(AlbumItem { id: rf.browse_id, title: title.into(), is_single: is_single_label(&subtitle), subtitle, thumb })),
+        Some(PAGE_PLAYLIST) => Some(Parsed::Playlist(PlaylistItem { id: rf.browse_id, title: title.into(), subtitle, thumb })),
+        _ => None,
+    }
+}
+
+fn search_sections(v: &Value) -> &[Value] {
+    arr(v.pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"))
+}
+
+fn collect_list_items(sections: &[Value]) -> Vec<&Value> {
+    sections
+        .iter()
+        .flat_map(|sec| {
+            let c = sec.get("musicShelfRenderer").or_else(|| sec.get("itemSectionRenderer")).or_else(|| sec.get("musicCardShelfRenderer"));
+            arr(c.and_then(|c| c.get("contents"))).iter().filter_map(|x| x.get("musicResponsiveListItemRenderer"))
+        })
+        .collect()
+}
+
+fn parse_top_card(card: &Value) -> Option<TopResult> {
+    let title_run = runs(card.get("title")).first()?;
+    let title = str_of(title_run, "text");
+    let sub_runs = runs(card.get("subtitle"));
+    let subtitle: String = sub_runs.iter().map(|r| str_of(r, "text")).collect();
+    let thumb = best_thumb(card.get("thumbnail"), 544);
+    let nav = title_run.get("navigationEndpoint");
+    if let Some(vid) = nav.and_then(|n| get(n, &["watchEndpoint", "videoId"])).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        let parts = split_subtitle(sub_runs);
+        let artist = if parts.artists.is_empty() { "Artista sconosciuto".to_string() } else { parts.artists };
+        let mut t = make_track(vid, title, &artist, parts.duration_sec, &thumb);
+        t.main_artist = parts.main_artist.unwrap_or_default();
+        return Some(TopResult::Song(t));
+    }
+    let rf = browse_ref(nav)?;
+    match page_type(nav) {
+        Some(PAGE_ARTIST) => Some(TopResult::Artist(ArtistItem { id: rf.browse_id, name: title.into(), subtitle, thumb })),
+        Some(PAGE_ALBUM) => Some(TopResult::Album(AlbumItem { id: rf.browse_id, title: title.into(), is_single: is_single_label(&subtitle), subtitle, thumb })),
+        Some(PAGE_PLAYLIST) => Some(TopResult::Playlist(PlaylistItem { id: rf.browse_id, title: title.into(), subtitle, thumb })),
+        _ => None,
+    }
+}
+
+fn two_row_album(r: &Value) -> Option<AlbumItem> {
+    let rf = browse_ref(r.get("navigationEndpoint"))?;
+    let subtitle = runs_text(r.get("subtitle"));
+    Some(AlbumItem {
+        id: rf.browse_id,
+        title: runs_text(r.get("title")),
+        is_single: is_single_label(&subtitle),
+        subtitle,
+        thumb: best_thumb(r.get("thumbnailRenderer"), 300),
+    })
+}
+
+fn two_row_playlist(r: &Value) -> Option<PlaylistItem> {
+    let rf = browse_ref(r.get("navigationEndpoint"))?;
+    Some(PlaylistItem { id: rf.browse_id, title: runs_text(r.get("title")), subtitle: runs_text(r.get("subtitle")), thumb: best_thumb(r.get("thumbnailRenderer"), 300) })
+}
+
+fn two_row_artist(r: &Value) -> Option<ArtistItem> {
+    let rf = browse_ref(r.get("navigationEndpoint"))?;
+    Some(ArtistItem { id: rf.browse_id, name: runs_text(r.get("title")), subtitle: runs_text(r.get("subtitle")), thumb: best_thumb(r.get("thumbnailRenderer"), 300) })
+}
+
+fn dedup_by<T, K: PartialEq>(v: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(v.len());
+    for x in v {
+        if !out.iter().any(|o| key(o) == key(&x)) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+/// "Artista – Titolo" di una riga di playlist, anche quando non è riproducibile.
+fn list_item_label(r: &Value) -> String {
+    let cols: Vec<String> = flex_columns(r).into_iter().map(|c| runs_text(c).trim().to_string()).filter(|s| !s.is_empty()).collect();
+    match cols.len() {
+        0 => "Video senza titolo".into(),
+        1 => cols[0].clone(),
+        _ => format!("{} – {}", cols[1], cols[0]),
+    }
+}
+
+fn continuation_token(items: &[Value]) -> Option<String> {
+    items
+        .last()
+        .and_then(|x| get(x, &["continuationItemRenderer", "continuationEndpoint", "continuationCommand", "token"]))
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn queue_panel(v: &Value) -> Vec<&Value> {
+    arr(v
+        .pointer("/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer/watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content/musicQueueRenderer/content/playlistPanelRenderer/contents"))
+    .iter()
+    .filter_map(|x| x.get("playlistPanelVideoRenderer"))
+    .collect()
+}
+
+/// Album (run con pagina album) e anno (run di 4 cifre) dalla riga "Artista • Album • 2016".
+fn byline_meta(rs: &[Value], duration_sec: u64) -> TrackMeta {
+    let album = rs.iter().find(|r| page_type(r.get("navigationEndpoint")) == Some(PAGE_ALBUM)).map(|r| str_of(r, "text").trim().to_string()).filter(|s| !s.is_empty());
+    let year = rs
+        .iter()
+        .map(|r| str_of(r, "text").trim())
+        .filter(|t| t.len() == 4 && (t.starts_with("19") || t.starts_with("20")) && t.bytes().all(|b| b.is_ascii_digit()))
+        .last()
+        .and_then(|t| t.parse().ok());
+    TrackMeta { album, year, duration_sec }
+}
+
+// ------------------------------------------------------------------ Client
+
+pub struct YtMusic<'a> {
+    pub it: &'a InnerTube,
+}
+
+impl YtMusic<'_> {
+    pub fn search_all(&self, query: &str) -> R<SearchAll> {
+        let v = self.it.music("search", json!({"query": query}))?;
+        Ok(parse_search_all(&v))
+    }
+
+    pub fn search_filtered(&self, query: &str, filter: SearchFilter) -> R<Vec<Filtered>> {
+        let v = self.it.music("search", json!({"query": query, "params": filter.params()}))?;
+        let items: Vec<Filtered> = collect_list_items(search_sections(&v))
+            .into_iter()
+            .filter_map(|r| match parse_list_item(r, None, "")? {
+                Parsed::Song(t, _) => Some(Filtered::Song(t)),
+                Parsed::Artist(a) => Some(Filtered::Artist(a)),
+                Parsed::Album(a) => Some(Filtered::Album(a)),
+                Parsed::Playlist(p) => Some(Filtered::Playlist(p)),
+            })
+            .collect();
+        Ok(dedup_by(items, |f| match f {
+            Filtered::Song(t) => t.id.clone(),
+            Filtered::Artist(a) => a.id.clone(),
+            Filtered::Album(a) => a.id.clone(),
+            Filtered::Playlist(p) => p.id.clone(),
+        }))
+    }
+
+    /// Solo brani (filtro "Brani"): importazione Spotify e ricerca di riserva.
+    pub fn search_songs(&self, query: &str, max: usize) -> R<Vec<Track>> {
+        Ok(self
+            .search_filtered(query, SearchFilter::Songs)?
+            .into_iter()
+            .filter_map(|f| if let Filtered::Song(t) = f { Some(t) } else { None })
+            .take(max)
+            .collect())
+    }
+
+    pub fn artist(&self, browse_id: &str) -> R<ArtistPage> {
+        let v = self.it.music("browse", json!({"browseId": browse_id}))?;
+        parse_artist(&v, browse_id)
+    }
+
+    pub fn album(&self, browse_id: &str) -> R<AlbumPage> {
+        let v = self.it.music("browse", json!({"browseId": browse_id}))?;
+        parse_album(&v, browse_id)
+    }
+
+    /// Playlist di YouTube Music (browseId "VL…"), compresa "tutti i brani" di un artista.
+    pub fn playlist(&self, browse_id: &str, params: Option<&str>, max_tracks: usize, mut progress: impl FnMut(&str, usize)) -> R<PlaylistPage> {
+        let id = if browse_id.starts_with("VL") { browse_id.to_string() } else { format!("VL{browse_id}") };
+        let mut body = json!({"browseId": id});
+        if let Some(p) = params {
+            body["params"] = json!(p);
+        }
+        let mut v = self.it.music("browse", body)?;
+        if v.pointer("/contents/twoColumnBrowseResultsRenderer").is_none() && params.is_some() {
+            v = self.it.music("browse", json!({"browseId": id}))?;
+        }
+        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Playlist non disponibile"))?;
+        let first = two.pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0");
+        let header = first.and_then(|f| f.get("musicResponsiveHeaderRenderer").or_else(|| get(f, &["musicEditablePlaylistDetailHeaderRenderer", "header", "musicResponsiveHeaderRenderer"])));
+        let thumb = best_thumb(header.and_then(|h| h.get("thumbnail")), 544);
+        let mut title = runs_text(header.and_then(|h| h.get("title")));
+        if title.trim().is_empty() {
+            title = "Playlist".into();
+        }
+        let first_items: Vec<Value> = arr(two.pointer("/secondaryContents/sectionListRenderer/contents"))
+            .iter()
+            .flat_map(|sec| arr(sec.get("musicPlaylistShelfRenderer").or_else(|| sec.get("musicShelfRenderer")).and_then(|s| s.get("contents"))).iter().cloned())
+            .collect();
+        let mut collected: Vec<Track> = Vec::new();
+        let mut skipped: Vec<Skipped> = Vec::new();
+        let mut take = |items: &[Value], collected: &mut Vec<Track>, skipped: &mut Vec<Skipped>| {
+            for r in items.iter().filter_map(|x| x.get("musicResponsiveListItemRenderer")) {
+                if collected.len() >= max_tracks {
+                    return;
+                }
+                match parse_list_item(r, None, &thumb) {
+                    Some(Parsed::Song(t, _)) => {
+                        if collected.iter().any(|c| c.id == t.id) {
+                            skipped.push(Skipped { label: format!("{} – {}", t.artists, t.title), reason: "doppione nella playlist".into(), count: 1 });
+                        } else {
+                            collected.push(t);
+                        }
+                    }
+                    _ => skipped.push(Skipped { label: list_item_label(r), reason: "video non disponibile su YouTube".into(), count: 1 }),
+                }
+            }
+        };
+        take(&first_items, &mut collected, &mut skipped);
+        progress(&title, collected.len());
+        let mut token = continuation_token(&first_items);
+        let mut pages = 0;
+        while let Some(tk) = token.clone() {
+            if collected.len() >= max_tracks || pages >= MAX_PAGES {
+                break;
+            }
+            let next = self.it.music("browse", json!({"continuation": tk}))?;
+            let items: Vec<Value> = arr(next.get("onResponseReceivedActions"))
+                .iter()
+                .flat_map(|a| arr(get(a, &["appendContinuationItemsAction", "continuationItems"])).iter().cloned())
+                .collect();
+            if items.is_empty() {
+                token = None;
+                break;
+            }
+            take(&items, &mut collected, &mut skipped);
+            progress(&title, collected.len());
+            let nt = continuation_token(&items);
+            if nt.as_deref() == Some(tk.as_str()) {
+                break;
+            }
+            token = nt;
+            pages += 1;
+        }
+        // I video eliminati o privati spesso non arrivano proprio: si contano dal totale dichiarato.
+        let second = runs_text(header.and_then(|h| h.get("secondSubtitle")));
+        if let Some(declared) = declared_count(&second) {
+            if collected.len() < max_tracks && token.is_none() {
+                let hidden = declared as i64 - collected.len() as i64 - skipped.len() as i64;
+                if hidden > 0 {
+                    skipped.push(Skipped {
+                        label: if hidden == 1 { "1 video".into() } else { format!("{hidden} video") },
+                        reason: "eliminati o privati: YouTube li nasconde e non dice quali".into(),
+                        count: hidden as u32,
+                    });
+                }
+            }
+        }
+        let subtitle = [runs_text(header.and_then(|h| h.get("straplineTextOne"))), second].into_iter().filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join(" • ");
+        Ok(PlaylistPage { id: browse_id.into(), title, subtitle, thumb, tracks: collected, skipped })
+    }
+
+    /// Radio di un brano (playlist "RDAMVM…"): brani simili, base dello shuffle intelligente e del Mix.
+    pub fn radio(&self, video_id: &str) -> R<Vec<Track>> {
+        let v = self.it.music("next", json!({"videoId": video_id, "playlistId": format!("RDAMVM{video_id}"), "isAudioOnly": true}))?;
+        let mut out: Vec<Track> = Vec::new();
+        for r in queue_panel(&v) {
+            let id = str_of(r, "videoId");
+            let title = runs_text(r.get("title"));
+            if id.is_empty() || title.trim().is_empty() || id == video_id || out.iter().any(|t| t.id == id) {
+                continue;
+            }
+            let byline = runs(r.get("longBylineText"));
+            let linked: Vec<&str> = byline.iter().filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST)).map(|x| str_of(x, "text").trim()).collect();
+            let mut artist = linked.join(", ");
+            if artist.is_empty() {
+                artist = byline.first().map(|x| str_of(x, "text").trim().to_string()).unwrap_or_default();
+            }
+            if artist.is_empty() {
+                artist = "Artista sconosciuto".into();
+            }
+            let dur = parse_duration(&runs_text(r.get("lengthText"))).unwrap_or(0);
+            let thumb = best_thumb(r.get("thumbnail"), 226);
+            let mut t = make_track(id, &title, &artist, dur, &thumb);
+            t.main_artist = linked.first().map(|s| s.to_string()).unwrap_or_default();
+            out.push(t);
+        }
+        Ok(out)
+    }
+
+    fn panel_row(&self, video_id: &str) -> R<Option<Value>> {
+        let v = self.it.music("next", json!({"videoId": video_id, "isAudioOnly": true}))?;
+        Ok(queue_panel(&v).into_iter().find(|r| str_of(r, "videoId") == video_id).cloned())
+    }
+
+    /// Giorno di pubblicazione su YouTube (per l'ordine delle nuove uscite).
+    pub fn publish_date(&self, video_id: &str) -> R<Option<i64>> {
+        let v = self.it.music("player", json!({"videoId": video_id}))?;
+        let mf = v.pointer("/microformat/microformatDataRenderer");
+        let text = mf.and_then(|m| m.get("publishDate").or_else(|| m.get("uploadDate"))).and_then(Value::as_str);
+        Ok(text.and_then(crate::releases::parse_date))
+    }
+
+    /// Album, anno e durata di un brano (ordinamenti e durate a 0).
+    pub fn track_meta(&self, video_id: &str) -> R<Option<TrackMeta>> {
+        Ok(self.panel_row(video_id)?.map(|r| byline_meta(runs(r.get("longBylineText")), parse_duration(&runs_text(r.get("lengthText"))).unwrap_or(0))))
+    }
+
+    /// Artisti (con il loro canale) e album di un brano.
+    pub fn song_links(&self, video_id: &str) -> R<SongLinks> {
+        let Some(r) = self.panel_row(video_id)? else { return Ok(SongLinks::default()) };
+        let rs = runs(r.get("longBylineText"));
+        let artists = dedup_by(
+            rs.iter()
+                .filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST))
+                .filter_map(|x| browse_ref(x.get("navigationEndpoint")).map(|rf| ArtistItem { id: rf.browse_id, name: str_of(x, "text").trim().into(), ..Default::default() }))
+                .collect(),
+            |a| a.id.clone(),
+        );
+        let album = rs
+            .iter()
+            .find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM))
+            .and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|rf| AlbumItem { id: rf.browse_id, title: str_of(x, "text").trim().into(), ..Default::default() }));
+        Ok(SongLinks { artists, album })
+    }
+
+    /// Discografia completa (pulsante "Mostra tutta la discografia").
+    pub fn discography(&self, rf: &BrowseRef) -> R<Vec<AlbumItem>> {
+        let mut body = json!({"browseId": rf.browse_id});
+        if let Some(p) = &rf.params {
+            body["params"] = json!(p);
+        }
+        let v = self.it.music("browse", body)?;
+        let items: Vec<AlbumItem> = arr(v.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents"))
+            .iter()
+            .flat_map(|s| arr(get(s, &["gridRenderer", "items"])).iter())
+            .filter_map(|x| x.get("musicTwoRowItemRenderer"))
+            .filter_map(two_row_album)
+            .collect();
+        Ok(dedup_by(items, |a| a.id.clone()))
+    }
+
+    /// Prima pagina di "tutti i brani" di un artista con gli artisti accreditati (featuring).
+    pub fn artist_credits(&self, rf: &BrowseRef) -> R<Vec<CreditedSong>> {
+        let mut body = json!({"browseId": rf.browse_id});
+        if let Some(p) = &rf.params {
+            body["params"] = json!(p);
+        }
+        let v = self.it.music("browse", body)?;
+        let mut rows = Vec::new();
+        fn walk<'a>(e: &'a Value, rows: &mut Vec<&'a Value>) {
+            match e {
+                Value::Object(m) => {
+                    if let Some(r) = m.get("musicResponsiveListItemRenderer") {
+                        rows.push(r);
+                    } else {
+                        m.values().for_each(|x| walk(x, rows));
+                    }
+                }
+                Value::Array(a) => a.iter().for_each(|x| walk(x, rows)),
+                _ => {}
+            }
+        }
+        if let Some(c) = v.get("contents") {
+            walk(c, &mut rows);
+        }
+        let out: Vec<CreditedSong> = rows
+            .into_iter()
+            .filter_map(|r| {
+                let Some(Parsed::Song(track, _)) = parse_list_item(r, None, "") else { return None };
+                let cols = flex_columns(r);
+                let artist_ids = runs(cols.get(1).copied().flatten())
+                    .iter()
+                    .filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST))
+                    .filter_map(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id))
+                    .collect();
+                let album_run = cols.iter().skip(2).flat_map(|c| runs(*c).iter()).find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM));
+                Some(CreditedSong {
+                    track,
+                    artist_ids,
+                    album_id: album_run.and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id)),
+                    album_title: album_run.map(|x| str_of(x, "text").to_string()).filter(|s| !s.is_empty()),
+                })
+            })
+            .collect();
+        Ok(dedup_by(out, |c| c.track.id.clone()))
+    }
+}
+
+fn declared_count(s: &str) -> Option<u64> {
+    let re = regex_lite::Regex::new(r"(?i)(\d[\d.,]*)\s+(?:tracce|brani|tracks|songs)").ok()?;
+    let c = re.captures(s)?;
+    c.get(1)?.as_str().chars().filter(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
+pub fn parse_search_all(v: &Value) -> SearchAll {
+    let sections = search_sections(v);
+    let mut top = None;
+    for sec in sections {
+        if let Some(card) = sec.get("musicCardShelfRenderer") {
+            if top.is_none() {
+                top = parse_top_card(card);
+            }
+        }
+    }
+    let (mut songs, mut videos, mut artists, mut albums, mut playlists) = (vec![], vec![], vec![], vec![], vec![]);
+    for r in collect_list_items(sections) {
+        match parse_list_item(r, None, "") {
+            Some(Parsed::Song(t, true)) => videos.push(t),
+            Some(Parsed::Song(t, false)) => songs.push(t),
+            Some(Parsed::Artist(a)) => artists.push(a),
+            Some(Parsed::Album(a)) => albums.push(a),
+            Some(Parsed::Playlist(p)) => playlists.push(p),
+            None => {}
+        }
+    }
+    let (top_artist_id, top_artist_name) = match &top {
+        Some(TopResult::Artist(a)) => (Some(a.id.clone()), Some(a.name.clone())),
+        _ => (None, None),
+    };
+    // I brani dentro la scheda dell'artista non riportano l'artista: è quello della scheda.
+    if let Some(name) = &top_artist_name {
+        for s in songs.iter_mut().filter(|s| s.artists == "Artista sconosciuto") {
+            s.artists = name.clone();
+            s.main_artist = name.clone();
+        }
+    }
+    let is_fallback = songs.is_empty() && !videos.is_empty();
+    let list = if songs.is_empty() { videos } else { songs };
+    let mut songs = dedup_by(list, |t| t.id.clone());
+    songs.truncate(10);
+    SearchAll {
+        top,
+        songs,
+        is_fallback,
+        artists: dedup_by(artists, |a| a.id.clone()).into_iter().filter(|a| Some(&a.id) != top_artist_id.as_ref()).collect(),
+        albums: dedup_by(albums, |a| a.id.clone()),
+        playlists: dedup_by(playlists, |p| p.id.clone()),
+    }
+}
+
+fn parse_artist(v: &Value, browse_id: &str) -> R<ArtistPage> {
+    let header = v
+        .get("header")
+        .and_then(|h| h.get("musicImmersiveHeaderRenderer").or_else(|| h.get("musicVisualHeaderRenderer")))
+        .ok_or(YtError::Missing("Pagina artista non disponibile"))?;
+    let mut p = ArtistPage { id: browse_id.into(), ..Default::default() };
+    p.name = runs_text(header.get("title"));
+    if p.name.trim().is_empty() {
+        p.name = "Artista".into();
+    }
+    p.monthly_listeners = runs_text(header.get("monthlyListenerCount"));
+    p.image = best_thumb(header.get("thumbnail"), 1080);
+    if p.image.is_empty() {
+        p.image = best_thumb(header.get("foregroundThumbnail"), 1080);
+    }
+    p.description = runs_text(header.get("description"));
+    for sec in arr(v.pointer("/contents/singleColumnBrowseResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents")) {
+        if let Some(shelf) = sec.get("musicShelfRenderer") {
+            if p.top_songs.is_empty() {
+                p.top_songs = arr(shelf.get("contents"))
+                    .iter()
+                    .filter_map(|x| x.get("musicResponsiveListItemRenderer"))
+                    .filter_map(|r| if let Some(Parsed::Song(t, _)) = parse_list_item(r, Some(&p.name), "") { Some(t) } else { None })
+                    .collect();
+                p.all_songs = browse_ref(shelf.get("bottomEndpoint")).or_else(|| browse_ref(runs(shelf.get("title")).first().and_then(|r| r.get("navigationEndpoint"))));
+            }
+        }
+        if let Some(car) = sec.get("musicCarouselShelfRenderer") {
+            let more = browse_ref(get(car, &["header", "musicCarouselShelfBasicHeaderRenderer", "moreContentButton", "buttonRenderer", "navigationEndpoint"]));
+            let cards: Vec<&Value> = arr(car.get("contents")).iter().filter_map(|x| x.get("musicTwoRowItemRenderer")).collect();
+            match page_type(cards.first().and_then(|c| c.get("navigationEndpoint"))) {
+                Some(PAGE_ALBUM) => {
+                    let parsed: Vec<AlbumItem> = cards.iter().filter_map(|c| two_row_album(c)).collect();
+                    let singles = parsed.iter().filter(|a| a.is_single).count();
+                    if singles * 2 > parsed.len() {
+                        p.singles.extend(parsed);
+                        if p.singles_more.is_none() {
+                            p.singles_more = more;
+                        }
+                    } else {
+                        p.albums.extend(parsed);
+                        if p.albums_more.is_none() {
+                            p.albums_more = more;
+                        }
+                    }
+                }
+                Some(PAGE_PLAYLIST) => p.playlists.extend(cards.iter().filter_map(|c| two_row_playlist(c))),
+                Some(PAGE_ARTIST) => p.related.extend(cards.iter().filter_map(|c| two_row_artist(c))),
+                _ => {}
+            }
+        }
+        if let Some(d) = sec.get("musicDescriptionShelfRenderer") {
+            if p.description.trim().is_empty() {
+                p.description = runs_text(d.get("description"));
+            }
+        }
+    }
+    p.albums = dedup_by(p.albums, |a| a.id.clone());
+    p.singles = dedup_by(p.singles, |a| a.id.clone());
+    p.playlists = dedup_by(p.playlists, |a| a.id.clone());
+    p.related = dedup_by(p.related, |a| a.id.clone());
+    Ok(p)
+}
+
+fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
+    let tab = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Album non disponibile"))?;
+    let header = tab
+        .pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer")
+        .ok_or(YtError::Missing("Album non disponibile"))?;
+    let strap = header.get("straplineTextOne");
+    let mut artist = runs_text(strap);
+    if artist.trim().is_empty() {
+        artist = "Artista sconosciuto".into();
+    }
+    let artist_id = runs(strap).iter().find_map(|r| browse_ref(r.get("navigationEndpoint")).map(|b| b.browse_id));
+    let thumb = best_thumb(header.get("thumbnail"), 544);
+    let tracks: Vec<Track> = arr(tab.pointer("/secondaryContents/sectionListRenderer/contents"))
+        .iter()
+        .flat_map(|s| arr(s.get("musicShelfRenderer").or_else(|| s.get("musicPlaylistShelfRenderer")).and_then(|x| x.get("contents"))).iter())
+        .filter_map(|x| x.get("musicResponsiveListItemRenderer"))
+        .filter_map(|r| if let Some(Parsed::Song(t, _)) = parse_list_item(r, Some(&artist), &thumb) { Some(t) } else { None })
+        .collect();
+    let artists = dedup_by(
+        runs(strap)
+            .iter()
+            .filter_map(|r| {
+                let b = browse_ref(r.get("navigationEndpoint"))?;
+                let name = str_of(r, "text").trim();
+                (b.browse_id.starts_with("UC") && !name.is_empty()).then(|| ArtistItem { id: b.browse_id, name: name.into(), ..Default::default() })
+            })
+            .collect(),
+        |a| a.id.clone(),
+    );
+    Ok(AlbumPage {
+        id: browse_id.into(),
+        title: runs_text(header.get("title")),
+        type_and_year: runs_text(header.get("subtitle")),
+        artist,
+        artist_id,
+        info: runs_text(header.get("secondSubtitle")),
+        thumb,
+        tracks: dedup_by(tracks, |t| t.id.clone()),
+        artists,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn artist_run(name: &str, id: &str) -> Value {
+        json!({"text": name, "navigationEndpoint": {"browseEndpoint": {"browseId": id, "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ARTIST}}}}})
+    }
+
+    fn song_item(id: &str, title: &str, sub: Vec<Value>) -> Value {
+        json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": title, "navigationEndpoint": {"watchEndpoint": {"videoId": id}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": sub}}}
+            ]
+        }})
+    }
+
+    #[test]
+    fn subtitle_keeps_separators_between_linked_artists() {
+        let rs = vec![json!({"text": "Brano"}), json!({"text": " • "}), artist_run("The Chainsmokers", "UC1"), json!({"text": " e "}), artist_run("Coldplay", "UC2"), json!({"text": " • Memories • 4:03"})];
+        let p = split_subtitle(&rs);
+        assert_eq!(p.artists, "The Chainsmokers e Coldplay");
+        assert_eq!(p.duration_sec, 243);
+        assert_eq!(p.main_artist.as_deref(), Some("The Chainsmokers"));
+        assert_eq!(p.type_label, "Brano");
+        // Senza link: il primo campo che non è tipo, durata o ascolti.
+        let rs = vec![json!({"text": "Video • Canale lyrics • 1,2 Mln visualizzazioni • 3:10"})];
+        assert_eq!(split_subtitle(&rs).artists, "Canale lyrics");
+    }
+
+    #[test]
+    fn search_all_top_artist_and_video_fallback() {
+        let top = json!({"musicCardShelfRenderer": {
+            "title": {"runs": [{"text": "Fabri Fibra", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCff", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ARTIST}}}}}]},
+            "subtitle": {"runs": [{"text": "Artista"}]},
+            "contents": [song_item("aaaaaaaaaaa", "In Italia", vec![json!({"text": "Brano • 3:00"})])]
+        }});
+        let videos = json!({"musicShelfRenderer": {"contents": [song_item("bbbbbbbbbbb", "Clip", vec![json!({"text": "Video • Qualcuno • 2:00"})])]}});
+        let v = json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [top, videos]}}}}]}}});
+        let r = parse_search_all(&v);
+        assert!(matches!(&r.top, Some(TopResult::Artist(a)) if a.id == "UCff"));
+        assert_eq!(r.songs.len(), 1);
+        assert_eq!(r.songs[0].id, "aaaaaaaaaaa");
+        // Brano dentro la scheda artista senza artista: prende quello della scheda.
+        assert_eq!(r.songs[0].artists, "Fabri Fibra");
+        assert!(!r.is_fallback);
+        assert!(parse_search_all(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn byline_meta_and_counts() {
+        let rs = vec![artist_run("Artista", "UC1"), json!({"text": " • "}), json!({"text": "Album X", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPRE", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ALBUM}}}}}), json!({"text": " • "}), json!({"text": "2016"})];
+        let m = byline_meta(&rs, 200);
+        assert_eq!(m.album.as_deref(), Some("Album X"));
+        assert_eq!(m.year, Some(2016));
+        assert_eq!(declared_count("1.234 brani • 5 ore"), Some(1234));
+        assert_eq!(declared_count("Playlist"), None);
+        assert!(is_single_label("Singolo • 2024"));
+        assert!(!is_single_label("Album • 2024"));
+    }
+}

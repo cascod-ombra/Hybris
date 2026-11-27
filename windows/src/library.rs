@@ -1,0 +1,666 @@
+//! Libreria locale: brani conosciuti, preferiti, playlist (con ordine), tag, artisti seguiti, testi e
+//! ascolti. Un file JSON (`library.json`, scrittura atomica) più gli ascolti in `plays.jsonl`
+//! (una riga per evento, solo in coda). Le strutture sono quelle del backup di Android, così export
+//! e import sono diretti.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::backup::{self, BFollow, BLyrics, BPlay, BPlaylist, BTag, BTrack, BackupSnapshot, ImportPlan};
+use crate::queue::{Track, format_duration, parse_duration};
+use crate::sort::{SortKey, SortState, TrackExtra};
+use crate::timeutil::now_ms;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SkippedRow {
+    pub label: String,
+    pub reason: String,
+    #[serde(default = "one")]
+    pub count: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct SortRow {
+    key: String,
+    descending: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct MetaRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    album: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year: Option<i32>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Data {
+    #[serde(default)]
+    tracks: Vec<BTrack>,
+    #[serde(default)]
+    playlists: Vec<BPlaylist>,
+    #[serde(default)]
+    tags: Vec<BTag>,
+    #[serde(default)]
+    lyrics: Vec<BLyrics>,
+    #[serde(default)]
+    followed: Vec<BFollow>,
+    // Solo Windows (fuori dal formato di backup).
+    #[serde(default)]
+    main_artists: HashMap<String, String>,
+    #[serde(default)]
+    skipped: HashMap<String, Vec<SkippedRow>>,
+    #[serde(default)]
+    skipped_hidden: HashSet<String>,
+    #[serde(default)]
+    sorts: HashMap<String, SortRow>,
+    #[serde(default)]
+    meta: HashMap<String, MetaRow>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaylistSummary {
+    pub uid: String,
+    pub name: String,
+    pub source: String,
+    pub count: usize,
+    pub thumb: String,
+}
+
+pub fn source_name(source: &str) -> &'static str {
+    match source {
+        "spotify" => "Da Spotify",
+        "youtube" => "Da YouTube",
+        _ => "Playlist",
+    }
+}
+
+pub fn count_label(n: usize) -> String {
+    if n == 1 { "1 brano".into() } else { format!("{n} brani") }
+}
+
+pub fn skipped_title(rows: &[SkippedRow]) -> String {
+    let n: u32 = rows.iter().map(|r| r.count).sum();
+    match n {
+        0 => "Brani non importati".into(),
+        1 => "1 brano non importato".into(),
+        _ => format!("{n} brani non importati"),
+    }
+}
+
+fn new_uid() -> String {
+    let mut r = fastrand::Rng::new();
+    (0..32).map(|_| char::from_digit(r.u32(0..16), 16).unwrap_or('0')).collect()
+}
+
+pub struct Library {
+    path: PathBuf,
+    plays_path: PathBuf,
+    data: Data,
+    index: HashMap<String, usize>,
+    plays: Vec<BPlay>,
+    /// Ultimo errore di salvataggio (mostrato una volta nella finestra).
+    pub save_error: Option<String>,
+}
+
+impl Library {
+    pub fn open(dir: &Path) -> Library {
+        let path = dir.join("library.json");
+        let plays_path = dir.join("plays.jsonl");
+        let data: Data = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let plays = std::fs::read_to_string(&plays_path)
+            .map(|s| s.lines().filter_map(|l| serde_json::from_str::<BPlay>(l).ok()).collect())
+            .unwrap_or_default();
+        let mut lib = Library { path, plays_path, data, index: HashMap::new(), plays, save_error: None };
+        lib.reindex();
+        lib
+    }
+
+    fn reindex(&mut self) {
+        self.index = self.data.tracks.iter().enumerate().map(|(i, t)| (t.id.clone(), i)).collect();
+    }
+
+    fn save(&mut self) {
+        let res = (|| -> std::io::Result<()> {
+            if let Some(p) = self.path.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            let tmp = self.path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec(&self.data).map_err(std::io::Error::other)?)?;
+            std::fs::rename(&tmp, &self.path)
+        })();
+        if let Err(e) = res {
+            crate::diag::log(format!("Libreria non salvata: {e}"));
+            self.save_error = Some(format!("Libreria non salvata: {e}"));
+        }
+    }
+
+    // ------------------------------------------------------------ brani
+
+    fn to_track(&self, b: &BTrack) -> Track {
+        Track {
+            id: b.id.clone(),
+            title: b.title.clone(),
+            artists: b.artist.clone(),
+            duration: if b.duration_sec > 0 { format_duration(b.duration_sec as u64) } else { String::new() },
+            thumbnail: if b.low_thumb.is_empty() { b.high_thumb.clone() } else { b.low_thumb.clone() },
+            main_artist: self.data.main_artists.get(&b.id).cloned().unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    pub fn track(&self, id: &str) -> Option<Track> {
+        self.index.get(id).map(|&i| self.to_track(&self.data.tracks[i]))
+    }
+
+    /// Inserisce o aggiorna i dati di un brano senza toccare cuore e ultimo ascolto. Non salva.
+    fn upsert(&mut self, t: &Track) {
+        if t.id.is_empty() {
+            return;
+        }
+        let dur = parse_duration(&t.duration).unwrap_or(0) as i64;
+        if !t.main_artist.is_empty() {
+            self.data.main_artists.insert(t.id.clone(), t.main_artist.clone());
+        }
+        match self.index.get(&t.id) {
+            Some(&i) => {
+                let b = &mut self.data.tracks[i];
+                if !t.title.is_empty() {
+                    b.title = t.title.clone();
+                }
+                if !t.artists.is_empty() {
+                    b.artist = t.artists.clone();
+                }
+                if dur > 0 {
+                    b.duration_sec = dur;
+                }
+                if !t.thumbnail.is_empty() {
+                    b.low_thumb = t.low_thumb();
+                    b.high_thumb = t.high_thumb();
+                }
+            }
+            None => {
+                self.index.insert(t.id.clone(), self.data.tracks.len());
+                self.data.tracks.push(BTrack {
+                    id: t.id.clone(),
+                    title: t.title.clone(),
+                    artist: t.artists.clone(),
+                    duration_sec: dur,
+                    low_thumb: t.low_thumb(),
+                    high_thumb: t.high_thumb(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    pub fn is_favorite(&self, id: &str) -> bool {
+        self.index.get(id).is_some_and(|&i| self.data.tracks[i].favorite)
+    }
+
+    pub fn set_favorite(&mut self, t: &Track, on: bool) {
+        self.upsert(t);
+        if let Some(&i) = self.index.get(&t.id) {
+            let b = &mut self.data.tracks[i];
+            b.favorite = on;
+            b.favorite_at = now_ms();
+        }
+        self.save();
+    }
+
+    pub fn set_favorites(&mut self, ts: &[Track], on: bool) {
+        let now = now_ms();
+        for t in ts {
+            self.upsert(t);
+            if let Some(&i) = self.index.get(&t.id) {
+                self.data.tracks[i].favorite = on;
+                self.data.tracks[i].favorite_at = now;
+            }
+        }
+        self.save();
+    }
+
+    /// Preferiti in ordine di titolo (come la query di Android).
+    pub fn favorites(&self) -> Vec<Track> {
+        let mut v: Vec<&BTrack> = self.data.tracks.iter().filter(|t| t.favorite).collect();
+        v.sort_by(|a, b| crate::sort::fold(&a.title).cmp(&crate::sort::fold(&b.title)));
+        v.into_iter().map(|b| self.to_track(b)).collect()
+    }
+
+    /// "Continua ad ascoltare": ultimi brani suonati.
+    pub fn recent(&self, limit: usize) -> Vec<Track> {
+        let mut v: Vec<&BTrack> = self.data.tracks.iter().filter(|t| t.last_played_at > 0).collect();
+        v.sort_by_key(|t| std::cmp::Reverse(t.last_played_at));
+        v.into_iter().take(limit).map(|b| self.to_track(b)).collect()
+    }
+
+    pub fn mark_played(&mut self, t: &Track, at: i64) {
+        self.upsert(t);
+        if let Some(&i) = self.index.get(&t.id) {
+            let b = &mut self.data.tracks[i];
+            b.last_played_at = b.last_played_at.max(at);
+        }
+        self.save();
+    }
+
+    // ------------------------------------------------------------ playlist
+
+    pub fn playlists(&self) -> Vec<PlaylistSummary> {
+        self.data
+            .playlists
+            .iter()
+            .map(|p| PlaylistSummary {
+                uid: p.uid.clone(),
+                name: p.name.clone(),
+                source: p.source.clone(),
+                count: p.track_ids.len(),
+                thumb: p.track_ids.first().and_then(|id| self.index.get(id)).map(|&i| self.data.tracks[i].low_thumb.clone()).unwrap_or_default(),
+            })
+            .collect()
+    }
+
+    pub fn playlist(&self, uid: &str) -> Option<&BPlaylist> {
+        self.data.playlists.iter().find(|p| p.uid == uid)
+    }
+
+    fn playlist_mut(&mut self, uid: &str) -> Option<&mut BPlaylist> {
+        self.data.playlists.iter_mut().find(|p| p.uid == uid)
+    }
+
+    pub fn playlist_tracks(&self, uid: &str) -> Vec<Track> {
+        self.playlist(uid)
+            .map(|p| p.track_ids.iter().filter_map(|id| self.index.get(id).map(|&i| self.to_track(&self.data.tracks[i]))).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn create_playlist(&mut self, name: &str, source: &str, url: Option<&str>, tracks: &[Track]) -> String {
+        let now = now_ms();
+        let uid = new_uid();
+        for t in tracks {
+            self.upsert(t);
+        }
+        let mut ids: Vec<String> = Vec::new();
+        for t in tracks {
+            if !ids.contains(&t.id) {
+                ids.push(t.id.clone());
+            }
+        }
+        self.data.playlists.push(BPlaylist {
+            uid: uid.clone(),
+            name: name.trim().to_string(),
+            source: source.into(),
+            source_url: url.map(str::to_string),
+            created_at: now,
+            updated_at: now,
+            track_ids: ids,
+        });
+        self.save();
+        uid
+    }
+
+    pub fn rename_playlist(&mut self, uid: &str, name: &str) {
+        let clean = name.trim();
+        if clean.is_empty() {
+            return;
+        }
+        if let Some(p) = self.playlist_mut(uid) {
+            p.name = clean.into();
+            p.updated_at = now_ms();
+        }
+        self.save();
+    }
+
+    pub fn delete_playlist(&mut self, uid: &str) {
+        self.data.playlists.retain(|p| p.uid != uid);
+        self.data.skipped.remove(uid);
+        self.data.sorts.remove(uid);
+        self.save();
+    }
+
+    /// Aggiunge in fondo i brani che mancano; restituisce quanti sono entrati davvero.
+    pub fn add_to_playlist(&mut self, uid: &str, tracks: &[Track]) -> usize {
+        for t in tracks {
+            self.upsert(t);
+        }
+        let mut added = 0;
+        if let Some(p) = self.data.playlists.iter_mut().find(|p| p.uid == uid) {
+            for t in tracks {
+                if !p.track_ids.contains(&t.id) {
+                    p.track_ids.push(t.id.clone());
+                    added += 1;
+                }
+            }
+            if added > 0 {
+                p.updated_at = now_ms();
+            }
+        }
+        self.save();
+        added
+    }
+
+    /// Toglie i brani; restituisce (posizione, id) per poterli rimettere con "Annulla".
+    pub fn remove_from_playlist(&mut self, uid: &str, ids: &[String]) -> Vec<(usize, String)> {
+        let mut removed = Vec::new();
+        if let Some(p) = self.playlist_mut(uid) {
+            for (i, id) in p.track_ids.iter().enumerate() {
+                if ids.contains(id) {
+                    removed.push((i, id.clone()));
+                }
+            }
+            p.track_ids.retain(|id| !ids.contains(id));
+            p.updated_at = now_ms();
+        }
+        self.save();
+        removed
+    }
+
+    pub fn restore_in_playlist(&mut self, uid: &str, removed: &[(usize, String)]) {
+        if let Some(p) = self.playlist_mut(uid) {
+            for (pos, id) in removed {
+                if !p.track_ids.contains(id) {
+                    let at = (*pos).min(p.track_ids.len());
+                    p.track_ids.insert(at, id.clone());
+                }
+            }
+            p.updated_at = now_ms();
+        }
+        self.save();
+    }
+
+    pub fn move_in_playlist(&mut self, uid: &str, from: usize, to: usize) {
+        if let Some(p) = self.playlist_mut(uid) {
+            if from < p.track_ids.len() && to < p.track_ids.len() && from != to {
+                let id = p.track_ids.remove(from);
+                p.track_ids.insert(to, id);
+                p.updated_at = now_ms();
+            }
+        }
+        self.save();
+    }
+
+    pub fn move_playlist(&mut self, from: usize, to: usize) {
+        let n = self.data.playlists.len();
+        if from < n && to < n && from != to {
+            let p = self.data.playlists.remove(from);
+            self.data.playlists.insert(to, p);
+            self.save();
+        }
+    }
+
+    pub fn skipped(&self, uid: &str) -> Vec<SkippedRow> {
+        if self.data.skipped_hidden.contains(uid) {
+            return Vec::new();
+        }
+        self.data.skipped.get(uid).cloned().unwrap_or_default()
+    }
+
+    pub fn set_skipped(&mut self, uid: &str, rows: Vec<SkippedRow>) {
+        if rows.is_empty() {
+            self.data.skipped.remove(uid);
+        } else {
+            self.data.skipped.insert(uid.into(), rows);
+        }
+        self.save();
+    }
+
+    pub fn hide_skipped(&mut self, uid: &str) {
+        self.data.skipped_hidden.insert(uid.into());
+        self.save();
+    }
+
+    pub fn sort_state(&self, uid: &str) -> SortState {
+        self.data.sorts.get(uid).map(|r| SortState { key: SortKey::from_code(&r.key), descending: r.descending }).unwrap_or_default()
+    }
+
+    pub fn set_sort_state(&mut self, uid: &str, s: SortState) {
+        self.data.sorts.insert(uid.into(), SortRow { key: s.key.code().into(), descending: s.descending });
+        self.save();
+    }
+
+    pub fn extras(&self) -> HashMap<String, TrackExtra> {
+        self.data.meta.iter().map(|(k, v)| (k.clone(), TrackExtra { album: v.album.clone(), year: v.year })).collect()
+    }
+
+    pub fn has_meta(&self, id: &str) -> bool {
+        self.data.meta.contains_key(id)
+    }
+
+    pub fn set_meta(&mut self, items: Vec<(String, TrackExtra)>) {
+        for (id, e) in items {
+            self.data.meta.insert(id, MetaRow { album: e.album, year: e.year });
+        }
+        self.save();
+    }
+
+    // ------------------------------------------------------------ tag
+
+    pub fn tags_of(&self, id: &str) -> BTreeSet<String> {
+        self.data.tags.iter().filter(|t| t.track_id == id).map(|t| t.tag.clone()).collect()
+    }
+
+    pub fn tag_map(&self) -> HashMap<String, BTreeSet<String>> {
+        let mut m: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for t in &self.data.tags {
+            m.entry(t.track_id.clone()).or_default().insert(t.tag.clone());
+        }
+        m
+    }
+
+    /// Tutti i tag usati, i più usati prima (suggerimenti "Già usati").
+    pub fn all_tags(&self) -> Vec<String> {
+        let mut c: HashMap<&str, usize> = HashMap::new();
+        for t in &self.data.tags {
+            *c.entry(t.tag.as_str()).or_default() += 1;
+        }
+        let mut v: Vec<(&str, usize)> = c.into_iter().collect();
+        v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+        v.into_iter().map(|(t, _)| t.to_string()).collect()
+    }
+
+    pub fn set_tags(&mut self, t: &Track, tags: &BTreeSet<String>) {
+        self.upsert(t);
+        let now = now_ms();
+        let have = self.tags_of(&t.id);
+        self.data.tags.retain(|x| x.track_id != t.id || tags.contains(&x.tag));
+        for tag in tags.difference(&have) {
+            self.data.tags.push(BTag { track_id: t.id.clone(), tag: tag.clone(), created_at: now });
+        }
+        self.save();
+    }
+
+    pub fn add_tags(&mut self, ts: &[Track], tags: &[String]) {
+        let now = now_ms();
+        for t in ts {
+            self.upsert(t);
+            let have = self.tags_of(&t.id);
+            for tag in tags {
+                if !have.contains(tag) {
+                    self.data.tags.push(BTag { track_id: t.id.clone(), tag: tag.clone(), created_at: now });
+                }
+            }
+        }
+        self.save();
+    }
+
+    // ------------------------------------------------------------ artisti seguiti
+
+    pub fn is_following(&self, id: &str) -> bool {
+        self.data.followed.iter().any(|f| f.id == id)
+    }
+
+    pub fn followed(&self) -> &[BFollow] {
+        &self.data.followed
+    }
+
+    pub fn set_following(&mut self, id: &str, name: &str, thumb: &str, on: bool) {
+        self.data.followed.retain(|f| f.id != id);
+        if on {
+            self.data.followed.push(BFollow {
+                id: id.into(),
+                name: name.into(),
+                thumb_url: (!thumb.is_empty()).then(|| thumb.to_string()),
+                followed_at: now_ms(),
+            });
+        }
+        self.save();
+    }
+
+    // ------------------------------------------------------------ ascolti
+
+    pub fn plays(&self) -> &[BPlay] {
+        &self.plays
+    }
+
+    pub fn record_play(&mut self, p: BPlay) {
+        let line = serde_json::to_string(&p).unwrap_or_default();
+        let res = std::fs::OpenOptions::new().create(true).append(true).open(&self.plays_path).and_then(|mut f| writeln!(f, "{line}"));
+        if let Err(e) = res {
+            crate::diag::log(format!("Ascolto non salvato: {e}"));
+        }
+        self.plays.push(p);
+    }
+
+    pub fn clear_plays(&mut self) {
+        self.plays.clear();
+        if let Err(e) = std::fs::write(&self.plays_path, b"") {
+            crate::diag::log(format!("Statistiche non azzerate su disco: {e}"));
+        }
+    }
+
+    // ------------------------------------------------------------ backup
+
+    pub fn snapshot(&self, app_version: &str) -> BackupSnapshot {
+        BackupSnapshot {
+            format: backup::FORMAT.into(),
+            version: backup::VERSION,
+            app_version: app_version.into(),
+            exported_at: now_ms(),
+            tracks: self.data.tracks.clone(),
+            playlists: self.data.playlists.clone(),
+            tags: self.data.tags.clone(),
+            plays: self.plays.clone(),
+            lyrics: self.data.lyrics.clone(),
+            followed: self.data.followed.clone(),
+        }
+    }
+
+    pub fn apply(&mut self, plan: ImportPlan) {
+        for t in plan.new_tracks {
+            if !self.index.contains_key(&t.id) {
+                self.index.insert(t.id.clone(), self.data.tracks.len());
+                self.data.tracks.push(t);
+            }
+        }
+        for h in plan.hearts {
+            if let Some(&i) = self.index.get(&h.id) {
+                self.data.tracks[i].favorite = true;
+                self.data.tracks[i].favorite_at = h.favorite_at;
+            }
+        }
+        for (id, at) in plan.last_played {
+            if let Some(&i) = self.index.get(&id) {
+                let b = &mut self.data.tracks[i];
+                b.last_played_at = b.last_played_at.max(at);
+            }
+        }
+        for mut p in plan.new_playlists {
+            if p.uid.trim().is_empty() || self.playlist(&p.uid).is_some() {
+                p.uid = new_uid();
+            }
+            self.data.playlists.push(p);
+        }
+        for (uid, ids) in plan.appends {
+            if let Some(p) = self.playlist_mut(&uid) {
+                for id in ids {
+                    if !p.track_ids.contains(&id) {
+                        p.track_ids.push(id);
+                    }
+                }
+                p.updated_at = now_ms();
+            }
+        }
+        self.data.tags.extend(plan.tags);
+        self.data.lyrics.extend(plan.lyrics);
+        self.data.followed.extend(plan.follows);
+        self.save();
+        for p in plan.plays {
+            self.record_play(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tr(id: &str) -> Track {
+        Track { id: id.into(), title: format!("T{id}"), artists: "A".into(), duration: "3:00".into(), thumbnail: "https://i.ytimg.com/vi/x/mqdefault.jpg".into(), ..Default::default() }
+    }
+
+    fn tmpdir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("hybris-test-{name}-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn playlists_favorites_tags_persist() {
+        let dir = tmpdir("lib");
+        let mut lib = Library::open(&dir);
+        let uid = lib.create_playlist(" Corsa ", "local", None, &[tr("a"), tr("b"), tr("a")]);
+        assert_eq!(lib.playlists()[0].count, 2);
+        assert_eq!(lib.add_to_playlist(&uid, &[tr("b"), tr("c")]), 1);
+        let removed = lib.remove_from_playlist(&uid, &["a".to_string(), "c".to_string()]);
+        assert_eq!(lib.playlist_tracks(&uid).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["b"]);
+        lib.restore_in_playlist(&uid, &removed);
+        assert_eq!(lib.playlist_tracks(&uid).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        lib.move_in_playlist(&uid, 2, 0);
+        lib.set_favorite(&tr("b"), true);
+        lib.set_tags(&tr("b"), &["corsa".to_string(), "chill".to_string()].into_iter().collect());
+        lib.set_tags(&tr("b"), &["corsa".to_string()].into_iter().collect());
+        lib.mark_played(&tr("c"), 5);
+        lib.record_play(BPlay {
+            track_id: "c".into(),
+            title: "Tc".into(),
+            artist: "A".into(),
+            primary_artist: "A".into(),
+            thumb_url: String::new(),
+            started_at: 5,
+            listened_ms: 40_000,
+            duration_ms: 180_000,
+            completed: false,
+            skipped: false,
+            source: "Prova".into(),
+            recommended: false,
+        });
+        drop(lib);
+        let lib = Library::open(&dir);
+        assert_eq!(lib.playlists()[0].name, "Corsa");
+        assert_eq!(lib.playlist_tracks(&uid).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["c", "a", "b"]);
+        assert!(lib.is_favorite("b") && !lib.is_favorite("a"));
+        assert_eq!(lib.favorites().len(), 1);
+        assert_eq!(lib.tags_of("b").into_iter().collect::<Vec<_>>(), ["corsa"]);
+        assert_eq!(lib.recent(10)[0].id, "c");
+        assert_eq!(lib.plays().len(), 1);
+        assert_eq!(lib.track("a").unwrap().duration, "3:00");
+        // Backup di se stessi: niente da importare; in un'altra libreria arriva tutto.
+        let snap = lib.snapshot("0.02(alpha)");
+        assert!(backup::plan(&snap, &snap).is_empty());
+        let mut other = Library::open(&tmpdir("lib2"));
+        let p = backup::plan(&other.snapshot("x"), &snap);
+        assert_eq!(p.describe(), "1 playlist nuova, 1 tag, 1 ascolto");
+        other.apply(p);
+        assert!(other.is_favorite("b"), "i brani nuovi arrivano col loro cuore");
+        assert_eq!(other.playlists()[0].count, 3);
+        assert!(backup::plan(&other.snapshot("x"), &snap).is_empty(), "reimportare non cambia niente");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
