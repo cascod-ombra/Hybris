@@ -163,6 +163,11 @@ impl Extractor {
         }
     }
 
+    /// Solo per le prove da riga di comando: fa partire la rotazione da un client preciso.
+    pub fn prefer(&self, name: &str) {
+        self.rotation.lock().unwrap().success(name);
+    }
+
     /// URL già pronto in cache (per sapere se una risoluzione andrà in rete).
     pub fn is_cached(&self, video_id: &str, q: AudioQuality) -> bool {
         self.cache.lock().unwrap().get(&(video_id.to_string(), q)).is_some_and(|r| r.expires_at > Instant::now())
@@ -226,6 +231,10 @@ impl Extractor {
         let mut unplayable: Option<String> = None;
         let mut all_unplayable = true;
         let mut last_error = String::new();
+        // Alta qualità: un client che offre solo AAC (es. IOS_PRODUCER, max 129 kbps) resta di
+        // riserva finché un altro client della catena non dà Opus 251 (la qualità più alta senza
+        // Premium). Costa una richiesta in più solo quando il preferito è un client solo-AAC.
+        let mut aac_fallback: Option<(String, Resolved)> = None;
         for c in &order {
             let name = &c.client_name;
             match self.it.player(video_id, c) {
@@ -237,6 +246,12 @@ impl Extractor {
                 }
                 Err(e @ (ItError::BotCheck | ItError::Http(_) | ItError::Network(_) | ItError::Parse)) => {
                     // Su Android questi errori interrompono la catena e arrivano a chi chiama.
+                    // Se però c'è già un AAC di riserva, meglio suonare quello che niente.
+                    if let Some((name, r)) = aac_fallback {
+                        diag::log(format!("Ricerca di Opus interrotta ({e}): uso l'AAC di {name}"));
+                        self.rotation.lock().unwrap().success(&name);
+                        return Ok(r);
+                    }
                     return Err(ResolveError::Network(e.to_string()));
                 }
                 Ok(p) => match p.status.as_str() {
@@ -248,19 +263,26 @@ impl Extractor {
                             last_error = format!("{name} senza formati");
                         }
                         Some(format) => {
-                            self.rotation.lock().unwrap().success(name);
                             let ttl = if p.expires_in_seconds > 0 {
                                 Duration::from_secs(p.expires_in_seconds).min(URL_CACHE_TTL)
                             } else {
                                 URL_CACHE_TTL
                             };
-                            return Ok(Resolved {
+                            let resolved = Resolved {
                                 format,
                                 client: name.clone(),
                                 expires_at: Instant::now() + ttl,
                                 resolved_at: Instant::now(),
                                 length_seconds: p.length_seconds,
-                            });
+                            };
+                            if q == AudioQuality::High && !resolved.format.is_opus() && !std::env::var_os("HYBRIS_TEST_AAC").is_some() {
+                                diag::log(format!("Player {name}: solo AAC ({} kbps), cerco Opus negli altri client", resolved.format.kbps()));
+                                all_unplayable = false;
+                                aac_fallback.get_or_insert((name.clone(), resolved));
+                                continue;
+                            }
+                            self.rotation.lock().unwrap().success(name);
+                            return Ok(resolved);
                         }
                     },
                     "LOGIN_REQUIRED" => {
@@ -276,6 +298,10 @@ impl Extractor {
                     }
                 },
             }
+        }
+        if let Some((name, r)) = aac_fallback {
+            self.rotation.lock().unwrap().success(&name);
+            return Ok(r);
         }
         match unplayable {
             Some(r) if all_unplayable => Err(ResolveError::Unplayable(r)),

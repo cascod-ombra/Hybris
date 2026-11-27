@@ -172,6 +172,10 @@ fn main() {
         Some("resolve") => {
             let ex = Extractor::new(InnerTube::new(http, repo));
             let q = if args.get(2).map(String::as_str) == Some("saver") { AudioQuality::DataSaver } else { AudioQuality::High };
+            // hybris resolve <id> [high|saver] [CLIENT]: CLIENT parte per primo nella rotazione.
+            if let Some(c) = args.get(3) {
+                ex.prefer(c);
+            }
             match ex.resolve(args.get(1).map(String::as_str).unwrap_or(""), q) {
                 Ok(r) => {
                     println!(
@@ -184,6 +188,28 @@ fn main() {
                     }
                 }
                 Err(e) => println!("errore: {e}"),
+            }
+        }
+        Some("probe") => {
+            // Prova dei client: hybris probe <id>... mostra i formati audio offerti da ogni client.
+            let it = InnerTube::new(http, repo);
+            let chain = it.config.current().player_chain();
+            for id in &args[1..] {
+                println!("== {id}");
+                for c in &chain {
+                    match it.player(id, c) {
+                        Ok(p) => {
+                            let mut f: Vec<String> = p
+                                .formats
+                                .iter()
+                                .map(|f| format!("{}:{}{}{} {}k", f.itag, if f.is_opus() { "opus" } else { "aac" }, if f.is_drc { "/drc" } else { "" }, if f.is_default_track { "" } else { "/alt" }, f.kbps()))
+                                .collect();
+                            f.sort();
+                            println!("  {:<14} {:<16} {}", c.client_name, p.status, f.join(" "));
+                        }
+                        Err(e) => println!("  {:<14} errore {e}", c.client_name),
+                    }
+                }
             }
         }
         Some("play") => {
