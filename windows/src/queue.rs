@@ -154,6 +154,22 @@ impl Queue {
         Added::Queued { ahead: at - first }
     }
 
+    /// Copertina e durata del brano al posto di quelle del videoclip `id` (stesso ID in coda).
+    pub fn set_look(&mut self, id: &str, thumbnail: &str, duration: &str) -> bool {
+        let mut changed = false;
+        for it in self.items.iter_mut().filter(|it| it.track.id == id) {
+            if !thumbnail.is_empty() && it.track.thumbnail != thumbnail {
+                it.track.thumbnail = thumbnail.to_string();
+                changed = true;
+            }
+            if !duration.is_empty() && it.track.duration != duration {
+                it.track.duration = duration.to_string();
+                changed = true;
+            }
+        }
+        changed
+    }
+
     pub fn peek_next(&self) -> Option<&Track> {
         self.current.and_then(|i| self.items.get(i + 1)).map(|q| &q.track)
     }

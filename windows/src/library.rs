@@ -202,6 +202,25 @@ impl Library {
         }
     }
 
+    /// Copertina e durata del brano al posto di quelle del videoclip `id`, se è in libreria.
+    pub fn set_look(&mut self, id: &str, song: &Track) -> bool {
+        let Some(&i) = self.index.get(id) else { return false };
+        let b = &mut self.data.tracks[i];
+        let (low, high, dur) = (song.low_thumb(), song.high_thumb(), song.duration_sec() as i64);
+        if b.low_thumb == low && (dur == 0 || b.duration_sec == dur) {
+            return false;
+        }
+        if !song.thumbnail.is_empty() {
+            b.low_thumb = low;
+            b.high_thumb = high;
+        }
+        if dur > 0 {
+            b.duration_sec = dur;
+        }
+        self.save();
+        true
+    }
+
     pub fn is_favorite(&self, id: &str) -> bool {
         self.index.get(id).is_some_and(|&i| self.data.tracks[i].favorite)
     }

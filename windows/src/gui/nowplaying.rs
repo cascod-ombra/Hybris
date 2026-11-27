@@ -128,6 +128,18 @@ impl App {
 
     /// Lettura periodica dello stato del player.
     pub fn tick(&mut self) {
+        // Videoclip appena sostituiti dal brano: copertina e durata del brano in coda e in libreria.
+        let looks = crate::songswap::take_looks();
+        if !looks.is_empty() {
+            let mut lib_changed = false;
+            for (id, song) in &looks {
+                self.player.send(Cmd::Look(id.clone(), song.thumbnail.clone(), song.duration.clone()));
+                lib_changed |= self.lib.set_look(id, song);
+            }
+            if lib_changed {
+                self.render();
+            }
+        }
         let s = self.player.status();
         let version = self.player.queue_version();
         let mut changed_track = false;

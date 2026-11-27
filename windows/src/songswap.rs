@@ -125,21 +125,29 @@ pub fn top_song<'a>(top: &Track, songs: &'a [Track]) -> Option<&'a Track> {
     pick_song(&info, songs, &top.id)
 }
 
+/// Scambi appena decisi (ID del video, brano), da mostrare: l'interfaccia li raccoglie con
+/// `take_looks` e mette copertina e durata del brano al posto di quelle del videoclip.
+static LOOKS: Mutex<Vec<(String, Track)>> = Mutex::new(Vec::new());
+
+pub fn take_looks() -> Vec<(String, Track)> {
+    std::mem::take(&mut *LOOKS.lock().unwrap())
+}
+
 /// Decisioni già prese, per ID del video: Some(brano) se va scambiato, None se resta com'è.
 #[derive(Default)]
 pub struct SongSwap {
-    decided: Mutex<HashMap<String, Option<String>>>,
+    decided: Mutex<HashMap<String, Option<Track>>>,
 }
 
 impl SongSwap {
     /// Decisione già presa per questo ID (None = ancora da capire).
-    pub fn known(&self, video_id: &str) -> Option<Option<String>> {
+    pub fn known(&self, video_id: &str) -> Option<Option<Track>> {
         self.decided.lock().unwrap().get(video_id).cloned()
     }
 
     /// Capisce se `video_id` è un video e trova il brano da suonare al suo posto.
     /// Senza rete o senza un brano sicuro si tiene l'audio originale (e non si memorizza l'errore).
-    pub fn lookup(&self, it: &InnerTube, video_id: &str) -> Option<String> {
+    pub fn lookup(&self, it: &InnerTube, video_id: &str) -> Option<Track> {
         if let Some(d) = self.known(video_id) {
             return d;
         }
@@ -160,7 +168,7 @@ impl SongSwap {
                             "{video_id} è un video ({}, {} s): uso il brano {} \"{}\" di {} ({})",
                             info.kind, info.length_sec, t.id, t.title, t.artists, t.duration
                         ));
-                        Some(t.id.clone())
+                        Some(t.clone())
                     }
                     None => {
                         let seen: Vec<String> = cands.iter().take(3).map(|t| format!("\"{}\" di {} ({})", t.title, t.artists, t.duration)).collect();
@@ -184,6 +192,9 @@ impl SongSwap {
             None
         };
         self.decided.lock().unwrap().insert(video_id.to_string(), swap.clone());
+        if let Some(t) = &swap {
+            LOOKS.lock().unwrap().push((video_id.to_string(), t.clone()));
+        }
         swap
     }
 }

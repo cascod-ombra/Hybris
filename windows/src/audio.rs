@@ -635,6 +635,8 @@ pub enum Cmd {
     Stop,
     Volume(f32),
     Quality(AudioQuality),
+    /// Videoclip sostituito dal brano: (ID in coda, copertina, durata del brano).
+    Look(String, String, String),
 }
 
 struct Shared {
@@ -1007,6 +1009,11 @@ impl Control {
             }
             Cmd::Volume(v) => self.sh.volume.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed),
             Cmd::Quality(q) => self.set_quality(q),
+            Cmd::Look(id, thumb, duration) => {
+                if self.queue.set_look(&id, &thumb, &duration) {
+                    self.publish_queue();
+                }
+            }
         }
     }
 

@@ -203,7 +203,7 @@ fn main() {
                 Ok(p) => {
                     for t in &p.tracks {
                         let s = swap.lookup(&it, &t.id);
-                        println!("{} | {} | {} | {} -> {}", t.id, t.title, t.artists, t.duration, s.as_deref().unwrap_or("="));
+                        println!("{} | {} | {} | {} -> {}", t.id, t.title, t.artists, t.duration, s.as_ref().map(|t| format!("{} ({}, {})", t.id, t.duration, t.thumbnail)).unwrap_or("=".into()));
                     }
                 }
                 Err(e) => println!("errore: {e}"),

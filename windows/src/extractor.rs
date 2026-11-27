@@ -192,12 +192,12 @@ impl Extractor {
         // Videoclip → brano: la prima volta il tipo si controlla mentre si risolve il video, così
         // i brani normali (la maggior parte) non aspettano niente in più.
         let result = match self.swap.known(video_id) {
-            Some(Some(song)) => self.resolve_source(&song, q),
+            Some(Some(song)) => self.resolve_source(&song.id, q),
             Some(None) => self.resolve_source(video_id, q),
             None => std::thread::scope(|s| {
                 let check = s.spawn(|| self.swap.lookup(&self.it, video_id));
                 let original = self.resolve_source(video_id, q);
-                match check.join().ok().flatten() {
+                match check.join().ok().flatten().map(|t| t.id) {
                     Some(song) => match self.resolve_source(&song, q) {
                         Ok(r) => Ok(r),
                         Err(e) => {
