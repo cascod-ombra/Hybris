@@ -100,6 +100,7 @@ class MusicApp : Application(), ImageLoaderFactory {
         PlaybackDiagnostics.init(this)
         // Tema salvato prima del primo frame, così non si vede l'altro colore all'avvio.
         com.hybris.app.ui.theme.Appearance.loadAppTheme(this)
+        appUpdater.start()
         // All'avvio, in background e senza bloccare la UI: configurazione salvata, poi
         // config.json remoto (validato), poi pulizia degli URL scaduti.
         appScope.launch {
@@ -161,6 +162,11 @@ class MusicApp : Application(), ImageLoaderFactory {
                 appScope.launch { offlineDownloadManager.redownloadSwapped(id, prefsRepository.getCurrentQuality()) }
             }
         }
+    }
+
+    /** Aggiornamento dell'app dalle GitHub Releases. */
+    val appUpdater: com.hybris.app.data.update.AppUpdater by lazy {
+        com.hybris.app.data.update.AppUpdater(this, okHttpClient, appScope)
     }
 
     /** Artisti seguiti e loro nuove uscite. */

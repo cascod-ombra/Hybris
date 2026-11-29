@@ -1,13 +1,17 @@
 //! Copertine: scaricate e ridimensionate su 4 thread in sottofondo, con il colore per il mini
 //! player e il player grande calcolato come su Android (CoverColor.kt). Le immagini pronte
-//! tornano all'interfaccia come pixel RGBA; la cache vive nel thread dell'interfaccia (gui.rs).
+//! tornano all'interfaccia come pixel RGBA; la cache in RAM vive nel thread dell'interfaccia
+//! (gui/model.rs), i byte scaricati restano anche su disco (covercache.rs).
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 use image::imageops::FilterType;
 use image::{DynamicImage, RgbaImage};
+
+use crate::covercache::DiskCache;
 
 // Misure in pixel logici, vicine a quelle mostrate: il renderer software di Slint, quando
 // rimpicciolisce un'immagine più di 2 volte, salta dei pixel e la copertina viene sgranata.
@@ -53,7 +57,38 @@ struct Job {
     url: String,
     size: u32,
     tint: bool,
+    asked: Instant,
 }
+
+/// Da dove arriva una copertina (per la traccia HYBRIS_COVER_TRACE).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Src {
+    Net,
+    Disk,
+    Missing,
+}
+
+impl Src {
+    fn label(self) -> &'static str {
+        match self {
+            Src::Net => "rete",
+            Src::Disk => "disco",
+            Src::Missing => "niente",
+        }
+    }
+}
+
+/// Con HYBRIS_COVER_TRACE ogni copertina scrive una riga in diagnostics.log: quando arriva
+/// dall'avvio del loader, quanto ha atteso, da dove e quanti byte. Serve a misurare.
+fn trace_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("HYBRIS_COVER_TRACE").is_some())
+}
+
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// Cache su disco, aperta dal loader dell'app (il comando da riga di comando non la usa).
+static DISK: OnceLock<DiskCache> = OnceLock::new();
 
 pub struct Loader {
     tx: mpsc::Sender<Job>,
@@ -66,6 +101,14 @@ pub fn key(url: &str, size: u32) -> String {
 
 impl Loader {
     pub fn new(http: ureq::Agent, done: impl Fn(Loaded) + Send + Sync + 'static) -> Loader {
+        START.get_or_init(Instant::now);
+        DISK.get_or_init(|| DiskCache::new(crate::store::cover_cache_dir(), crate::covercache::LIMIT_BYTES));
+        // Lo spazio si controlla in sottofondo, senza ritardare le prime copertine.
+        std::thread::spawn(|| {
+            if let Some(d) = DISK.get() {
+                d.trim();
+            }
+        });
         let (tx, rx) = mpsc::channel::<Job>();
         let rx = Arc::new(Mutex::new(rx));
         let done = Arc::new(done);
@@ -81,7 +124,7 @@ impl Loader {
                         }
                     };
                     let px = physical(job.size).min(MAX_PX);
-                    let img = load_image(&http, &job.url, px);
+                    let (img, src, bytes) = load(&http, &job.url, px);
                     let avg = if job.tint { img.as_ref().map(average) } else { None };
                     let tint = avg.map(tone_of);
                     let accent = avg.map(|[r, g, b]| {
@@ -93,6 +136,14 @@ impl Loader {
                         let side = px.min(i.width());
                         if side == i.width() { i } else { image::imageops::resize(&i, side, side, FilterType::Triangle) }
                     });
+                    if trace_on() {
+                        let since = START.get().map(|s| s.elapsed().as_millis()).unwrap_or(0);
+                        crate::diag::log(format!(
+                            "copertina +{since} ms, attesa {} ms, {}, {bytes} B, {px} px",
+                            job.asked.elapsed().as_millis(),
+                            src.label()
+                        ));
+                    }
                     done(Loaded { key: job.key, pixels, tint, accent });
                 }
             });
@@ -101,13 +152,18 @@ impl Loader {
     }
 
     pub fn request(&self, url: &str, size: u32, tint: bool) {
-        let _ = self.tx.send(Job { key: key(url, size), url: url.to_string(), size, tint });
+        let _ = self.tx.send(Job { key: key(url, size), url: url.to_string(), size, tint, asked: Instant::now() });
     }
 }
 
 /// Copertina quadrata per un lato in pixel fisici (non ancora ridimensionata). Gli indirizzi
 /// "duo:" dei riquadri di Sfoglia tutto tornano già in bicromia.
 pub fn load_image(http: &ureq::Agent, url: &str, px: u32) -> Option<RgbaImage> {
+    load(http, url, px).0
+}
+
+/// Come [`load_image`], con da dove arriva la copertina e quanti byte sono stati letti.
+fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usize) {
     // Riquadri di Sfoglia tutto: si ritaglia una parte ingrandita, quindi si chiede più grande.
     let (duo, url) = match parse_duo(url) {
         Some((t, u)) => (Some(t), u),
@@ -117,22 +173,70 @@ pub fn load_image(http: &ureq::Agent, url: &str, px: u32) -> Option<RgbaImage> {
     // Fotogrammi dei video in grande: maxresdefault (1280x720, senza bande) al posto
     // di hq/sd (480x360 e 640x480); se il video non l'ha, quello di prima.
     let big = big_frame(url, want);
-    let img = big
-        .as_deref()
-        .and_then(|u| fetch(http, u).and_then(|bytes| prepare(&bytes, u)))
-        .or_else(|| fetch(http, &sized_url(url, want)).and_then(|bytes| prepare(&bytes, url)))?;
-    Some(match duo {
+    let mut bytes = 0;
+    let mut src = Src::Missing;
+    let disk = DISK.get();
+    let mut get = |u: &str, crop: &str| {
+        if let Some(d) = disk {
+            if let Some(b) = d.get(u) {
+                if let Some(img) = prepare(&b, crop) {
+                    src = Src::Disk;
+                    return Some(img);
+                }
+                d.remove(u);
+            }
+            if d.known_missing(u) {
+                return None;
+            }
+        }
+        match fetch(http, u) {
+            Fetched::Bytes(b) => {
+                bytes += b.len();
+                let img = prepare(&b, crop)?;
+                if let Some(d) = disk {
+                    d.put(u, &b);
+                }
+                src = Src::Net;
+                Some(img)
+            }
+            Fetched::NotFound => {
+                if let Some(d) = disk {
+                    d.mark_missing(u);
+                }
+                None
+            }
+            Fetched::Failed => None,
+        }
+    };
+    let img = big.as_deref().and_then(|u| get(u, u)).or_else(|| get(&sized_url(url, want), url));
+    let img = img.map(|img| match duo {
         Some(t) => duotone(&img, t),
         None => img,
-    })
+    });
+    (img, src, bytes)
 }
 
-fn fetch(http: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
-    let mut r = http.get(url).call().ok()?;
-    if !r.status().is_success() {
-        return None;
+enum Fetched {
+    Bytes(Vec<u8>),
+    /// 404 o 410: l'indirizzo non c'è (si ricorda su disco). Gli altri errori no: offline,
+    /// 5xx o 429 possono passare.
+    NotFound,
+    Failed,
+}
+
+fn fetch(http: &ureq::Agent, url: &str) -> Fetched {
+    let Ok(mut r) = http.get(url).call() else { return Fetched::Failed };
+    let status = r.status().as_u16();
+    if status == 404 || status == 410 {
+        return Fetched::NotFound;
     }
-    r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().ok()
+    if !r.status().is_success() {
+        return Fetched::Failed;
+    }
+    match r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec() {
+        Ok(b) if !b.is_empty() => Fetched::Bytes(b),
+        _ => Fetched::Failed,
+    }
 }
 
 /// Fotogramma grande di un video di i.ytimg.com (mq/hq/sd → maxres) quando serve oltre 300 px.

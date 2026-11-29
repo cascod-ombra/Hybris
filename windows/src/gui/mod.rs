@@ -12,6 +12,7 @@ mod pages;
 pub(crate) mod browse;
 mod playercards;
 mod suggest;
+mod updates;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -204,6 +205,8 @@ pub(crate) struct App {
     pub links: Option<playercards::LinksCard>,
     pub menu: Vec<actions::MenuItem>,
     pub dialog: Option<actions::Dialog>,
+    /// Aggiornamento dall'app (updates.rs).
+    pub upd: updates::UpdateView,
     pub toast: Option<(String, Instant)>,
     /// Playlist di YouTube già caricate (Tendenze, pagine aperte).
     pub yt_lists: HashMap<String, PlaylistPage>,
@@ -619,6 +622,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         links: None,
         menu: Vec::new(),
         dialog: None,
+        upd: updates::UpdateView::default(),
         toast: None,
         yt_lists: HashMap::new(),
         browse: browse::BrowseCovers::load(),
@@ -651,6 +655,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     with_app(|app| {
         app.render();
         app.home_loads();
+        app.start_update_checks();
     });
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
     crate::win::media_keys(|k| {

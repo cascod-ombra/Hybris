@@ -8,6 +8,7 @@ mod config;
 pub const APP_VERSION: &str = "0.05(alpha)";
 
 mod connect;
+mod covercache;
 mod covers;
 mod diag;
 mod extractor;
@@ -30,6 +31,7 @@ mod stats;
 mod tags;
 mod timeutil;
 mod tracker;
+mod update;
 mod theme;
 mod win;
 mod ytmusic;

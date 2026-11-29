@@ -45,6 +45,11 @@ pub fn cache_dir() -> PathBuf {
     base().join("audio_cache")
 }
 
+/// Cache su disco delle copertine (covercache.rs).
+pub fn cover_cache_dir() -> PathBuf {
+    base().join("cover_cache")
+}
+
 pub fn offline_dir() -> PathBuf {
     base().join("offline_audio")
 }

@@ -70,6 +70,8 @@ pub enum Dialog {
     Devices,
     /// "Aggiungi a questa playlist": ricerca con un "+" per brano (suggest.rs).
     AddTracks(super::suggest::AddTracks),
+    /// Nuova versione di Hybris (updates.rs).
+    Update,
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -599,6 +601,11 @@ impl App {
                     self.import_backup();
                 }
             }
+            ("update-open", _) => {
+                self.open_dialog(Dialog::Update);
+                self.update_dialog_status();
+            }
+            ("licenses", "button") => self.open_licenses(),
             ("open-data-dir", "button") => {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::diag::data_dir()).spawn();
             }
@@ -1313,6 +1320,9 @@ impl App {
         if let Some(Dialog::Import { cancel, .. }) = &self.dialog {
             cancel.store(true, Ordering::Relaxed);
         }
+        if matches!(self.dialog, Some(Dialog::Update)) {
+            self.update_dialog_closed();
+        }
         if matches!(self.dialog, Some(Dialog::Pair)) {
             self.cancel_pairing_if_open();
         }
@@ -1414,6 +1424,10 @@ impl App {
             Dialog::AddTracks(a) => {
                 let title = self.add_tracks_blocks(a, &ds.get_text(), &mut blocks, &mut acts);
                 (1, title, String::new(), true, "Cerca brani", "Fine", false, "")
+            }
+            Dialog::Update => {
+                let (title, body, confirm, cancel) = self.update_dialog_parts();
+                (0, title, body, false, "", confirm, false, cancel)
             }
             Dialog::Skipped { uid } => {
                 let rows = self.lib.skipped(uid);
@@ -1566,6 +1580,10 @@ impl App {
                 if self.submit_tags(&text) {
                     self.close_dialog();
                 }
+            }
+            Dialog::Update => {
+                self.dialog = Some(Dialog::Update);
+                self.update_confirmed();
             }
             Dialog::Skipped { uid } => {
                 self.lib.hide_skipped(&uid);

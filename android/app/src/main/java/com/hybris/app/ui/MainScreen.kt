@@ -264,6 +264,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     LaunchedEffect(Unit) {
         viewModel.importSucceeded.collect { showImportDialog = false }
     }
+    // Aggiornamento dell'app: si apre da solo solo per le versioni importanti (data/update).
+    AppUpdateDialog()
 
     BackHandler(enabled = openPlaylistId != null) { openPlaylistId = null }
     BackHandler(enabled = openPlaylistId == null && tab != Tab.HOME) { tab = Tab.HOME }

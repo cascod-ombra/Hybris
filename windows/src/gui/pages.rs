@@ -1337,6 +1337,13 @@ impl App {
         // (interruzioni e risparmio energetico del telefono) su Windows non ha senso e non c'è.
         let theme_name = theme::THEMES[theme::index_of(&self.settings.theme)].1;
         out.add(B { kind: K::Appcard, subtitle: format!("Versione {} • Tema {theme_name}", crate::APP_VERSION), ..Default::default() });
+        // Solo se su GitHub c'è una versione più nuova (gui/updates.rs).
+        if let Some(u) = &self.upd.avail {
+            out.push(
+                B { kind: K::Category, title: "Installa nuova versione".into(), subtitle: format!("Hybris {} è disponibile", u.version), icon: Ic::Download, ..Default::default() },
+                Act::Key("update-open"),
+            );
+        }
         let groups: [(&str, &[(&str, &str, Ic, SettingsPage)]); 5] = [
             ("Ascolto", &[("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality)]),
             (
@@ -1500,6 +1507,14 @@ impl App {
                 out.section("Diagnostica");
                 out.add(B { kind: K::Info, title: "Registro".into(), subtitle: crate::diag::data_dir().join("diagnostics.log").display().to_string(), ..Default::default() });
                 out.push(B { kind: K::Buttons, cards: vec![button("Apri la cartella", Ic::None, 1)], ..Default::default() }, Act::Key("open-data-dir"));
+                out.section("Licenze");
+                out.add(B {
+                    kind: K::Info,
+                    title: "Software libero".into(),
+                    subtitle: "Hybris è distribuito con la licenza GNU GPL versione 3 o successiva e usa componenti di terze parti, ognuno con la sua licenza.".into(),
+                    ..Default::default()
+                });
+                out.push(B { kind: K::Buttons, cards: vec![button("Licenze open source", Ic::None, 1)], ..Default::default() }, Act::Key("licenses"));
             }
         }
         out

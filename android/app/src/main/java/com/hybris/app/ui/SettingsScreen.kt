@@ -96,6 +96,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
             item { com.hybris.app.ui.components.ScreenHeader("Impostazioni") }
             item { AppCard() }
+            item(key = "update") { UpdateRow() }
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
                 item(key = "g-$group") {
                     Text(
@@ -411,6 +412,10 @@ private fun AboutPage(viewModel: MainViewModel) {
         }) { Text("Condividi", color = Color.White) }
         TextButton(onClick = viewModel::clearDiagnostics) { Text("Azzera", color = TextSecondary) }
     }
+    Divider()
+    SectionTitle("Licenze", "Hybris è software libero (GNU GPL v3 o successiva). Usa componenti open source, ognuno con la sua licenza.")
+    Spacer(Modifier.height(10.dp))
+    LicensesButton()
 }
 
 internal fun formatBytes(bytes: Long): String = when {
