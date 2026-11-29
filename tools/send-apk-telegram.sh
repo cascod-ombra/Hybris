@@ -6,7 +6,7 @@ set -euo pipefail
 
 CAPTION="${1:?Serve una didascalia}"
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APK="${2:-$DIR/app/build/outputs/apk/release/app-release.apk}"
+APK="${2:-$DIR/android/app/build/outputs/apk/release/app-release.apk}"
 CONF="${USERPROFILE:-$HOME}/.hybris/telegram.json"
 
 [ -f "$APK" ] || { echo "APK non trovato: $APK" >&2; exit 1; }
@@ -20,7 +20,7 @@ read_key() { "$PY" -I -c "import json,sys;print(json.load(open(sys.argv[1],encod
 TOKEN="$(read_key token)"
 CHAT="$(read_key chatId)"
 
-VERSION="$(grep -m1 -o 'versionName = "[^"]*"' "$DIR/app/build.gradle.kts" | cut -d'"' -f2)"
+VERSION="$(grep -m1 -o 'versionName = "[^"]*"' "$DIR/android/app/build.gradle.kts" | cut -d'"' -f2)"
 NAME="${HYBRIS_FILE_NAME:-Hybris-${VERSION:-release}.apk}"
 # Con HYBRIS_FILE_NAME si manda anche un altro file (per esempio l'EXE di Windows).
 TYPE="application/vnd.android.package-archive"

@@ -8,14 +8,15 @@ Le due app si parlano con **Connect**: dal telefono scegli il PC come uscita aud
 
 | Cartella | Cosa contiene |
 | --- | --- |
-| `app/` | App Android (Kotlin, Jetpack Compose, Media3), minSdk 26, targetSdk 35 |
-| `windows/` | App Windows (Rust + Slint), portata dal codice Compose di Android |
-| `tools/innertube-config/` | Genera e firma `config.json` con i parametri InnerTube, pubblicato su Cloudflare Pages |
-| `tools/send-apk-telegram.sh` | Invia APK ed EXE su Telegram |
+| [`android/`](android) | App Android: progetto Gradle (Kotlin, Jetpack Compose, Media3), minSdk 26, targetSdk 35 |
+| [`windows/`](windows) | App Windows: progetto Cargo (Rust + Slint), portata dal codice Compose di Android |
+| [`tools/`](tools) | Strumenti comuni: `innertube-config/` genera e firma `config.json` con i parametri InnerTube (pubblicato su Cloudflare Pages), `send-apk-telegram.sh` invia APK ed EXE su Telegram |
+
+Le due app non condividono codice: ognuna si apre e si compila dalla sua cartella.
 
 ## Versioni
 
-- Android: `1.xx(beta)`, in `app/build.gradle.kts` (`versionName`, `versionCode`).
+- Android: `1.xx(beta)`, in `android/app/build.gradle.kts` (`versionName`, `versionCode`).
 - Windows: `0.xx(alpha)`, in `windows/src/main.rs` (`APP_VERSION`).
 
 Connect deve avere lo stesso protocollo su tutte e due le app: quando cambia, vanno aggiornate insieme.
@@ -26,10 +27,11 @@ Le versioni pubblicate sono nelle [release](https://github.com/cascod-ombra/Hybr
 **Android** (JDK 17):
 
 ```sh
+cd android
 ./gradlew :app:assembleRelease
 ```
 
-La firma usa `app/keystore/hybris.jks`, che non è nel repository. Le password vanno in `local.properties` (`hybris.storePass`, `hybris.keyPass`) oppure nelle variabili `HYBRIS_STORE_PASS` / `HYBRIS_KEY_PASS`.
+La firma usa `android/app/keystore/hybris.jks`, che non è nel repository. Le password vanno in `android/local.properties` (`hybris.storePass`, `hybris.keyPass`) oppure nelle variabili `HYBRIS_STORE_PASS` / `HYBRIS_KEY_PASS`.
 
 **Windows** (Rust stable, target `x86_64-pc-windows-gnu`):
 

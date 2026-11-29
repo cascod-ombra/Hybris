@@ -1,6 +1,6 @@
 # Segreti e file solo di questo PC
 local.properties
-app/keystore/
+android/app/keystore/
 *.jks
 *.keystore
 *.pem
