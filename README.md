@@ -1,6 +1,6 @@
 # Hybris
 
-Player musicale personale per **Android** e **Windows**, con YouTube Music come catalogo: ricerca, libreria, playlist, testi sincronizzati, download offline, shuffle intelligente e temi (Adattivo, Cromatica e altri).
+Player musicale personale per **Android** e **Windows**, con YouTube Music come catalogo: ricerca, libreria, playlist, testi sincronizzati, download offline, shuffle intelligente e temi: Adattivo, che prende i colori dalla copertina del brano, poi Verde, Smeraldo, Indaco, Ciano e Ambra.
 
 Le due app si parlano con **Connect**: dal telefono scegli il PC come uscita audio, e i brani che avvii sul telefono suonano sul PC mentre il telefono fa da telecomando.
 
@@ -19,7 +19,7 @@ Le due app si parlano con **Connect**: dal telefono scegli il PC come uscita aud
 - Windows: `0.xx(alpha)`, in `windows/src/main.rs` (`APP_VERSION`).
 
 Connect deve avere lo stesso protocollo su tutte e due le app: quando cambia, vanno aggiornate insieme.
-Le versioni pubblicate sono nelle [release](../../releases), con APK, EXE zippato e changelog.
+Le versioni pubblicate sono nelle [release](https://github.com/cascod-ombra/Hybris/releases), con l'APK, l'EXE zippato e il changelog.
 
 ## Compilare
 
@@ -45,4 +45,4 @@ L'icona dell'EXE (`assets/hybris.ico`) viene inserita da `build.rs`, senza strum
 
 Keystore, `local.properties`, cartelle di build, `node_modules`, cache di wrangler, la chiave privata che firma `config.json` (in `%USERPROFILE%\.hybris`) e le immagini di riferimento in `design-ref/`.
 
-Repository privato, per uso personale.
+Progetto personale. Il repository è pubblico ma non ha una licenza.
