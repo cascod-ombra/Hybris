@@ -1,0 +1,28 @@
+# Segreti e file solo di questo PC
+local.properties
+app/keystore/
+*.jks
+*.keystore
+*.pem
+*.p12
+.env
+
+# Build e cache
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+windows/target/
+node_modules/
+captures/
+
+# Eseguibili finiti (vanno su Drive e nelle release)
+*.apk
+*.aab
+*.exe
+*.zip
+
+# Immagini di riferimento di altre app (solo per confronto, non nostre)
+design-ref/
+.wrangler/

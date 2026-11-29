@@ -1,0 +1,8 @@
+{
+  "name": "hybris-innertube-config",
+  "private": true,
+  "description": "Wrangler bloccato a una versione precisa: il task pianificato non scarica codice nuovo da npm.",
+  "devDependencies": {
+    "wrangler": "4.161.0"
+  }
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Solo build di debug: strumento di prova che si prende il focus audio come un'altra app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <application>
+        <receiver
+            android:name=".debug.FocusThief"
+            android:exported="true" />
+    </application>
+</manifest>
