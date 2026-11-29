@@ -417,7 +417,7 @@ mod tests {
         let names = |v: Vec<ClientConfig>| v.into_iter().map(|c| c.client_name).collect::<Vec<_>>();
         let now = Instant::now();
         let mut r = Rotation::default();
-        assert_eq!(names(r.order(&chain, now)), ["VISIONOS", "IOS_PRODUCER", "ANDROID_VR"]);
+        assert_eq!(names(r.order(&chain, now)), ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
         r.success("ANDROID_VR");
         assert_eq!(names(r.order(&chain, now)), ["ANDROID_VR", "VISIONOS", "IOS_PRODUCER"]);
         r.penalize("ANDROID_VR", Duration::from_secs(60), now);

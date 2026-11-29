@@ -222,8 +222,14 @@ impl InnerTube {
 
     /// Richiesta al client di YouTube Music (WEB_REMIX) con i campi di `extra` nel corpo.
     pub fn music(&self, endpoint: &str, extra: Value) -> Result<Value, ItError> {
+        self.music_as(endpoint, extra, None)
+    }
+
+    /// Come [`music`], rimandando il visitorData di una risposta precedente: le pagine successive
+    /// di una playlist senza di esso tornano uguali alla prima.
+    pub fn music_as(&self, endpoint: &str, extra: Value, visitor: Option<&str>) -> Result<Value, ItError> {
         let c = self.config.current().music.clone();
-        let mut body = json!({"context": {"client": self.client_fields(&c, None)}});
+        let mut body = json!({"context": {"client": self.client_fields(&c, visitor)}});
         if let (Some(b), Value::Object(e)) = (body.as_object_mut(), extra) {
             b.extend(e);
         }

@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::model::{self, B, C, Ic};
 use super::pages::{self, minutes_label, num, playlist_url, album_url, Act, Origin, PlayAct, SearchResult, Target, TrackAct};
 use super::{
-    apply_theme, friendly, spawn, with_app, App, ArtistView, BlockKind as K, Card, DialogState, Load, LocalView, MenuState, Page, SearchState, StoryCard, StoryState,
+    friendly, spawn, with_app, App, ArtistView, BlockKind as K, Card, DialogState, Load, LocalView, MenuState, Page, SearchState, StoryCard, StoryState,
 };
 use crate::audio::Cmd;
 use crate::backup;
@@ -50,6 +50,8 @@ pub enum MenuAction {
     Delete(String),
     Download(Track),
     DeleteDownload(Track),
+    /// Timer di spegnimento: minuti (0 = fine del brano, None = disattiva).
+    Sleep(Option<u64>),
 }
 
 pub enum Dialog {
@@ -62,6 +64,12 @@ pub enum Dialog {
     Tags { tracks: Vec<Track> },
     Links { track: Track, load: Load<SongLinks> },
     Skipped { uid: String },
+    /// PIN di Connect in attesa del telefono.
+    Pair,
+    /// Dove suona la musica: questo PC o un telefono collegato (connect.rs).
+    Devices,
+    /// "Aggiungi a questa playlist": ricerca con un "+" per brano (suggest.rs).
+    AddTracks(super::suggest::AddTracks),
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -81,7 +89,7 @@ fn card(title: &str) -> C {
 }
 
 impl App {
-    fn top_local(&mut self) -> Option<&mut LocalView> {
+    pub(crate) fn top_local(&mut self) -> Option<&mut LocalView> {
         match self.stack.last_mut() {
             Some((Page::Local(v), _)) => Some(v),
             _ => None,
@@ -110,6 +118,8 @@ impl App {
             "page" => self.page.act(block),
             "fixed" => self.fixed.act(block),
             "dialog" => self.dialog_list.act(block),
+            "upnext" => self.upnext_list.act(block),
+            "links" => self.links_list.act(block),
             "queue" => self.queue_list.act(block),
             _ => Act::None,
         }
@@ -161,6 +171,39 @@ impl App {
         self.open_menu(items, x, y);
     }
 
+    /// Menu del player: ⋮ ("more"), download già fatto ("download") e timer ("sleep").
+    pub fn open_player_menu(&mut self, which: &str, x: f32, y: f32) {
+        let Some(t) = self.now.current_track().cloned() else { return };
+        let items = match which {
+            "more" => {
+                let mut v = Vec::new();
+                if crate::store::is_downloading(&t.id) {
+                    // "Download in corso…" su Android è una voce spenta: qui semplicemente non c'è.
+                } else if crate::store::is_offline(&t.id) {
+                    v.push(MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(t.clone()) });
+                } else {
+                    v.push(MenuItem { label: "Scarica offline".into(), action: MenuAction::Download(t.clone()) });
+                }
+                v.push(MenuItem { label: "Aggiungi a playlist".into(), action: MenuAction::AddTo(t.clone()) });
+                v.push(MenuItem { label: "Modifica tag".into(), action: MenuAction::Tags(t.clone()) });
+                v.push(MenuItem { label: "Vai all'artista o all'album".into(), action: MenuAction::Links(t) });
+                v
+            }
+            // Brano già offline: il tocco sul download chiede prima di eliminarlo.
+            "download" => vec![MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(t) }],
+            "sleep" => {
+                let mut v: Vec<MenuItem> = super::sleep::PRESETS.iter().map(|&m| MenuItem { label: super::sleep::preset_label(m), action: MenuAction::Sleep(Some(m)) }).collect();
+                v.push(MenuItem { label: "Fine del brano".into(), action: MenuAction::Sleep(Some(0)) });
+                if self.now.sleep.active() {
+                    v.push(MenuItem { label: "Disattiva timer".into(), action: MenuAction::Sleep(None) });
+                }
+                v
+            }
+            _ => return,
+        };
+        self.open_menu(items, x, y);
+    }
+
     pub fn menu_picked(&mut self, i: usize) {
         let items = std::mem::take(&mut self.menu);
         self.ui.global::<MenuState>().set_open(false);
@@ -180,6 +223,19 @@ impl App {
             MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
             MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
             MenuAction::Download(t) => self.download_tracks(vec![t]),
+            MenuAction::Sleep(m) => {
+                use super::sleep::{preset_label, Sleep};
+                self.now.sleep = match m {
+                    None => Sleep::Off,
+                    Some(0) => Sleep::EndOfTrack(self.now.current_id.clone()),
+                    Some(m) => Sleep::minutes(m, std::time::Instant::now()),
+                };
+                self.toast(match m {
+                    None => "Timer disattivato".to_string(),
+                    Some(0) => "La musica va in pausa alla fine del brano".to_string(),
+                    Some(m) => format!("La musica va in pausa tra {}", preset_label(m)),
+                });
+            }
             MenuAction::DeleteDownload(t) => {
                 if crate::store::delete_offline(&t.id) {
                     diag::log(format!("Offline: {} eliminato", t.id));
@@ -265,6 +321,7 @@ impl App {
                 _ => self.run_act((*inner).clone(), kind, sub, list, block),
             },
             Act::Search(text) => self.search_for(&text),
+            Act::Add(t) => self.add_act(&t, list == "dialog"),
         }
     }
 
@@ -274,10 +331,14 @@ impl App {
             Target::Artist { id, name } => Page::Artist(ArtistView { id, name, load: Load::Loading, all: None, show_all: false, singles: false }),
             Target::Album { id, title } => Page::Album { id, title, load: Load::Loading },
             Target::YtList { id, title } => Page::YtList { id, title, load: Load::Loading },
-            Target::Local(uid) => Page::Local(LocalView { uid, searching: false, query: String::new(), filter: TagFilter::default(), tags_open: false, selection: None, edit: false, undo: None, meta: None }),
+            Target::Local(uid) => {
+                self.sync_yt_playlists(Some(&uid), crate::ytsync::ON_OPEN_MIN);
+                Page::Local(LocalView { uid, searching: false, query: String::new(), filter: TagFilter::default(), tags_open: false, selection: None, edit: false, undo: None, meta: None, suggest: None, round: 0 })
+            }
             Target::Disco { title, rf } => Page::Disco { title, rf, load: Load::Loading },
             Target::Stats => Page::Stats { period: Period::Week, offset: 0 },
             Target::Settings(s) => Page::Settings(s),
+            Target::Category { key, title } => Page::Category { key, title },
         };
         self.open(page);
     }
@@ -378,10 +439,16 @@ impl App {
     }
 
     /// Azioni con nome: dipendono dalla pagina aperta.
-    fn key(&mut self, k: &str, kind: &str, sub: i32, _block: usize) {
+    fn key(&mut self, k: &str, kind: &str, sub: i32, block: usize) {
         let j = sub.max(0) as usize;
         match (k, kind) {
             ("retry", _) => self.retry_top(),
+            ("home-filter", "pill") => {
+                // Toccare di nuovo il filtro attivo torna a "Tutto" (come Android).
+                let f = j.min(2) as u8;
+                self.home_filter = if self.home_filter == f && f != 0 { 0 } else { f };
+                self.render();
+            }
             ("welcome", "button") => {
                 if j == 0 {
                     self.set_tab(1);
@@ -408,8 +475,16 @@ impl App {
                 1 => self.open_import(),
                 _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new() }),
             },
+            ("library-pinned", _) => {
+                self.libv.section = j.clamp(1, 2);
+                self.libv.filter = TagFilter::default();
+                self.libv.tags_open = false;
+                self.render_scrolled_top();
+            }
             ("library-section", "chip") => {
-                self.libv.section = j.min(3);
+                // Toccare di nuovo la sezione aperta torna a Playlist (come Android).
+                let s = j.min(3);
+                self.libv.section = if self.libv.section == s && s != 0 { 0 } else { s };
                 self.libv.filter = TagFilter::default();
                 self.libv.tags_open = false;
                 self.render_scrolled_top();
@@ -428,12 +503,15 @@ impl App {
             ("collection", _) => self.collection_act(kind),
             ("sort", _) => {}
             ("selection-bar", "button") => self.selection_act(j),
+            ("edit-bar", "button") if j == 0 => self.open_add_tracks(),
             ("edit-bar", "button") => {
                 if let Some(v) = self.top_local() {
                     v.edit = false;
                 }
                 self.render();
             }
+            ("suggested", "more") => self.refresh_suggested(),
+            ("player-link", _) => self.player_link(kind, block),
             ("undo-bar", "button") => {
                 if let Some(v) = self.top_local() {
                     if let Some((uid, removed)) = v.undo.take() {
@@ -475,12 +553,13 @@ impl App {
                 }
             }
             ("stats-reset", "button") => self.open_dialog(Dialog::ResetStats),
+            ("connect-on", _) | ("connect-off", _) | ("connect-pair", "button") | ("connect-remove", "button") => self.connect_key(k, j),
+            ("dev-pc", _) | ("dev-phone", _) | ("dev-settings", _) => self.device_key(k, block),
             ("cache", "button") => {
                 let cur = crate::store::limit_mb();
                 match j {
                     0 | 1 => {
-                        let mb = if j == 0 { cur.saturating_sub(crate::store::STEP_MB) } else { cur + crate::store::STEP_MB };
-                        let mb = crate::store::clamp_mb(mb as i64);
+                        let mb = crate::store::step_mb(cur, j == 1);
                         if mb != cur {
                             crate::store::set_limit_mb(mb);
                             self.settings.cache_limit_mb = mb;
@@ -505,10 +584,10 @@ impl App {
                 self.render();
             }
             ("theme", "color") => {
-                if let Some((key, name, _, _)) = theme::THEMES.get(j) {
+                if let Some((key, name, _, _)) = theme::app_choices().get(j).map(|&i| theme::THEMES[i]) {
                     self.settings.theme = key.to_string();
                     self.save_settings();
-                    apply_theme(&self.ui, key);
+                    self.apply_theme_now();
                     self.toast(format!("Colore: {name}"));
                     self.render();
                 }
@@ -675,7 +754,7 @@ impl App {
         let Some(v) = self.top_local() else { return };
         let uid = v.uid.clone();
         let sel = v.selection.clone().unwrap_or_default();
-        let lv = LocalView { uid: uid.clone(), searching: v.searching, query: v.query.clone(), filter: v.filter.clone(), tags_open: false, selection: None, edit: false, undo: None, meta: None };
+        let lv = LocalView { uid: uid.clone(), searching: v.searching, query: v.query.clone(), filter: v.filter.clone(), tags_open: false, selection: None, edit: false, undo: None, meta: None, suggest: None, round: 0 };
         let (visible, _) = self.local_visible(&lv);
         let chosen: Vec<Track> = visible.iter().filter(|t| sel.contains(&t.id)).cloned().collect();
         match j {
@@ -878,8 +957,10 @@ impl App {
         match top {
             Page::Local(v) => {
                 let uid = v.uid.clone();
-                if kind == "skipped" {
-                    self.open_dialog(Dialog::Skipped { uid });
+                match kind {
+                    "skipped" => self.open_dialog(Dialog::Skipped { uid }),
+                    "add" => self.open_add_tracks(),
+                    _ => {}
                 }
             }
             Page::Album { id, load: Load::Ready(p), .. } => {
@@ -910,7 +991,7 @@ impl App {
         }
     }
 
-    fn save_collection(&mut self, name: &str, source: &str, url: &str, tracks: &[Track]) {
+    pub(crate) fn save_collection(&mut self, name: &str, source: &str, url: &str, tracks: &[Track]) {
         if let Some(uid) = self.saved_uid(url) {
             self.toast("Già nella libreria");
             self.open_target(Target::Local(uid));
@@ -989,6 +1070,17 @@ impl App {
         if self.tab == 1 && self.stack.is_empty() {
             self.search.query = text;
             self.request_suggestions();
+        }
+    }
+
+    /// Campo di Cerca attivo o no: a campo vuoto cambia tra ricerche recenti e Sfoglia tutto.
+    pub fn field_focus_changed(&mut self, focused: bool) {
+        if self.tab != 1 || !self.stack.is_empty() || self.search.focused == focused {
+            return;
+        }
+        self.search.focused = focused;
+        if self.search.query.trim().is_empty() && !self.search.recents.is_empty() {
+            self.render();
         }
     }
 
@@ -1221,6 +1313,9 @@ impl App {
         if let Some(Dialog::Import { cancel, .. }) = &self.dialog {
             cancel.store(true, Ordering::Relaxed);
         }
+        if matches!(self.dialog, Some(Dialog::Pair)) {
+            self.cancel_pairing_if_open();
+        }
         self.dialog = None;
         self.dialog_list.clear();
         self.ui.global::<DialogState>().set_open(false);
@@ -1228,7 +1323,7 @@ impl App {
     }
 
     /// Riempie la finestra dallo stato (`self.dialog`).
-    fn show_dialog(&mut self) {
+    pub(crate) fn show_dialog(&mut self) {
         let Some(d) = &self.dialog else { return };
         let ds = self.ui.global::<DialogState>();
         let mut blocks: Vec<B> = Vec::new();
@@ -1281,7 +1376,7 @@ impl App {
                 }
                 (0, title, body, true, "Nuovo tag (es. corsa chill)", "Fatto", false, "")
             }
-            Dialog::Links { load, .. } => {
+            Dialog::Links { load, track } => {
                 match load {
                     Load::Loading => {
                         blocks.push(B::titled(K::Loading, ""));
@@ -1297,7 +1392,7 @@ impl App {
                             acts.push(Act::Open(Target::Artist { id: a.id.clone(), name: a.name.clone() }));
                         }
                         if let Some(al) = &l.album {
-                            blocks.push(B { kind: K::Browse, title: al.title.clone(), subtitle: if al.subtitle.is_empty() { "Album".into() } else { al.subtitle.clone() }, cover: al.thumb.clone(), ..Default::default() });
+                            blocks.push(B { kind: K::Browse, title: al.title.clone(), subtitle: if al.subtitle.is_empty() { "Album".into() } else { al.subtitle.clone() }, cover: if al.thumb.is_empty() { track.thumbnail.clone() } else { al.thumb.clone() }, ..Default::default() });
                             acts.push(Act::Open(Target::Album { id: al.id.clone(), title: al.title.clone() }));
                         }
                         if blocks.is_empty() {
@@ -1307,6 +1402,18 @@ impl App {
                     }
                 }
                 (2, "Vai all'artista o all'album".into(), String::new(), false, "", "", false, "Chiudi")
+            }
+            Dialog::Pair => {
+                let (title, body) = self.pair_dialog_text();
+                (0, title, body, false, "", "", false, "Annulla")
+            }
+            Dialog::Devices => {
+                self.devices_blocks(&mut blocks, &mut acts);
+                (2, "Dove ascolti".into(), String::new(), false, "", "", false, "Chiudi")
+            }
+            Dialog::AddTracks(a) => {
+                let title = self.add_tracks_blocks(a, &ds.get_text(), &mut blocks, &mut acts);
+                (1, title, String::new(), true, "Cerca brani", "Fine", false, "")
             }
             Dialog::Skipped { uid } => {
                 let rows = self.lib.skipped(uid);
@@ -1337,12 +1444,16 @@ impl App {
 
     /// Lavoro di rete che parte con la finestra (link del brano).
     fn load_dialog(&mut self) {
+        self.load_add_tracks();
         let Some(Dialog::Links { track, load: Load::Loading }) = &self.dialog else { return };
-        let id = track.id.clone();
-        let id2 = id.clone();
+        let t = track.clone();
+        let id2 = t.id.clone();
         spawn(
             &self.net,
-            move |n| n.yt().song_links(&id).map_err(|e| e.to_string()),
+            move |n| {
+                let swapped = n.ex.swap_known(&t.id).flatten().map(|s| s.id);
+                n.yt().song_links_full(&t, swapped).map_err(|e| e.to_string())
+            },
             move |app, r| {
                 if let Some(Dialog::Links { track, load }) = &mut app.dialog {
                     if track.id == id2 {
@@ -1380,6 +1491,10 @@ impl App {
     }
 
     pub fn dialog_edited(&mut self, text: String) {
+        if matches!(self.dialog, Some(Dialog::AddTracks(_))) {
+            self.add_tracks_edited(&text);
+            return;
+        }
         let ds = self.ui.global::<DialogState>();
         ds.set_error(SharedString::new());
         if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. })) {
@@ -1388,6 +1503,10 @@ impl App {
     }
 
     pub fn dialog_accepted(&mut self, text: String) {
+        // Invio nella ricerca dei brani: si cerca già mentre si scrive, la finestra resta aperta.
+        if matches!(self.dialog, Some(Dialog::AddTracks(_))) {
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::Tags { .. })) {
             self.submit_tags(&text);
             return;
@@ -1496,6 +1615,13 @@ impl App {
                     match r {
                         Ok(res) => {
                             let uid = app.lib.create_playlist(&res.name, res.source, Some(&res.url), &res.tracks);
+                            if res.source == "youtube" {
+                                // Base dell'aggiornamento automatico: l'elenco appena letto.
+                                let p = crate::ytsync::path();
+                                let mut bases = crate::ytsync::Bases::load(&p);
+                                bases.remember(&uid, res.tracks.iter().map(|t| t.id.clone()).collect(), crate::timeutil::now_ms());
+                                bases.save(&p);
+                            }
                             if !res.skipped.is_empty() {
                                 app.lib.set_skipped(&uid, res.skipped.clone());
                             }
@@ -1525,6 +1651,86 @@ impl App {
                 })
             });
         });
+    }
+
+    // ------------------------------------------------------------------ playlist YouTube aggiornate
+
+    /// Rilegge da YouTube le playlist importate (tutte o solo `only`) la cui ultima lettura ha
+    /// più di `min`, in un thread; poi applica l'unione a tre vie (ytsync.rs) sul thread della UI.
+    pub(crate) fn sync_yt_playlists(&mut self, only: Option<&str>, min: std::time::Duration) {
+        use crate::ytsync;
+        if ytsync::RUNNING.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let bases = ytsync::Bases::load(&ytsync::path());
+        let now = crate::timeutil::now_ms();
+        let due: Vec<(String, String, String)> = self
+            .lib
+            .playlists()
+            .into_iter()
+            .filter(|p| p.source == "youtube" && only.is_none_or(|u| u == p.uid))
+            .filter_map(|p| {
+                let url = self.lib.playlist(&p.uid)?.source_url.clone()?;
+                let list = importer::youtube_list_id(&url)?;
+                (ytsync::is_followable(&list) && bases.due(&p.uid, now, min)).then_some((p.uid, url, p.name))
+            })
+            .collect();
+        if due.is_empty() {
+            ytsync::RUNNING.store(false, Ordering::SeqCst);
+            return;
+        }
+        let net = self.net.clone();
+        std::thread::spawn(move || {
+            let never = AtomicBool::new(false);
+            let mut got: Vec<(String, String, Vec<Track>)> = Vec::new();
+            for (uid, url, name) in due {
+                match importer::import(&net.ex.it, &url, &never, |_| {}) {
+                    Ok(r) if !r.tracks.is_empty() => got.push((uid, name, r.tracks)),
+                    Ok(_) => {}
+                    Err(e) => diag::log(format!("Playlist \"{name}\": aggiornamento da YouTube non riuscito ({e})")),
+                }
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| {
+                    app.apply_yt_sync(got);
+                    crate::ytsync::RUNNING.store(false, Ordering::SeqCst);
+                })
+            });
+        });
+    }
+
+    fn apply_yt_sync(&mut self, got: Vec<(String, String, Vec<Track>)>) {
+        use crate::ytsync;
+        let path = ytsync::path();
+        let mut bases = ytsync::Bases::load(&path);
+        let mut changed: Vec<String> = Vec::new();
+        for (uid, name, remote) in got {
+            // Cancellata mentre si leggeva: niente da fare.
+            let Some(local) = self.lib.playlist(&uid).map(|p| p.track_ids.clone()) else { continue };
+            let remote_ids: Vec<String> = remote.iter().map(|t| t.id.clone()).collect();
+            let plan = ytsync::plan(bases.lists.get(&uid).map(|e| e.ids.as_slice()), &remote_ids, &local);
+            if !plan.is_empty() {
+                let add: Vec<Track> = plan.add.iter().filter_map(|id| remote.iter().find(|t| &t.id == id).cloned()).collect();
+                if !add.is_empty() {
+                    self.lib.add_to_playlist(&uid, &add);
+                }
+                if !plan.remove.is_empty() {
+                    self.lib.remove_from_playlist(&uid, &plan.remove);
+                }
+                diag::log(format!("Playlist \"{name}\" aggiornata da YouTube: +{} −{}", plan.add.len(), plan.remove.len()));
+                changed.push(name);
+            }
+            bases.remember(&uid, remote_ids, crate::timeutil::now_ms());
+        }
+        bases.save(&path);
+        match changed.as_slice() {
+            [] => {}
+            [one] => self.toast(format!("Playlist \"{one}\" aggiornata da YouTube")),
+            many => self.toast(format!("{} playlist aggiornate da YouTube", many.len())),
+        }
+        if !changed.is_empty() {
+            self.render();
+        }
     }
 
     // ------------------------------------------------------------------ backup
@@ -1586,7 +1792,7 @@ impl App {
     pub fn open_story(&mut self, period: Period, offset: i32) {
         let range = stats::range(period, offset, timeutil::today());
         let s = stats::summary(self.lib.plays(), &range, 5);
-        let p = theme::palette(&self.settings.theme);
+        let p = self.palette();
         let (c1, c2) = (model::rgb(Some(p.story[0])), model::rgb(Some(p.story[1])));
         let (k1, k2) = (model::rgb(Some(p.cta[1])), model::rgb(Some(p.cta[0])));
         let icons = self.ui.global::<super::Icons>();

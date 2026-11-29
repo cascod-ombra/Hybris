@@ -16,13 +16,22 @@ pub struct Settings {
     pub theme: String,
     /// Volume 0..1, ricordato tra un avvio e l'altro.
     pub volume: f32,
-    /// Spazio massimo della cache audio su disco, 100–2000 MB a passi di 100 (come su Android).
+    /// Spazio massimo della cache audio su disco, 0–2048 MB (0 = solo RAM), uno di store::STOPS_MB.
     pub cache_limit_mb: u64,
+    /// Tema Adattivo già messo una volta (0.03): poi resta la scelta di chi usa l'app. Manca nei
+    /// file delle versioni prima → false (non il true di un'installazione nuova).
+    #[serde(default)]
+    pub adattivo_once: bool,
+    /// Ultimo accento del tema Adattivo (0xRRGGBB, 0 = nessuno): all'avvio l'app parte già col
+    /// colore del brano, senza passare dal Verde mentre il brano si ricarica.
+    pub last_accent: u32,
+    /// Pannello In riproduzione a destra (finestra larga): aperto finché non lo chiudi.
+    pub side_panel: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "emerald".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true }
     }
 }
 
@@ -44,7 +53,14 @@ impl Settings {
     }
 
     pub fn load_from(p: &Path) -> Settings {
-        std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+        let Some(mut s) = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()) else { return Settings::default() };
+        // Come Android 1.21: colore Adattivo per tutti, una volta sola.
+        if !s.adattivo_once {
+            s.adattivo_once = true;
+            s.theme = "adattivo".into();
+            let _ = s.save_to(p);
+        }
+        s
     }
 
     /// Scrittura atomica: prima un file temporaneo, poi la sostituzione.
@@ -73,6 +89,13 @@ mod tests {
         assert_eq!(Settings::load_from(&p).quality(), AudioQuality::High);
         std::fs::write(&p, r#"{"audioQuality":"ULTRA"}"#).unwrap();
         assert_eq!(Settings::load_from(&p).quality(), AudioQuality::High);
+        // Chi aveva un altro colore passa ad Adattivo una volta sola, poi la scelta resta.
+        std::fs::write(&p, r#"{"theme":"indigo"}"#).unwrap();
+        assert_eq!(Settings::load_from(&p).theme, "adattivo");
+        let mut s = Settings::load_from(&p);
+        s.theme = "cyan".into();
+        s.save_to(&p).unwrap();
+        assert_eq!(Settings::load_from(&p).theme, "cyan");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

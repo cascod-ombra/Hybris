@@ -46,6 +46,8 @@ pub struct VideoInfo {
     pub title: String,
     pub author: String,
     pub length_sec: u64,
+    /// Copertina più grande data dal player (quadrata per i brani, fotogramma per i video).
+    pub thumb: Option<String>,
 }
 
 impl VideoInfo {
@@ -63,7 +65,40 @@ pub fn parse_info(v: &Value) -> Option<VideoInfo> {
         title: s("title"),
         author: s("author"),
         length_sec: s("lengthSeconds").parse().unwrap_or(0),
+        thumb: d
+            .pointer("/thumbnail/thumbnails")
+            .and_then(Value::as_array)
+            .and_then(|a| a.last())
+            .and_then(|t| t.get("url"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
+}
+
+/// Nome del canale senza "VEVO", "- Topic", "Official", "Music", "TV" in fondo:
+/// "Sfera Ebbasta VEVO" → "Sfera Ebbasta", "Marracash - Topic" → "Marracash".
+pub fn clean_author(author: &str) -> String {
+    let re = regex_lite::Regex::new(r"(?i)\s*(?:-\s*topic|vevo|official|officiel|ufficiale|music|tv)\s*$").unwrap();
+    let mut a = author.trim().to_string();
+    loop {
+        let next = re.replace(&a, "").trim().to_string();
+        if next == a || next.is_empty() {
+            return a;
+        }
+        a = next;
+    }
+}
+
+/// Copertine quadrate di YouTube Music (brani) contro i fotogrammi dei video (i.ytimg.com).
+pub fn is_song_cover(url: &str) -> bool {
+    url.contains("googleusercontent.com") || url.contains("ggpht.com")
+}
+
+/// Aspetto del brano `video_id` stesso: la sua copertina quadrata al posto del fotogramma.
+fn self_look(video_id: &str, v: &VideoInfo, thumb: &str) -> Track {
+    let size = regex_lite::Regex::new(r"=w(\d+)-h(\d+)[^/]*$").unwrap();
+    let small = if size.is_match(thumb) { size.replace(thumb, "=w226-h226-l90-rj").to_string() } else { thumb.to_string() };
+    Track { id: video_id.into(), title: v.title.clone(), artists: v.author.clone(), thumbnail: small, ..Default::default() }
 }
 
 /// Minuscole senza accenti, solo lettere e cifre di ogni alfabeto (i titoli in cirillico o thai
@@ -160,7 +195,7 @@ pub fn top_song<'a>(top: &Track, songs: &'a [Track]) -> Option<&'a Track> {
     if songs.iter().any(|s| s.id == top.id) {
         return None;
     }
-    let info = VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: top.title.clone(), author: top.artists.clone(), length_sec: top.duration_sec() };
+    let info = VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: top.title.clone(), author: top.artists.clone(), length_sec: top.duration_sec(), thumb: None };
     pick_song(&info, songs, &top.id)
 }
 
@@ -198,33 +233,65 @@ impl SongSwap {
             }
         };
         let Some(info) = info else { return None };
+        if !info.is_video() {
+            if let Some(t) = info.thumb.as_deref().filter(|t| is_song_cover(t)) {
+                // Già un brano: copertina quadrata al posto del fotogramma 480x360 di i.ytimg.com
+                // che hanno libreria e playlist importate.
+                LOOKS.lock().unwrap().push((video_id.to_string(), self_look(video_id, &info, t)));
+            }
+        }
         let swap = if info.is_video() {
-            let query = format!("{} {}", clean_title(&info.title, &info.author), info.author);
-            match (YtMusic { it }).search_songs(&query, 10) {
-                Ok(cands) => match pick_song(&info, &cands, video_id) {
-                    Some(t) => {
-                        diag::log(format!(
-                            "{video_id} è un video ({}, {} s): uso il brano {} \"{}\" di {} ({})",
-                            info.kind, info.length_sec, t.id, t.title, t.artists, t.duration
-                        ));
-                        Some(t.clone())
+            // Più tentativi (come Android 1.24): titolo pulito con chi ha caricato il video, poi col
+            // nome dell'artista senza "VEVO"/"Official"/"- Topic", poi senza feat, poi il titolo da solo.
+            let clean = clean_title(&info.title, &info.author);
+            let author = clean_author(&info.author);
+            let mut queries: Vec<String> = Vec::new();
+            for q in [format!("{clean} {}", info.author), format!("{clean} {author}"), format!("{} {author}", strip_feat(&clean)), clean.clone()] {
+                let q = q.trim().to_string();
+                if !q.is_empty() && !queries.contains(&q) {
+                    queries.push(q);
+                }
+            }
+            let mut first: Vec<Track> = Vec::new();
+            let mut found: Option<Track> = None;
+            for (n, q) in queries.iter().enumerate() {
+                let cands = match (YtMusic { it }).search_songs(q, 10) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        diag::log(format!("Ricerca del brano per {video_id} non riuscita: {e}"));
+                        if n == 0 {
+                            return None;
+                        }
+                        break;
                     }
-                    None => {
-                        let seen: Vec<String> = cands.iter().take(3).map(|t| format!("\"{}\" di {} ({})", t.title, t.artists, t.duration)).collect();
-                        diag::log(format!(
-                            "{video_id} è un video ({}, {} s) ma tra i brani non c'è \"{}\" di {}: tengo il video (primi brani: {})",
-                            info.kind,
-                            info.length_sec,
-                            info.title,
-                            info.author,
-                            seen.join("; ")
-                        ));
-                        None
-                    }
-                },
-                Err(e) => {
-                    diag::log(format!("Ricerca del brano per {video_id} non riuscita: {e}"));
-                    return None;
+                };
+                found = pick_song(&info, &cands, video_id).cloned();
+                if first.is_empty() {
+                    first = cands;
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            match found {
+                Some(t) => {
+                    diag::log(format!(
+                        "{video_id} è un video ({}, {} s): uso il brano {} \"{}\" di {} ({})",
+                        info.kind, info.length_sec, t.id, t.title, t.artists, t.duration
+                    ));
+                    Some(t)
+                }
+                None => {
+                    let seen: Vec<String> = first.iter().take(3).map(|t| format!("\"{}\" di {} ({})", t.title, t.artists, t.duration)).collect();
+                    diag::log(format!(
+                        "{video_id} è un video ({}, {} s) ma tra i brani non c'è \"{}\" di {}: tengo il video (primi brani: {})",
+                        info.kind,
+                        info.length_sec,
+                        info.title,
+                        info.author,
+                        seen.join("; ")
+                    ));
+                    None
                 }
             }
         } else {
@@ -247,7 +314,7 @@ mod tests {
     }
 
     fn omv(title: &str, author: &str, len: u64) -> VideoInfo {
-        VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: title.into(), author: author.into(), length_sec: len }
+        VideoInfo { kind: "MUSIC_VIDEO_TYPE_OMV".into(), title: title.into(), author: author.into(), length_sec: len, thumb: None }
     }
 
     #[test]
@@ -275,6 +342,28 @@ mod tests {
         assert_eq!(pick_song(&omv("Patient Zero", "Olivia Rodrigo", 312), &cands[..1], "omv"), None);
         // Il remix rallentato non è il brano anche se è l'unico risultato.
         assert_eq!(pick_song(&v, &cands[1..2], "omv"), None);
+    }
+
+    #[test]
+    fn clean_author_drops_channel_suffixes() {
+        assert_eq!(clean_author("Sfera Ebbasta VEVO"), "Sfera Ebbasta");
+        assert_eq!(clean_author("Marracash - Topic"), "Marracash");
+        assert_eq!(clean_author("Lazza Official Music"), "Lazza");
+        assert_eq!(clean_author("Music"), "Music");
+        assert_eq!(clean_author("Shiva"), "Shiva");
+    }
+
+    #[test]
+    fn song_covers_are_recognised_and_resized() {
+        assert!(is_song_cover("https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"));
+        assert!(!is_song_cover("https://i.ytimg.com/vi/x/hqdefault.jpg"));
+        let v = VideoInfo { kind: "MUSIC_VIDEO_TYPE_ATV".into(), title: "T".into(), author: "A".into(), length_sec: 200, thumb: None };
+        let t = self_look("id1", &v, "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj");
+        assert_eq!(t.thumbnail, "https://lh3.googleusercontent.com/abc=w226-h226-l90-rj");
+        assert!(t.duration.is_empty());
+        let info = parse_info(&serde_json::json!({"videoDetails": {"musicVideoType": "MUSIC_VIDEO_TYPE_ATV", "title": "T", "author": "A", "lengthSeconds": "200",
+            "thumbnail": {"thumbnails": [{"url": "small"}, {"url": "https://lh3.googleusercontent.com/big=w544-h544"}]}}})).unwrap();
+        assert_eq!(info.thumb.as_deref(), Some("https://lh3.googleusercontent.com/big=w544-h544"));
     }
 
     #[test]

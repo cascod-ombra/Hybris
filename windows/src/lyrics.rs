@@ -21,8 +21,14 @@ pub enum LyricsResult {
     NotFound,
 }
 
-/// Un testo non trovato si richiede di nuovo dopo 3 giorni (magari è stato aggiunto).
-pub const RETRY_NOT_FOUND_MS: i64 = 3 * 24 * 60 * 60 * 1000;
+/// Un testo non trovato si richiede di nuovo dopo 6 ore: magari nel frattempo è stato caricato
+/// (Android 1.24), così arriva senza aggiornare l'app.
+pub const RETRY_NOT_FOUND_MS: i64 = 6 * 60 * 60 * 1000;
+/// Un testo trovato solo senza tempi si ricontrolla dopo un giorno, per quello sincronizzato.
+pub const RECHECK_PLAIN_MS: i64 = 24 * 60 * 60 * 1000;
+/// 28/11/2026 15:00: da qui la ricerca toglie "(con X)", prova il primo artista e ignora gli
+/// accenti; un "non trovato" salvato prima si riprova subito (come Android 1.22).
+pub const MATCHING_REVISED_AT: i64 = 1_795_874_400_000;
 /// Oltre questa differenza di durata è un'altra versione (live, remix) e il tempo non torna.
 pub const MAX_DURATION_DIFF_SEC: f64 = 3.0;
 pub const MAX_OFFSET_MS: i64 = 60_000;
@@ -87,7 +93,9 @@ pub fn clean_title(title: &str) -> String {
     let bracket = regex_lite::Regex::new(r"\s*[(\[][^)\]]*[)\]]").expect("regex");
     let t = bracket.replace_all(title, |c: &regex_lite::Captures| {
         let inner = c[0].to_lowercase();
-        if NOISE.iter().any(|n| inner.contains(n)) { String::new() } else { c[0].to_string() }
+        // "(con X)" è il "feat." di YouTube Music in italiano.
+        let con = inner.trim_start().trim_start_matches(['(', '[']).trim_start().starts_with("con ");
+        if con || NOISE.iter().any(|n| inner.contains(n)) { String::new() } else { c[0].to_string() }
     });
     let feat = regex_lite::Regex::new(r"(?i)\s+(feat\.|ft\.|featuring)\s+.*$").expect("regex");
     let t = feat.replace(&t, "");
@@ -112,8 +120,34 @@ fn squash(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Minuscole, senza accenti né simboli: "Ultra Naté" e "Ultra Nate" sono lo stesso artista.
 fn normalize(s: &str) -> String {
-    s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+    crate::sort::fold(&s.to_lowercase()).chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Solo il primo artista: YouTube Music scrive "Elmatadormc7 e Nuova Scena", LRCLIB "Elmatadormc7".
+pub fn lead_artist(artist: &str) -> String {
+    let join = regex_lite::Regex::new(r"(?i)\s+(?:e|&|x|con|feat\.?|ft\.)\s+|,\s*").expect("regex");
+    let first = join.split(artist).next().unwrap_or("").trim().to_string();
+    if first.is_empty() { artist.trim().to_string() } else { first }
+}
+
+/// Testo di un'altra versione dello stesso brano (durata oltre la tolleranza): meglio leggerlo
+/// senza tempi che non avere niente. Stesso artista, la durata più vicina.
+pub fn pick_other_version(results: &[Candidate], artist: &str, duration_sec: i64) -> Option<Candidate> {
+    let wanted = normalize(artist);
+    if wanted.is_empty() {
+        return None;
+    }
+    let dist = |c: &Candidate| if duration_sec > 0 && c.duration_sec > 0.0 { (c.duration_sec - duration_sec as f64).abs() } else { f64::MAX };
+    results
+        .iter()
+        .filter(|c| {
+            let a = normalize(&c.artist);
+            !a.is_empty() && (a.contains(&wanted) || wanted.contains(&a)) && (c.has_synced() || c.has_plain())
+        })
+        .min_by(|a, b| dist(a).total_cmp(&dist(b)))
+        .cloned()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,7 +216,20 @@ pub fn to_result(e: &BLyrics, playing_sec: i64) -> LyricsResult {
 pub fn cached_is_usable(e: &BLyrics, playing_sec: i64, duration_known: bool, now: i64) -> bool {
     let stale = duration_known && is_stale(e.synced.as_deref(), e.duration_sec, playing_sec);
     let found = e.synced.is_some() || e.plain.is_some() || e.instrumental;
-    !stale && (found || now - e.fetched_at < RETRY_NOT_FOUND_MS)
+    let not_found_valid = now - e.fetched_at < RETRY_NOT_FOUND_MS && e.fetched_at >= MATCHING_REVISED_AT;
+    !stale && !needs_plain_recheck(e, now) && (found || not_found_valid)
+}
+
+/// Testo solo senza tempi, salvato da più di un giorno: si ricontrolla, così quando qualcuno
+/// carica su LRCLIB quello sincronizzato arriva senza aggiornare l'app. Senza rete resta quello.
+pub fn needs_plain_recheck(e: &BLyrics, now: i64) -> bool {
+    let plain_only = e.synced.as_deref().is_none_or(|s| s.trim().is_empty()) && !e.instrumental && e.plain.as_deref().is_some_and(|p| !p.trim().is_empty());
+    plain_only && now - e.fetched_at >= RECHECK_PLAIN_MS
+}
+
+/// Se la rete non risponde, il testo salvato si può ancora mostrare (ricontrollo o altra versione).
+pub fn has_fallback(e: &BLyrics) -> bool {
+    e.synced.is_some() || e.plain.as_deref().is_some_and(|p| !p.trim().is_empty()) || e.instrumental
 }
 
 // ------------------------------------------------------------------ Rete
@@ -232,6 +279,15 @@ fn get_exact(http: &ureq::Agent, title: &str, artist: &str, duration_sec: i64) -
     Ok(candidate(&v).filter(|c| c.instrumental || c.synced.is_some() || c.plain.is_some()))
 }
 
+/// Ricerca libera (titolo e artista insieme): trova anche artisti scritti in altro modo.
+fn search_free(http: &ureq::Agent, q: &str) -> Result<Vec<Candidate>, String> {
+    let mut u = url::Url::parse(BASE).expect("url").join("api/search").expect("url");
+    u.query_pairs_mut().append_pair("q", q);
+    let Some(body) = fetch(http, u.as_str())? else { return Ok(Vec::new()) };
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    Ok(v.as_array().map(|a| a.iter().filter_map(candidate).collect()).unwrap_or_default())
+}
+
 fn search(http: &ureq::Agent, title: &str, artist: &str) -> Result<Vec<Candidate>, String> {
     let Some(body) = fetch(http, &api_url("api/search", title, artist, None))? else { return Ok(Vec::new()) };
     let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
@@ -243,29 +299,62 @@ fn search(http: &ureq::Agent, title: &str, artist: &str) -> Result<Vec<Candidate
 pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i64, cached: Option<&BLyrics>) -> Result<BLyrics, String> {
     let main = if track.main_artist.trim().is_empty() { crate::stats::primary_artist(&track.artists) } else { track.main_artist.clone() };
     let artist = clean_artist(&main);
+    let lead = lead_artist(&artist);
     let title = clean_title(&track.title);
-    let bare = bare_title(&track.title);
-    // 1) corrispondenza esatta con la durata; 2) ricerca, preferendo il sincronizzato; 3) titolo senza parentesi.
-    let exact = if duration_sec > 0 { get_exact(http, &title, &artist, duration_sec)? } else { None };
-    let found = match exact.clone().filter(|c| c.has_synced() || c.instrumental) {
-        Some(c) => Some(c),
-        None => {
-            let mut list = search(http, &title, &artist)?;
-            list.extend(exact);
-            match pick(&list, &artist, duration_sec) {
-                Some(c) => Some(c),
-                None if bare != title => pick(&search(http, &bare, &artist)?, &artist, duration_sec),
-                None => None,
-            }
+    let bare = bare_title(&title);
+    // Tutto ciò che LRCLIB ha restituito: serve per il testo di un'altra versione, in fondo.
+    let mut seen: Vec<Candidate> = Vec::new();
+    let mut asked: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // 1) corrispondenza esatta con la durata (artista intero, poi il primo artista);
+    // 2) ricerca, preferendo il sincronizzato; 3) col primo artista ("A e B" → "A");
+    // 4) col titolo senza parentesi; 5) ricerca libera "titolo artista" (come Android 1.22).
+    let mut exact = if duration_sec > 0 { get_exact(http, &title, &artist, duration_sec)? } else { None };
+    if exact.is_none() && duration_sec > 0 && lead != artist {
+        exact = get_exact(http, &title, &lead, duration_sec)?;
+    }
+    seen.extend(exact.clone());
+    let mut found = exact.clone().filter(|c| c.has_synced() || c.instrumental);
+    if found.is_none() {
+        let mut list = search(http, &title, &artist)?;
+        asked.insert(format!("{title}|{artist}"));
+        seen.extend(list.iter().cloned());
+        list.extend(exact);
+        found = pick(&list, &artist, duration_sec);
+    }
+    let mut try_search = |t: &str, a: Option<&str>, seen: &mut Vec<Candidate>| -> Result<Option<Candidate>, String> {
+        if !asked.insert(format!("{t}|{}", a.unwrap_or("<libera>"))) {
+            return Ok(None);
         }
+        let list = match a {
+            Some(a) => search(http, t, a)?,
+            None => search_free(http, t)?,
+        };
+        let r = pick(&list, &artist, duration_sec);
+        seen.extend(list);
+        Ok(r)
     };
+    if found.is_none() {
+        found = try_search(&title, Some(&lead), &mut seen)?;
+    }
+    if found.is_none() && bare != title {
+        found = try_search(&bare, Some(&lead), &mut seen)?;
+    }
+    if found.is_none() {
+        found = try_search(&format!("{bare} {lead}"), None, &mut seen)?;
+    }
+    // Nessuna versione con la durata giusta: il testo di un'altra versione, senza tempi.
+    let other = if found.is_none() { pick_other_version(&seen, &artist, duration_sec) } else { None };
     let synced = found.as_ref().and_then(|c| c.synced.clone()).filter(|s| !s.trim().is_empty());
     let mut entry = BLyrics {
         track_id: track.id.clone(),
-        plain: found.as_ref().and_then(|c| c.plain.clone()).filter(|s| !s.trim().is_empty()),
+        plain: found.as_ref().and_then(|c| c.plain.clone()).filter(|s| !s.trim().is_empty()).or_else(|| {
+            other.as_ref().and_then(|o| {
+                o.plain.clone().filter(|p| !p.trim().is_empty()).or_else(|| o.synced.as_deref().map(|l| parse_lrc(l).into_iter().map(|x| x.text).collect::<Vec<_>>().join("\n")))
+            })
+        }),
         instrumental: found.as_ref().is_some_and(|c| c.instrumental),
         fetched_at: now,
-        duration_sec: found.as_ref().map(|c| c.duration_sec).unwrap_or(0.0),
+        duration_sec: found.as_ref().or(other.as_ref()).map(|c| c.duration_sec).unwrap_or(0.0),
         // Lo spostamento scelto vale solo per lo stesso testo.
         offset_ms: cached.filter(|c| c.synced.is_some() && c.synced == synced).map(|c| c.offset_ms).unwrap_or(0),
         synced,
@@ -274,6 +363,11 @@ pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i6
         if c.synced.is_some() && entry.synced.is_none() && entry.plain.is_none() && !entry.instrumental {
             // Il testo salvato era di un'altra versione e quella giusta non c'è: resta leggibile, senza tempi.
             entry.plain = c.plain.clone().or_else(|| c.synced.as_deref().map(|s| parse_lrc(s).into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n")));
+        }
+        if entry.synced.is_none() && entry.plain.is_none() && !entry.instrumental && c.plain.as_deref().is_some_and(|p| !p.trim().is_empty()) {
+            // Ricontrollo di un testo senza tempi che non ha trovato nulla: si tiene quello di prima.
+            entry.plain = c.plain.clone();
+            entry.duration_sec = c.duration_sec;
         }
     }
     Ok(entry)
@@ -341,13 +435,43 @@ mod tests {
         assert!(is_stale(Some("[00:01]x"), 210.0, 200));
         assert!(!is_stale(Some("[00:01]x"), 202.0, 200));
         assert!(!is_stale(Some("[00:01]x"), 210.0, 0));
-        let mut e = BLyrics { track_id: "a".into(), synced: None, plain: None, instrumental: false, fetched_at: 0, duration_sec: 0.0, offset_ms: 0 };
-        assert!(!cached_is_usable(&e, 200, true, RETRY_NOT_FOUND_MS + 1));
-        assert!(cached_is_usable(&e, 200, true, RETRY_NOT_FOUND_MS - 1));
+        let t0 = MATCHING_REVISED_AT;
+        let mut e = BLyrics { track_id: "a".into(), synced: None, plain: None, instrumental: false, fetched_at: t0, duration_sec: 0.0, offset_ms: 0 };
+        assert!(!cached_is_usable(&e, 200, true, t0 + RETRY_NOT_FOUND_MS + 1));
+        assert!(cached_is_usable(&e, 200, true, t0 + RETRY_NOT_FOUND_MS - 1));
+        // Un "non trovato" di prima della ricerca rivista si riprova subito.
+        e.fetched_at = t0 - 1;
+        assert!(!cached_is_usable(&e, 200, true, t0));
+        e.fetched_at = t0;
         e.synced = Some("[00:01]x".into());
         e.duration_sec = 250.0;
-        assert!(!cached_is_usable(&e, 200, true, 0));
-        assert!(cached_is_usable(&e, 200, false, 0));
+        assert!(!cached_is_usable(&e, 200, true, t0));
+        assert!(cached_is_usable(&e, 200, false, t0));
+    }
+
+    #[test]
+    fn plain_only_is_rechecked_after_a_day() {
+        let t0 = MATCHING_REVISED_AT;
+        let mut e = BLyrics { track_id: "a".into(), synced: None, plain: Some("ciao".into()), instrumental: false, fetched_at: t0, duration_sec: 0.0, offset_ms: 0 };
+        assert!(cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS - 1));
+        assert!(!cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS));
+        assert!(has_fallback(&e));
+        // Con il sincronizzato non serve ricontrollare.
+        e.synced = Some("[00:01]ciao".into());
+        e.duration_sec = 200.0;
+        assert!(cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS * 10));
+    }
+
+    #[test]
+    fn lead_artist_and_other_version() {
+        assert_eq!(lead_artist("Elmatadormc7 e Nuova Scena"), "Elmatadormc7");
+        assert_eq!(lead_artist("Sfera Ebbasta, Shiva"), "Sfera Ebbasta");
+        assert_eq!(lead_artist("Måneskin"), "Måneskin");
+        assert_eq!(clean_title("Tuta Gold (con Mahmood)"), "Tuta Gold");
+        let c = |a: &str, d: f64| Candidate { title: "x".into(), artist: a.into(), duration_sec: d, synced: Some("[00:01]x".into()), plain: None, instrumental: false };
+        let list = vec![c("Altro", 200.0), c("Ultra Naté", 260.0), c("Ultra Nate", 230.0)];
+        assert_eq!(pick(&list, "Ultra Nate", 200), None);
+        assert_eq!(pick_other_version(&list, "Ultra Nate", 200).map(|c| c.duration_sec), Some(230.0));
     }
 
     #[test]

@@ -70,7 +70,7 @@ pub fn is_youtube_playlist(url: &str) -> bool {
     (l.contains("youtube.com") || l.contains("youtu.be")) && l.contains("list=")
 }
 
-fn youtube_list_id(url: &str) -> Option<String> {
+pub(crate) fn youtube_list_id(url: &str) -> Option<String> {
     let fixed = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
     let u = url::Url::parse(&fixed).ok()?;
     u.query_pairs().find(|(k, _)| k == "list").map(|(_, v)| v.to_string()).filter(|v| !v.is_empty())
@@ -233,8 +233,15 @@ fn find_with_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
     }
 }
 
+pub const SPOTIFY_NOT_PUBLIC: &str = "Spotify non mostra questa playlist senza il tuo account: è privata o creata solo per te. In Spotify aprila, tocca ⋯ e scegli \"Rendi pubblica\" (o copiala in una tua playlist pubblica), poi riprova.";
+
 fn parse_next_data(json: &str) -> Result<Parsed, String> {
     let root: Value = serde_json::from_str(json).map_err(|_| "Formato della pagina Spotify cambiato: dati non trovati")?;
+    // Playlist privata o creata solo per l'account (Daily Mix, Discover Weekly): la pagina
+    // risponde 200 ma con status 404 dentro, e non ha l'elenco dei brani.
+    if root.pointer("/props/pageProps/status").and_then(Value::as_i64) == Some(404) {
+        return Err(SPOTIFY_NOT_PUBLIC.into());
+    }
     let entity = root
         .pointer("/props/pageProps/state/data/entity")
         .or_else(|| find_with_key(&root, "trackList"))
@@ -483,6 +490,12 @@ mod tests {
         assert!(best_match(vec![mk("other", "Save Your Tears", "3:20")], &seed).is_none());
         assert_eq!(strip_feat("Mi Gente (feat. Beyoncé) - 2019 Remaster"), "Mi Gente");
         assert_eq!(normalize("Guè, Pequeño!"), "gue pequeno");
+    }
+
+    #[test]
+    fn private_spotify_playlist_explains_how_to_fix() {
+        let j = r#"{"props":{"pageProps":{"status":404,"messages":{}}}}"#;
+        assert_eq!(parse_next_data(j).err().as_deref(), Some(SPOTIFY_NOT_PUBLIC));
     }
 
     #[test]

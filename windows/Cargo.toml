@@ -19,6 +19,16 @@ ureq = { version = "3.5.2", default-features = false, features = ["native-tls", 
 url = "2.5.9"
 # Copertine: decodifica e ridimensionamento (MIT OR Apache-2.0, già usata da Slint).
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["ring", "pem"] }
+num-bigint = "0.5.1"
+sha2 = "0.11.2"
+hmac = "0.13.0"
+getrandom = "0.4.3"
+sha1 = "0.11.0"
+mdns-sd = "0.22.0"
+windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 
 [features]
 console = []

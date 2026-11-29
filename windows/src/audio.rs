@@ -1358,6 +1358,9 @@ fn play_track(
     let (media, dl, opus, length_ms, kbps, client): (Box<dyn MediaSource>, Option<Arc<DlShared>>, bool, u64, i64, String) = if let Some((l, f)) = local {
         let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
         let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
+        // Brano senza durata nei dati (es. da "Ascoltati di recente"): la dice l'intestazione WebM;
+        // senza, la barra resterebbe vuota e non si potrebbe spostare la posizione.
+        let len_ms = if len_ms == 0 && l.opus { webm_head_duration(&l.path).unwrap_or(0) } else { len_ms };
         let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
         (Box::new(f), None, l.opus, len_ms, kbps, if l.offline { "brano offline".into() } else { "cache su disco".into() })
     } else {
@@ -1664,5 +1667,63 @@ impl Drop for ComMta {
         if self.0 {
             unsafe { CoUninitialize() };
         }
+    }
+}
+
+fn webm_head_duration(path: &std::path::Path) -> Option<u64> {
+    let mut head = vec![0u8; 8192];
+    let mut f = std::fs::File::open(path).ok()?;
+    let n = f.read(&mut head).ok()?;
+    webm_duration_ms(&head[..n])
+}
+
+/// Durata (ms) dal Segment Info di un file WebM/Matroska: Duration (0x4489, float in unità di
+/// TimecodeScale, 0x2AD7B1, di norma 1 ms). Si cerca solo dentro l'elemento Info (0x1549A966).
+fn webm_duration_ms(head: &[u8]) -> Option<u64> {
+    let info = head.windows(4).position(|w| w == [0x15, 0x49, 0xA9, 0x66])?;
+    let body = &head[info + 4..head.len().min(info + 4 + 512)];
+    let mut scale = 1_000_000f64;
+    if let Some(p) = body.windows(3).position(|w| w == [0x2A, 0xD7, 0xB1]) {
+        let size = *body.get(p + 3)? as usize;
+        if (0x81..=0x88).contains(&size) {
+            let len = size - 0x80;
+            let v = body.get(p + 4..p + 4 + len)?.iter().fold(0u64, |acc, b| acc << 8 | *b as u64);
+            if v > 0 {
+                scale = v as f64;
+            }
+        }
+    }
+    let p = body.windows(2).position(|w| w == [0x44, 0x89])?;
+    let d = match *body.get(p + 2)? {
+        0x84 => f32::from_be_bytes(body.get(p + 3..p + 7)?.try_into().ok()?) as f64,
+        0x88 => f64::from_be_bytes(body.get(p + 3..p + 11)?.try_into().ok()?),
+        _ => return None,
+    };
+    let ms = d * scale / 1_000_000.0;
+    (ms.is_finite() && ms > 0.0 && ms < 24.0 * 3_600_000.0).then(|| ms.round() as u64)
+}
+
+#[cfg(test)]
+mod webm_tests {
+    use super::webm_duration_ms;
+
+    #[test]
+    fn reads_duration_from_segment_info() {
+        // Info con TimecodeScale 1 ms (3 byte) e Duration in float a 8 byte: 212 345 ms.
+        let mut h = vec![0x1A, 0x45, 0xDF, 0xA3, 0x80, 0x15, 0x49, 0xA9, 0x66, 0x90];
+        h.extend([0x2A, 0xD7, 0xB1, 0x83, 0x0F, 0x42, 0x40]);
+        h.extend([0x44, 0x89, 0x88]);
+        h.extend(212_345f64.to_be_bytes());
+        assert_eq!(webm_duration_ms(&h), Some(212_345));
+        // Float a 4 byte e scala di default.
+        let mut h = vec![0x15, 0x49, 0xA9, 0x66, 0x88, 0x44, 0x89, 0x84];
+        h.extend(1500f32.to_be_bytes());
+        assert_eq!(webm_duration_ms(&h), Some(1500));
+        // Niente Info, durata nulla o troncata: nessun valore.
+        assert_eq!(webm_duration_ms(&[0x44, 0x89, 0x84, 0, 0, 0, 0]), None);
+        let mut h = vec![0x15, 0x49, 0xA9, 0x66, 0x88, 0x44, 0x89, 0x84];
+        h.extend(0f32.to_be_bytes());
+        assert_eq!(webm_duration_ms(&h), None);
+        assert_eq!(webm_duration_ms(&[0x15, 0x49, 0xA9, 0x66, 0x88, 0x44, 0x89, 0x88, 1, 2]), None);
     }
 }

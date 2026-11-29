@@ -2,19 +2,29 @@
 // Le pagine scorrevoli sono liste di blocchi costruite in Rust (src/gui/pages.rs).
 
 import { ListView } from "std-widgets.slint";
+// Inter (OFL 1.1, lo stesso che Slint porta con sé): disegno vicino al font di sistema di Android,
+// più leggibile del Segoe UI col renderer FemtoVG. Pesi dal font variabile.
+import "fonts/Inter-VariableFont.ttf";
 import { Theme, Icons, Bridge } from "theme.slint";
 import { Icon, IconBtn, Field } from "components.slint";
 import { Block, Card, BlockKind, BlockView } from "blocks.slint";
-import { NowPlaying, LyricLine, MiniPlayer, FullPlayer } from "player.slint";
+import { NowPlaying, LyricLine, MiniPlayer, FullPlayer, NowPlayingPanel } from "player.slint";
 import { MenuState, DialogState, StoryState, StoryCard, ToastState, MenuOverlay, DialogOverlay, StoryOverlay } from "dialogs.slint";
 
 export { Theme, Icons, Bridge, NowPlaying, MenuState, DialogState, StoryState, ToastState, BlockKind, Block, Card, LyricLine, StoryCard }
 
-component NavItem inherits Rectangle {
-    in property <string> icon;
+// Scheda della barra (GlassTabBar di Android): icona a contorno, piena sulla scheda aperta;
+// pillola più scura dietro la scheda aperta, come nella barra di Apple Music.
+component GlassTab inherits Rectangle {
+    in property <int> kind; // 0 Home, 1 Cerca, 2 Libreria, 3 Impostazioni
     in property <string> label;
     in property <bool> selected;
     callback clicked;
+    property <color> ink: root.selected ? Theme.accent : #FFFFFF;
+    animate ink { duration: 250ms; }
+    border-radius: self.height / 2;
+    background: root.selected ? #00000061 : (ta.has-hover ? #FFFFFF0F : transparent);
+    animate background { duration: 250ms; }
     accessible-role: tab;
     accessible-label: root.label;
     accessible-item-selected: root.selected;
@@ -25,37 +35,96 @@ component NavItem inherits Rectangle {
     }
     VerticalLayout {
         alignment: center;
-        spacing: 4px;
+        spacing: 2px;
         HorizontalLayout {
             alignment: center;
             Rectangle {
-                width: 56px;
-                height: 32px;
-                border-radius: 16px;
-                background: ta.has-hover ? Theme.hover : transparent;
-                Icon {
-                    x: 16px;
-                    y: 4px;
-                    width: 24px;
-                    height: 24px;
-                    commands: root.icon;
-                    fill: root.selected ? Theme.accent : Theme.text-secondary;
+                width: 25px;
+                height: 25px;
+                // Le icone sono più piccole quando si preme (0,88 su Android).
+                property <float> k: ta.pressed ? 0.88 : 1;
+                if root.kind == 0: Path {
+                    width: 25px * parent.k;
+                    height: 25px * parent.k;
+                    x: (25px - self.width) / 2;
+                    y: (25px - self.height) / 2;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: Icons.tab-home;
+                    fill: root.selected ? root.ink : transparent;
+                    stroke: root.selected ? transparent : root.ink;
+                    stroke-width: 1.9px;
+                }
+                if root.kind == 1: Path {
+                    width: 25px * parent.k;
+                    height: 25px * parent.k;
+                    x: (25px - self.width) / 2;
+                    y: (25px - self.height) / 2;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: Icons.tab-search;
+                    fill: transparent;
+                    stroke: root.ink;
+                    stroke-width: root.selected ? 2.9px : 2.1px;
+                    stroke-line-cap: round;
+                }
+                if root.kind == 2: Rectangle {
+                    width: 25px * parent.k;
+                    height: 25px * parent.k;
+                    x: (25px - self.width) / 2;
+                    y: (25px - self.height) / 2;
+                    Path {
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: Icons.tab-library-spines;
+                        fill: transparent;
+                        stroke: root.ink;
+                        stroke-width: 1.8px;
+                        stroke-line-cap: round;
+                    }
+                    Path {
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: root.selected ? Icons.tab-library-box-filled : Icons.tab-library-box;
+                        fill: root.selected ? root.ink : transparent;
+                        stroke: root.selected ? transparent : root.ink;
+                        stroke-width: 1.8px;
+                    }
+                    // Piena: la nota è "ritagliata" col colore della pillola sotto.
+                    Path {
+                        viewbox-width: 24;
+                        viewbox-height: 24;
+                        commands: Icons.tab-library-note;
+                        fill: root.selected ? #1A1A1B : root.ink;
+                    }
+                }
+                if root.kind == 3: Path {
+                    width: 25px * parent.k;
+                    height: 25px * parent.k;
+                    x: (25px - self.width) / 2;
+                    y: (25px - self.height) / 2;
+                    viewbox-width: 24;
+                    viewbox-height: 24;
+                    commands: root.selected ? Icons.settings : Icons.settings-outline;
+                    fill: root.ink;
                 }
             }
         }
         Text {
             text: root.label;
-            color: root.selected ? Theme.text : Theme.text-secondary;
-            font-size: 12px;
-            font-weight: root.selected ? 600 : 400;
+            color: root.ink;
+            font-size: 10px;
+            font-weight: root.selected ? 600 : 500;
             horizontal-alignment: center;
+            overflow: elide;
         }
     }
 }
 
 export component AppWindow inherits Window {
     title: "Hybris";
-    // Simbolo nel colore del tema, preparato da Rust (apply_theme).
+    default-font-family: "Inter";
+    // Logo a colori (logo_chroma.png), messo da Rust: non segue il tema.
     in property <image> app-icon;
     icon: root.app-icon;
     preferred-width: 460px;
@@ -75,21 +144,36 @@ export component AppWindow inherits Window {
     in-out property <int> field-focus;
     in-out property <bool> field-autofocus;
     in property <string> field-placeholder;
+    in property <bool> field-light;
+    // Alone in cima alla pagina: il colore della categoria al posto di quello del tema.
+    in property <bool> has-halo;
+    in property <color> page-halo;
     in-out property <string> field-text;
     in-out property <length> page-y;
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
+    // Pannello In riproduzione a destra (Spotify desktop): scelta salvata, si vede solo con la
+    // finestra larga e un brano; Rust carica le schede quando compare (side-changed).
+    in-out property <bool> side-open: true;
+    out property <bool> side-wide: root.width >= 900px;
+    out property <bool> side-shown: root.side-wide && root.side-open && NowPlaying.has-current;
+    property <length> side-w: root.side-shown ? clamp(root.width * 0.28, 300px, 400px) : 0px;
+    changed side-shown => { root.side-changed(self.side-shown); }
     in property <[Block]> queue-blocks;
     in-out property <length> queue-y;
 
     callback tab-clicked(int);
+    callback connect-clicked();
     callback back();
     callback back-action(int);
     callback field-edited(string);
     callback field-accepted(string);
     callback field-cleared();
+    callback field-focus-changed(bool);
     callback player-opened(bool);
     callback queue-opened(bool);
+    callback side-changed(bool);
+    callback side-toggled(bool);
 
     public function focus-keys() {
         keys.focus();
@@ -105,6 +189,9 @@ export component AppWindow inherits Window {
         } else if (root.show-queue) {
             root.show-queue = false;
             root.queue-opened(false);
+        } else if (root.show-full && NowPlaying.lyrics-open) {
+            // Indietro dal testo a schermo intero: si torna al player (come Android).
+            NowPlaying.lyrics-toggled();
         } else if (root.show-full) {
             root.show-full = false;
             root.player-opened(false);
@@ -116,6 +203,11 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         init => { self.focus(); }
         key-pressed(e) => {
+            // Ctrl+freccia su/giù: volume dell'app.
+            if (e.modifiers.control && (e.text == Key.UpArrow || e.text == Key.DownArrow)) {
+                NowPlaying.volume-changed(clamp(NowPlaying.volume + (e.text == Key.UpArrow ? 0.05 : -0.05), 0, 1));
+                return accept;
+            }
             if (e.text == Key.Escape) {
                 root.go-back();
                 return accept;
@@ -132,12 +224,21 @@ export component AppWindow inherits Window {
         Rectangle {
             x: 0;
             y: 0;
-            width: parent.width;
+            width: parent.width - root.side-w;
             height: min(360px, parent.height * 0.45);
-            background: @linear-gradient(180deg, Theme.story1 0%, Theme.background 100%);
+            background: root.has-halo
+                ? @linear-gradient(180deg, root.page-halo.mix(Theme.background, 0.75) 0%, Theme.background 100%)
+                : @linear-gradient(180deg, Theme.story1 0%, Theme.background 100%);
         }
 
+        // x e y espliciti: la riga non ridimensiona la finestra (niente giro di binding con side-wide).
+        HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
         VerticalLayout {
+            horizontal-stretch: 1;
             if root.has-back: HorizontalLayout {
                 padding-left: 4px;
                 padding-right: 4px;
@@ -175,6 +276,8 @@ export component AppWindow inherits Window {
                     Field {
                         text <=> root.field-text;
                         placeholder: root.field-placeholder;
+                        light: root.field-light;
+                        focus-changed(f) => { root.field-focus-changed(f); }
                         icon: Icons.search;
                         focus-serial: root.field-focus;
                         autofocus <=> root.field-autofocus;
@@ -189,51 +292,116 @@ export component AppWindow inherits Window {
                     list: "fixed";
                 }
             }
-            ListView {
+            // Mini player e schede galleggiano sopra i contenuti, a 20 dp dai bordi come Apple Music;
+            // in fondo alla pagina c'è lo spazio per non coprire l'ultima riga (render in mod.rs).
+            Rectangle {
                 vertical-stretch: 1;
-                content-y <=> root.page-y;
-                for b[i] in root.page-blocks: BlockView {
-                    block: b;
-                    index: i;
-                    list: "page";
+                ListView {
+                    width: parent.width;
+                    height: parent.height;
+                    content-y <=> root.page-y;
+                    for b[i] in root.page-blocks: BlockView {
+                        block: b;
+                        index: i;
+                        list: "page";
+                    }
+                }
+                // Sfumatura sotto la barra: i contenuti si dissolvono nel fondo.
+                Rectangle {
+                    y: parent.height - self.height;
+                    height: bottom.preferred-height + 8px;
+                    background: @linear-gradient(180deg, Theme.background.with-alpha(0) 0%, Theme.background.with-alpha(0.85) 40%, Theme.background 100%);
+                }
+                bottom := VerticalLayout {
+                    x: 20px;
+                    width: parent.width - 40px;
+                    y: parent.height - self.preferred-height - 8px;
+                    height: self.preferred-height;
+                    spacing: 8px;
+                    if NowPlaying.has-current: MiniPlayer {
+                        drop-shadow-blur: 20px;
+                        drop-shadow-color: #00000033;
+                        side-toggle: root.side-wide;
+                        side-on: root.side-shown;
+                        side => {
+                            root.side-open = !root.side-open;
+                            root.side-toggled(root.side-open);
+                        }
+                        open => {
+                            root.show-full = true;
+                            root.player-opened(true);
+                        }
+                        connect => { root.connect-clicked(); }
+                    }
+                    // Capsula di vetro (appleGlass): velo #2A2A2C quasi pieno — è il fondo che
+                    // Android usa dove la sfocatura non c'è; bordo chiaro sottile e ombra.
+                    Rectangle {
+                        height: 60px;
+                        border-radius: 30px;
+                        background: #2A2A2CF0;
+                        border-width: 0.6px;
+                        border-color: #FFFFFF24;
+                        drop-shadow-blur: 20px;
+                        drop-shadow-color: #00000040;
+                        HorizontalLayout {
+                            padding: 4px;
+                            GlassTab {
+                                kind: 0;
+                                label: "Home";
+                                selected: root.tab == 0;
+                                clicked => { root.tab-clicked(0); }
+                            }
+                            GlassTab {
+                                kind: 1;
+                                label: "Cerca";
+                                selected: root.tab == 1;
+                                clicked => { root.tab-clicked(1); }
+                            }
+                            GlassTab {
+                                kind: 2;
+                                label: "La tua libreria";
+                                selected: root.tab == 2;
+                                clicked => { root.tab-clicked(2); }
+                            }
+                            GlassTab {
+                                kind: 3;
+                                label: "Impostazioni";
+                                selected: root.tab == 3;
+                                clicked => { root.tab-clicked(3); }
+                            }
+                        }
+                    }
                 }
             }
-            if NowPlaying.has-current: MiniPlayer {
-                open => {
+        }
+
+        if root.side-shown: VerticalLayout {
+            width: root.side-w;
+            padding-top: 8px;
+            padding-right: 8px;
+            padding-bottom: 8px;
+            NowPlayingPanel {
+                close => {
+                    root.side-open = false;
+                    root.side-toggled(false);
+                }
+                open-player => {
                     root.show-full = true;
                     root.player-opened(true);
                 }
-            }
-            Rectangle {
-                height: 80px;
-                background: Theme.background;
-                HorizontalLayout {
-                    NavItem {
-                        icon: Icons.home;
-                        label: "Home";
-                        selected: root.tab == 0;
-                        clicked => { root.tab-clicked(0); }
-                    }
-                    NavItem {
-                        icon: Icons.search;
-                        label: "Cerca";
-                        selected: root.tab == 1;
-                        clicked => { root.tab-clicked(1); }
-                    }
-                    NavItem {
-                        icon: Icons.library;
-                        label: "Libreria";
-                        selected: root.tab == 2;
-                        clicked => { root.tab-clicked(2); }
-                    }
-                    NavItem {
-                        icon: Icons.settings;
-                        label: "Impostazioni";
-                        selected: root.tab == 3;
-                        clicked => { root.tab-clicked(3); }
+                show-queue => {
+                    root.show-queue = true;
+                    root.queue-opened(true);
+                }
+                open-lyrics => {
+                    root.show-full = true;
+                    root.player-opened(true);
+                    if (!NowPlaying.lyrics-open) {
+                        NowPlaying.lyrics-toggled();
                     }
                 }
             }
+        }
         }
 
         if root.show-full: FullPlayer {

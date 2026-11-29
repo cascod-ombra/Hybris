@@ -18,6 +18,12 @@ pub const SMALL: u32 = 56;
 pub const MEDIUM: u32 = 192;
 /// Lato delle copertine grandi (player, intestazioni di album e artista).
 pub const BIG: u32 = 544;
+/// Copertina dei riquadri di "Sfoglia tutto" (quadrato alto quanto il riquadro 16:9).
+pub const TILE: u32 = 288;
+/// Copertina del player: fino a 1080 px come Android 1.24 (alta risoluzione anche a schermo intero).
+pub const PLAYER: u32 = 1080;
+/// Oltre questo lato non serve chiedere di più (e la memoria resta sotto controllo).
+const MAX_PX: u32 = 1600;
 
 /// Scala dello schermo (1.0 = 96 DPI), in bit di f32: le misure qui sopra la moltiplicano.
 static SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
@@ -38,6 +44,8 @@ pub struct Loaded {
     pub pixels: Option<RgbaImage>,
     /// Colore scurito della copertina (solo per le richieste con `tint`).
     pub tint: Option<[u8; 3]>,
+    /// Accento del tema Adattivo per questa copertina (solo con `tint`).
+    pub accent: Option<[u8; 3]>,
 }
 
 struct Job {
@@ -72,11 +80,20 @@ impl Loader {
                             Err(_) => return,
                         }
                     };
-                    let px = physical(job.size);
-                    let img = fetch(&http, &sized_url(&job.url, px)).and_then(|bytes| prepare(&bytes, &job.url));
-                    let tint = if job.tint { img.as_ref().map(tone) } else { None };
-                    let pixels = img.map(|i| image::imageops::resize(&i, px, px, FilterType::Triangle));
-                    done(Loaded { key: job.key, pixels, tint });
+                    let px = physical(job.size).min(MAX_PX);
+                    let img = load_image(&http, &job.url, px);
+                    let avg = if job.tint { img.as_ref().map(average) } else { None };
+                    let tint = avg.map(tone_of);
+                    let accent = avg.map(|[r, g, b]| {
+                        let a = crate::theme::adaptive_accent(crate::theme::Rgb(r, g, b));
+                        [a.0, a.1, a.2]
+                    });
+                    // Mai ingrandire: un'immagine più piccola resta della sua misura.
+                    let pixels = img.map(|i| {
+                        let side = px.min(i.width());
+                        if side == i.width() { i } else { image::imageops::resize(&i, side, side, FilterType::Triangle) }
+                    });
+                    done(Loaded { key: job.key, pixels, tint, accent });
                 }
             });
         }
@@ -88,12 +105,43 @@ impl Loader {
     }
 }
 
+/// Copertina quadrata per un lato in pixel fisici (non ancora ridimensionata). Gli indirizzi
+/// "duo:" dei riquadri di Sfoglia tutto tornano già in bicromia.
+pub fn load_image(http: &ureq::Agent, url: &str, px: u32) -> Option<RgbaImage> {
+    // Riquadri di Sfoglia tutto: si ritaglia una parte ingrandita, quindi si chiede più grande.
+    let (duo, url) = match parse_duo(url) {
+        Some((t, u)) => (Some(t), u),
+        None => (None, url),
+    };
+    let want = if duo.is_some() { (px as f32 * DUO_ZOOM).round() as u32 } else { px };
+    // Fotogrammi dei video in grande: maxresdefault (1280x720, senza bande) al posto
+    // di hq/sd (480x360 e 640x480); se il video non l'ha, quello di prima.
+    let big = big_frame(url, want);
+    let img = big
+        .as_deref()
+        .and_then(|u| fetch(http, u).and_then(|bytes| prepare(&bytes, u)))
+        .or_else(|| fetch(http, &sized_url(url, want)).and_then(|bytes| prepare(&bytes, url)))?;
+    Some(match duo {
+        Some(t) => duotone(&img, t),
+        None => img,
+    })
+}
+
 fn fetch(http: &ureq::Agent, url: &str) -> Option<Vec<u8>> {
     let mut r = http.get(url).call().ok()?;
     if !r.status().is_success() {
         return None;
     }
     r.body_mut().with_config().limit(8 * 1024 * 1024).read_to_vec().ok()
+}
+
+/// Fotogramma grande di un video di i.ytimg.com (mq/hq/sd → maxres) quando serve oltre 300 px.
+pub fn big_frame(url: &str, px: u32) -> Option<String> {
+    if px <= 300 {
+        return None;
+    }
+    let re = regex_lite::Regex::new(r"^(https://i\.ytimg\.com/vi(?:_webp)?/[^/]+/)(?:mq|hq|sd)default\.(?:jpg|webp)(?:\?.*)?$").expect("regex");
+    re.captures(url).map(|c| format!("{}maxresdefault.jpg", &c[1]))
 }
 
 /// Le copertine di YouTube Music (googleusercontent) si chiedono già della misura giusta.
@@ -118,9 +166,62 @@ fn prepare(bytes: &[u8], url: &str) -> Option<RgbaImage> {
     Some(img.crop_imm((w - side) / 2, (h - side) / 2, side, side).to_rgba8())
 }
 
+/// Ingrandimento della copertina nei riquadri (scaleX/Y 1.45 di DuotoneArt su Android).
+const DUO_ZOOM: f32 = 1.45;
+
+/// "duo:RRGGBB:<url>" → colore della categoria e indirizzo vero.
+pub fn parse_duo(url: &str) -> Option<([u8; 3], &str)> {
+    let rest = url.strip_prefix("duo:")?;
+    let (hex, real) = rest.split_once(':')?;
+    let v = u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6)?;
+    Some(([(v >> 16) as u8, (v >> 8) as u8, v as u8], real))
+}
+
+/// Copertina "a colori della categoria" (DuotoneArt di Android): ingrandita di 1,45 verso l'alto
+/// (taglia le scritte in basso), in bianco e nero moltiplicata per il colore schiarito del 15 %,
+/// e il bordo sinistro che sfuma nel colore pieno (stop 0 → 1, 0,2 → 0,85, 0,55 → 0).
+pub fn duotone(img: &RgbaImage, tint: [u8; 3]) -> RgbaImage {
+    let s = img.width().min(img.height());
+    let c = ((s as f32 / DUO_ZOOM).round() as u32).clamp(1, s.max(1));
+    let x0 = (s - c) / 2;
+    let y0 = ((s - c) as f32 * 0.12).round() as u32;
+    let t = tint.map(f32::from);
+    let m = t.map(|v| v * 0.85 + 255.0 * 0.15);
+    let mut out = RgbaImage::new(c, c);
+    for (x, y, p) in out.enumerate_pixels_mut() {
+        let [r, g, b, _] = img.get_pixel(x0 + x, y0 + y).0;
+        // Stessi pesi di ColorMatrix.setToSaturation(0).
+        let gray = 0.213 * r as f32 + 0.715 * g as f32 + 0.072 * b as f32;
+        let a = duo_alpha((x as f32 + 0.5) / c as f32);
+        let ch = |i: usize| (gray * m[i] / 255.0 * (1.0 - a) + t[i] * a).round().clamp(0.0, 255.0) as u8;
+        *p = image::Rgba([ch(0), ch(1), ch(2), 255]);
+    }
+    out
+}
+
+fn duo_alpha(f: f32) -> f32 {
+    if f < 0.2 {
+        1.0 - 0.15 * f / 0.2
+    } else if f < 0.55 {
+        0.85 * (1.0 - (f - 0.2) / 0.35)
+    } else {
+        0.0
+    }
+}
+
 /// Media dei pixel pesata sulla saturazione, poi saturazione al massimo 0,70 e luminosità tra
 /// 0,22 e 0,40: il testo bianco resta leggibile (stessi numeri di CoverColors.tone su Android).
 pub fn tone(img: &RgbaImage) -> [u8; 3] {
+    tone_of(average(img))
+}
+
+fn tone_of(avg: [u8; 3]) -> [u8; 3] {
+    let (h, s, v) = rgb_to_hsv(avg[0], avg[1], avg[2]);
+    hsv_to_rgb(h, s.min(0.70), v.clamp(0.22, 0.40))
+}
+
+/// Media dei pixel (24x24) pesata sulla saturazione: i pixel quasi grigi o neri pesano poco.
+pub fn average(img: &RgbaImage) -> [u8; 3] {
     let small = image::imageops::resize(img, 24, 24, FilterType::Triangle);
     let (mut r, mut g, mut b, mut wsum) = (0f64, 0f64, 0f64, 0f64);
     for p in small.pixels() {
@@ -132,8 +233,7 @@ pub fn tone(img: &RgbaImage) -> [u8; 3] {
         b += pb as f64 * w;
         wsum += w;
     }
-    let (h, s, v) = rgb_to_hsv((r / wsum) as u8, (g / wsum) as u8, (b / wsum) as u8);
-    hsv_to_rgb(h, s.min(0.70), v.clamp(0.22, 0.40))
+    [(r / wsum) as u8, (g / wsum) as u8, (b / wsum) as u8]
 }
 
 fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
@@ -179,8 +279,31 @@ mod tests {
             sized_url("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj", 544),
             "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"
         );
+        assert_eq!(big_frame("https://i.ytimg.com/vi/abc/hqdefault.jpg?sqp=1", 1080).as_deref(), Some("https://i.ytimg.com/vi/abc/maxresdefault.jpg"));
+        assert_eq!(big_frame("https://i.ytimg.com/vi/abc/mqdefault.jpg", 1080).as_deref(), Some("https://i.ytimg.com/vi/abc/maxresdefault.jpg"));
+        assert_eq!(big_frame("https://i.ytimg.com/vi/abc/hqdefault.jpg", 192), None);
+        assert_eq!(big_frame("https://i.ytimg.com/vi/abc/hq720.jpg", 1080), None);
+        assert_eq!(big_frame("https://lh3.googleusercontent.com/x=w544-h544", 1080), None);
         let yt = "https://i.ytimg.com/vi/x/hqdefault.jpg?sqp=1";
         assert_eq!(sized_url(yt, 544), yt);
+    }
+
+    #[test]
+    fn duotone_tints_crops_and_fades_left_edge() {
+        assert_eq!(parse_duo("duo:E0637F:https://a/b:c"), Some(([0xE0, 0x63, 0x7F], "https://a/b:c")));
+        assert_eq!(parse_duo("https://a"), None);
+        assert_eq!(parse_duo("duo:XYZ:https://a"), None);
+        assert_eq!(parse_duo("duo:FFF:https://a"), None);
+        let white = RgbaImage::from_pixel(145, 145, image::Rgba([255, 255, 255, 255]));
+        let d = duotone(&white, [200, 100, 0]);
+        assert_eq!(d.width(), 100, "ritaglio di 1/1,45");
+        // A sinistra (quasi) il colore pieno; a destra il bianco moltiplicato per il colore schiarito.
+        let left = d.get_pixel(0, 50).0;
+        assert!(left[0].abs_diff(200) <= 1 && left[1].abs_diff(102) <= 2 && left[2] <= 2, "{left:?}");
+        assert_eq!(d.get_pixel(99, 50).0, [208, 123, 38, 255]);
+        let black = RgbaImage::from_pixel(10, 10, image::Rgba([0, 0, 0, 255]));
+        assert_eq!(duotone(&black, [200, 100, 0]).get_pixel(6, 3).0, [0, 0, 0, 255], "le ombre restano scure");
+        assert_eq!(duotone(&RgbaImage::new(1, 1), [1, 2, 3]).width(), 1);
     }
 
     #[test]

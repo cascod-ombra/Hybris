@@ -1,0 +1,279 @@
+//! Schede sotto il player grande (FullPlayer.kt di Android 1.24): anteprima del testo, "In coda",
+//! "Artisti e album" con Segui e "Tag". Si riempiono solo con il player aperto.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use super::model::{Ic, B};
+use super::pages::{album_url, Act, Origin, Target, TrackAct};
+use super::BlockKind as K;
+use super::{spawn, App};
+use crate::diag;
+use crate::lyrics::LrcLine;
+use crate::queue::Track;
+use crate::ytmusic::SongLinks;
+
+/// Brani mostrati nella scheda "In coda".
+pub const UP_NEXT: usize = 3;
+/// Righe dell'anteprima del testo.
+const PREVIEW: usize = 4;
+
+/// Fino a 4 righe dei testi sincronizzati, dalla riga in corso (lyricsPreview di Android: le righe
+/// vuote non contano, prima dell'inizio si parte dalla prima).
+pub fn preview_synced(lines: &[LrcLine], current: i32) -> Vec<String> {
+    let full: Vec<usize> = (0..lines.len()).filter(|&i| !lines[i].text.trim().is_empty()).collect();
+    if full.is_empty() {
+        return Vec::new();
+    }
+    let start = full.iter().rposition(|&i| current >= 0 && i <= current as usize).unwrap_or(0);
+    full[start..].iter().take(PREVIEW).map(|&i| lines[i].text.trim().to_string()).collect()
+}
+
+/// Fino a 4 righe non vuote di un testo semplice.
+pub fn preview_plain(text: &str) -> Vec<String> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).take(PREVIEW).map(String::from).collect()
+}
+
+/// Artisti e album del brano in ascolto, come li ha dati YouTube Music.
+pub struct LinksCard {
+    pub track_id: String,
+    pub thumb: String,
+    pub links: Option<SongLinks>,
+    /// Foto delle pagine degli artisti, arrivate dopo: Segui si attiva quando c'è (come Android).
+    pub photos: HashMap<String, String>,
+    /// Album in salvataggio (si scaricano i brani prima di crearlo nella libreria).
+    pub saving: bool,
+}
+
+impl App {
+    /// Player aperto o brano cambiato: le schede che dipendono dal brano.
+    /// Schede visibili: nel player grande o nel pannello In riproduzione a destra.
+    pub(crate) fn cards_shown(&self) -> bool {
+        self.ui.get_show_full() || self.ui.get_side_shown()
+    }
+
+    pub(crate) fn player_cards(&mut self) {
+        self.render_up_next();
+        self.load_links();
+    }
+
+    pub(crate) fn set_lyrics_preview(&self, lines: Vec<String>) {
+        let model: Vec<SharedString> = lines.into_iter().map(SharedString::from).collect();
+        self.np().set_lyrics_preview(ModelRc::new(VecModel::from(model)));
+    }
+
+    /// "In coda": i prossimi 3 brani; toccandone uno si salta lì.
+    pub(crate) fn render_up_next(&mut self) {
+        if !self.cards_shown() {
+            return;
+        }
+        let qv = &self.now.queue;
+        let start = qv.current.map(|c| c + 1).unwrap_or(0);
+        let total = qv.items.len().saturating_sub(start);
+        let list: Rc<Vec<Track>> = Rc::new(qv.items.iter().skip(start).take(UP_NEXT).map(|q| q.track.clone()).collect());
+        let src: Rc<str> = qv.source.as_str().into();
+        let blocks: Vec<B> = list.iter().map(|t| B { kind: K::Browse, title: t.title.clone(), subtitle: t.artists.clone(), cover: t.thumbnail.clone(), ..Default::default() }).collect();
+        let acts: Vec<Act> = (0..list.len()).map(|i| Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Queue(start + i), filtered: false })).collect();
+        self.np().set_up_next_count(total as i32);
+        let ui = self.ui.clone_strong();
+        self.upnext_list.sync(blocks, acts, &ui);
+    }
+
+    /// "Artisti e album": si chiede a YouTube Music una volta per brano, con il player aperto.
+    pub(crate) fn load_links(&mut self) {
+        if !self.cards_shown() {
+            return;
+        }
+        let Some(t) = self.now.current_track().cloned() else { return };
+        if self.links.as_ref().is_some_and(|l| l.track_id == t.id) {
+            return;
+        }
+        self.links = Some(LinksCard { track_id: t.id.clone(), thumb: t.thumbnail.clone(), links: None, photos: HashMap::new(), saving: false });
+        self.links_list.clear();
+        self.np().set_links_state(0);
+        let id = t.id.clone();
+        spawn(
+            &self.net,
+            move |n| {
+                let swapped = n.ex.swap_known(&t.id).flatten().map(|s| s.id);
+                n.yt().song_links_full(&t, swapped).map_err(|e| e.to_string())
+            },
+            move |app, r| {
+                let Some(card) = app.links.as_mut().filter(|c| c.track_id == id) else { return };
+                card.links = Some(match r {
+                    Ok(l) => l,
+                    Err(e) => {
+                        // Come Android: senza risposta la scheda dice che non ha trovato niente.
+                        diag::log(format!("UI: artisti e album del brano non letti: {e}"));
+                        SongLinks::default()
+                    }
+                });
+                app.render_links();
+                app.load_link_photos();
+            },
+        );
+    }
+
+    /// Pagine degli artisti del brano: la foto grande per la riga e per Segui.
+    fn load_link_photos(&mut self) {
+        let Some(LinksCard { links: Some(l), track_id, .. }) = &self.links else { return };
+        for a in &l.artists {
+            let (id, tid) = (a.id.clone(), track_id.clone());
+            let id2 = id.clone();
+            spawn(&self.net, move |n| n.yt().artist(&id).map(|p| p.image).map_err(|e| e.to_string()), move |app, r| {
+                let Some(card) = app.links.as_mut().filter(|c| c.track_id == tid) else { return };
+                match r {
+                    Ok(img) => {
+                        card.photos.insert(id2, img);
+                        app.render_links();
+                    }
+                    Err(e) => diag::log(format!("UI: pagina dell'artista non letta: {e}")),
+                }
+            });
+        }
+    }
+
+    fn album_saved(&self, id: &str, title: &str) -> bool {
+        self.saved_uid(&album_url(id)).is_some() || self.lib.playlists().iter().any(|p| p.name == title)
+    }
+
+    /// Righe della scheda: prima gli artisti (con Segui), poi l'album.
+    pub(crate) fn render_links(&mut self) {
+        let Some(LinksCard { links: Some(l), thumb, photos, saving, .. }) = &self.links else { return };
+        let mut blocks = Vec::new();
+        let mut acts = Vec::new();
+        for a in &l.artists {
+            let following = self.lib.is_following(&a.id);
+            blocks.push(B {
+                kind: K::Browse,
+                title: a.name.clone(),
+                subtitle: "Artista".into(),
+                cover: photos.get(&a.id).filter(|p| !p.is_empty()).cloned().unwrap_or_else(|| a.thumb.clone()),
+                round: true,
+                meta: if following { "Segui già".into() } else { "Segui".into() },
+                flag2: following,
+                // Segui si può toccare quando la pagina dell'artista è arrivata.
+                flag: photos.contains_key(&a.id),
+                ..Default::default()
+            });
+            acts.push(Act::Key("player-link"));
+        }
+        if let Some(al) = &l.album {
+            let saved = self.album_saved(&al.id, &al.title);
+            blocks.push(B {
+                kind: K::Browse,
+                title: al.title.clone(),
+                subtitle: "Album".into(),
+                cover: if al.thumb.is_empty() { thumb.clone() } else { al.thumb.clone() },
+                icon: if saved { Ic::CheckCircle } else { Ic::AddCircle },
+                favorite: saved,
+                extra: if saved { "Album già in libreria".into() } else { "Salva l'album in libreria".into() },
+                // In salvataggio: il pulsante gira.
+                flag: *saving,
+                ..Default::default()
+            });
+            acts.push(Act::Key("player-link"));
+        }
+        self.np().set_links_state(if blocks.is_empty() { 2 } else { 1 });
+        let ui = self.ui.clone_strong();
+        self.links_list.sync(blocks, acts, &ui);
+    }
+
+    /// Tocco su una riga di "Artisti e album": apre la pagina, oppure Segui sull'artista.
+    pub(crate) fn player_link(&mut self, kind: &str, row: usize) {
+        let Some(LinksCard { links: Some(l), .. }) = &self.links else { return };
+        let artist = l.artists.get(row).cloned();
+        let target = match (&artist, &l.album) {
+            (Some(a), _) => Target::Artist { id: a.id.clone(), name: a.name.clone() },
+            (None, Some(al)) if row == l.artists.len() => Target::Album { id: al.id.clone(), title: al.title.clone() },
+            _ => return,
+        };
+        let photo = artist.as_ref().and_then(|a| self.links.as_ref().and_then(|c| c.photos.get(&a.id).cloned()));
+        match (kind, artist) {
+            ("pill", Some(a)) => {
+                let Some(image) = photo else { return };
+                let on = !self.lib.is_following(&a.id);
+                self.lib.set_following(&a.id, &a.name, &image, on);
+                if on {
+                    self.toast(format!("Segui {}: le sue uscite in Home", a.name));
+                    self.check_artist_releases(a.id.clone());
+                } else {
+                    self.rel.forget(&a.id);
+                    self.toast(format!("Non segui più {}", a.name));
+                }
+                self.render_links();
+                self.render();
+            }
+            ("pill", None) => self.save_link_album(),
+            _ => {
+                self.ui.set_show_full(false);
+                self.ui.invoke_player_opened(false);
+                self.open_target(target);
+            }
+        }
+    }
+}
+
+impl App {
+    /// ⊕ sull'album: si leggono i brani e si salva nella libreria (saveAlbum di Android).
+    fn save_link_album(&mut self) {
+        let Some(card) = self.links.as_mut() else { return };
+        let Some(al) = card.links.as_ref().and_then(|l| l.album.clone()) else { return };
+        if card.saving {
+            return;
+        }
+        if self.album_saved(&al.id, &al.title) {
+            self.toast("Album già in libreria");
+            return;
+        }
+        if let Some(card) = self.links.as_mut() {
+            card.saving = true;
+        }
+        self.render_links();
+        let id = al.id.clone();
+        spawn(&self.net, move |n| n.yt().album(&id).map_err(|e| e.to_string()), move |app, r| {
+            if let Some(card) = app.links.as_mut() {
+                card.saving = false;
+            }
+            match r {
+                Ok(p) if !p.tracks.is_empty() => {
+                    let name = if p.title.is_empty() { al.title.clone() } else { p.title.clone() };
+                    app.save_collection(&name, "youtube", &album_url(&al.id), &p.tracks);
+                }
+                Ok(_) => app.toast("Album senza brani riproducibili"),
+                Err(e) => app.toast(format!("Album non salvato: {}", super::friendly(&e))),
+            }
+            app.render_links();
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn l(t: i64, s: &str) -> LrcLine {
+        LrcLine { time_ms: t, text: s.into() }
+    }
+
+    #[test]
+    fn synced_preview_starts_at_current_line() {
+        let lines = vec![l(0, "uno"), l(1000, ""), l(2000, "due"), l(3000, "tre"), l(4000, "quattro"), l(5000, "cinque"), l(6000, "sei")];
+        assert_eq!(preview_synced(&lines, -1), ["uno", "due", "tre", "quattro"], "prima dell'inizio: dalla prima");
+        assert_eq!(preview_synced(&lines, 0), ["uno", "due", "tre", "quattro"]);
+        // Riga vuota in corso: resta quella piena di prima, come indexOfLast sulle righe piene.
+        assert_eq!(preview_synced(&lines, 1), ["uno", "due", "tre", "quattro"]);
+        assert_eq!(preview_synced(&lines, 5), ["cinque", "sei"]);
+        assert_eq!(preview_synced(&lines, 99), ["sei"]);
+        assert!(preview_synced(&[l(0, "  ")], 0).is_empty());
+        assert!(preview_synced(&[], 0).is_empty());
+    }
+
+    #[test]
+    fn plain_preview_skips_blank_lines() {
+        assert_eq!(preview_plain("  a \n\n b\nc\n\nd\ne"), ["a", "b", "c", "d"]);
+        assert!(preview_plain("\n \n").is_empty());
+    }
+}

@@ -1,6 +1,6 @@
 // Componenti di base, copiati da quelli Compose dell'app Android (misure in px = dp).
 
-import { Theme, Icons, Bridge } from "theme.slint";
+import { Theme, Icons, Bridge, Logo } from "theme.slint";
 
 export component Icon inherits Path {
     viewbox-width: 24;
@@ -18,6 +18,41 @@ export component Spinner inherits Path {
     stroke: root.color;
     stroke-width: 2.5px;
     commands: "M " + (12 + 9 * Math.cos(root.a)) + " " + (12 + 9 * Math.sin(root.a)) + " A 9 9 0 1 1 " + (12 + 9 * Math.cos(root.a + 270deg)) + " " + (12 + 9 * Math.sin(root.a + 270deg));
+}
+
+// Pulsante con un'icona a tratto (glifi di HybrisBrand.kt: shuffle, ⊕).
+export component GlyphBtn inherits Rectangle {
+    in property <string> glyph;
+    in property <length> size: 48px;
+    in property <length> icon-size: 24px;
+    in property <length> stroke: 2px;
+    in property <color> tint: Theme.text;
+    in property <string> label;
+    callback clicked;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+    Path {
+        x: (root.size - root.icon-size) / 2;
+        y: (root.size - root.icon-size) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.glyph;
+        fill: transparent;
+        stroke: root.tint;
+        stroke-width: root.stroke * root.icon-size / 24px;
+        stroke-line-cap: round;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
 }
 
 export component IconBtn inherits Rectangle {
@@ -146,6 +181,7 @@ export component Bar inherits Rectangle {
     in property <color> inactive: Theme.elevated;
     callback changed(float);
     out property <bool> dragging: ta.pressed;
+    out property <bool> hovered: ta.has-hover;
     out property <float> shown: ta.pressed ? clamp(ta.mouse-x / root.width, 0, 1) : clamp(root.value, 0, 1);
     min-height: 24px;
     max-height: 24px;
@@ -205,19 +241,20 @@ export component Chip inherits Rectangle {
     in property <color> tint: Theme.accent;
     in property <string> icon;
     callback clicked;
+    // Pillola piena col colore del tema quando attiva, grigia altrimenti (PillChip di Android).
     height: 32px;
-    min-width: lbl.preferred-width + (root.icon != "" ? 50px : 32px);
-    border-radius: 8px;
-    background: root.selected ? root.tint.with-alpha(0.22) : (ta.has-hover ? Theme.hover : transparent);
-    border-width: 1px;
-    border-color: root.selected ? root.tint : Theme.outline;
+    min-width: lbl.preferred-width + (root.icon != "" ? 50px : 28px);
+    border-radius: root.height / 2;
+    background: root.selected ? root.tint : (ta.has-hover ? #FFFFFF26 : #FFFFFF1A);
+    animate background { duration: 180ms; }
+    property <color> ink: root.selected ? (root.tint == Theme.accent ? Theme.on-accent : #FFFFFF) : #FFFFFF;
     accessible-role: button;
     accessible-label: root.text;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
+        padding-left: 14px;
+        padding-right: 14px;
         spacing: 6px;
         alignment: center;
         if root.icon != "": VerticalLayout {
@@ -226,20 +263,46 @@ export component Chip inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 commands: root.icon;
-                fill: root.selected ? root.tint : Theme.text-secondary;
+                fill: root.ink;
             }
         }
         lbl := Text {
             text: root.text;
-            color: root.selected ? Theme.text : Theme.text-secondary;
-            font-size: 14px;
-            font-weight: root.selected ? 600 : 500;
+            color: root.ink;
+            font-size: 13px;
+            font-weight: 600;
             vertical-alignment: center;
         }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+}
+
+// Simbolo di Hybris: nel colore del tema; con `chroma` e il tema Adattivo resta cromatico
+// (avvio e scheda della versione in Impostazioni, come Android 1.24).
+export component HybrisMark inherits Rectangle {
+    in property <length> size: 28px;
+    in property <bool> chroma: false;
+    width: root.size;
+    height: root.size * Logo.height / Logo.width;
+    accessible-role: image;
+    accessible-label: "Hybris";
+    if root.chroma && Theme.adaptive: Image {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("../assets/logo_chroma.png");
+        image-fit: contain;
+    }
+    if !(root.chroma && Theme.adaptive): Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: Logo.width;
+        viewbox-height: Logo.height;
+        commands: Logo.path;
+        fill: Theme.accent;
+        fill-rule: evenodd;
     }
 }
 
@@ -340,9 +403,12 @@ export component Field inherits Rectangle {
     in property <int> focus-serial;
     in-out property <bool> autofocus;
     in property <string> error;
+    // Campo bianco a pillola con testo nero (Cerca, come SearchScreen di Android).
+    in property <bool> light;
     callback edited(string);
     callback accepted(string);
     callback cleared();
+    callback focus-changed(bool);
     public function focus-field() {
         input.focus();
     }
@@ -356,10 +422,11 @@ export component Field inherits Rectangle {
             input.focus();
         }
     }
+    property <color> ink: root.light ? #121212 : Theme.text;
     height: 56px;
-    border-radius: root.radius;
-    background: Theme.card;
-    border-width: input.has-focus ? 2px : 1px;
+    border-radius: root.light ? 8px : root.radius;
+    background: root.light ? #FFFFFF : Theme.card;
+    border-width: root.light ? 0px : input.has-focus ? 2px : 1px;
     border-color: root.error != "" ? Theme.exclude : input.has-focus ? Theme.text : Theme.text-secondary;
     TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -375,7 +442,7 @@ export component Field inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 commands: root.icon;
-                fill: Theme.text-secondary;
+                fill: root.light ? root.ink : Theme.text-secondary;
             }
         }
         Rectangle {
@@ -384,7 +451,8 @@ export component Field inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.placeholder;
-                color: Theme.text-secondary;
+                color: root.light ? #535353 : Theme.text-secondary;
+                font-weight: root.light ? 500 : 400;
                 font-size: 16px;
                 vertical-alignment: center;
                 overflow: elide;
@@ -395,13 +463,15 @@ export component Field inherits Rectangle {
                 text <=> root.text;
                 single-line: true;
                 font-size: 16px;
-                color: Theme.text;
+                font-weight: root.light ? 500 : 400;
+                color: root.ink;
                 vertical-alignment: center;
                 selection-background-color: Theme.accent;
                 selection-foreground-color: Theme.on-accent;
                 accessible-label: root.placeholder;
                 edited => { root.edited(self.text); }
                 accepted => { root.accepted(self.text); }
+                changed has-focus => { root.focus-changed(self.has-focus); }
             }
         }
         if root.clearable && root.text != "": VerticalLayout {
@@ -409,7 +479,7 @@ export component Field inherits Rectangle {
             IconBtn {
                 icon: Icons.close;
                 label: "Cancella";
-                tint: Theme.text-secondary;
+                tint: root.light ? root.ink : Theme.text-secondary;
                 clicked => {
                     root.text = "";
                     root.cleared();
@@ -464,13 +534,13 @@ export component EmptyState inherits VerticalLayout {
     }
 }
 
-// Riga di impostazione con riquadro icona (CategoryRow di Android).
+// Riga di categoria (CategoryRow di Android): icona a contorno bianca, titolo, descrizione e freccia.
 export component CategoryRow inherits Rectangle {
     in property <string> icon;
     in property <string> title;
     in property <string> subtitle;
     callback clicked;
-    height: 72px;
+    height: 64px;
     background: ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.title;
@@ -483,22 +553,14 @@ export component CategoryRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
-        spacing: 16px;
+        spacing: 18px;
         VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: 40px;
-                height: 40px;
-                border-radius: 12px;
-                background: Theme.elevated;
-                Icon {
-                    x: 8px;
-                    y: 8px;
-                    width: 24px;
-                    height: 24px;
-                    commands: root.icon;
-                    fill: Theme.accent;
-                }
+            Icon {
+                width: 24px;
+                height: 24px;
+                commands: root.icon;
+                fill: #FFFFFF;
             }
         }
         VerticalLayout {

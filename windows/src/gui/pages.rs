@@ -21,17 +21,21 @@ use crate::timeutil;
 use crate::ytmusic::{AlbumItem, ArtistItem, BrowseRef, Filtered, PlaylistItem, SearchFilter, TopResult};
 
 /// Playlist editoriali di YouTube Music per le Tendenze (stessi ID e titoli di Android).
-pub const TRENDS_ITALY: [(&str, &str, &str); 3] = [
+pub const TRENDS_ITALY: [(&str, &str, &str); 4] = [
     ("PL4fGSI1pDJn5JiDypHxveEplQrd7XQMlX", "Top 100 Italia", "Classifica settimanale"),
-    ("RDCLAK5uy_nM3xMi4xm4GLY9G62gDHjx7vI_CDD9DVc", "Rap Italiano", "YouTube Music"),
     ("RDCLAK5uy_ln-TybP1LA9wDmD21Xd2wOPuVYd3kZJYA", "Pop Italiano", "YouTube Music"),
+    ("RDCLAK5uy_nM3xMi4xm4GLY9G62gDHjx7vI_CDD9DVc", "Rap Italiano", "YouTube Music"),
+    ("RDCLAK5uy_n3z_KOk95XGtBGDkAz6sGPEDbQ93bkjJw", "IT POP 10", "Indie e it-pop"),
 ];
 pub const TRENDS_GLOBAL: [(&str, &str, &str); 4] = [
     ("RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "The Hit List", "Le hit del momento"),
     ("RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA", "RELEASED", "Nuove uscite del venerdì"),
-    ("RDCLAK5uy_lBGRuQnsG37Akr1CY4SxL0VWFbPrbO4gs", "Hip-Hop del momento", "Hip-hop e R&B"),
-    ("RDCLAK5uy_lBNUteBRencHzKelu5iDHwLF6mYqjL-JU", "Pop Certified", "Successi pop"),
+    ("RDCLAK5uy_nmS3YoxSwVVQk9lEQJ0UX4ZCjXsW_psU8", "Successi pop di oggi", "Pop nel mondo"),
+    ("RDCLAK5uy_kw2wIlEv9llILhO0qoMTLsBBhmjzuibAc", "Hip Hop Hits", "Hip-hop nel mondo"),
 ];
+
+/// Filtri della Home, come su Spotify: Tutto, solo playlist o solo brani.
+pub const HOME_FILTERS: [&str; 3] = ["Tutto", "Playlist", "Brani"];
 
 /// Da dove viene una riga di brano (decide le voci del menu ⋮).
 #[derive(Clone, PartialEq)]
@@ -75,6 +79,8 @@ pub enum Target {
     Disco { title: String, rf: BrowseRef },
     Stats,
     Settings(SettingsPage),
+    /// Categoria di "Sfoglia tutto" (browse.rs).
+    Category { key: String, title: String },
 }
 
 #[derive(Clone)]
@@ -93,6 +99,8 @@ pub enum Act {
     Remember(Rc<RecentSearch>, Rc<Act>),
     /// Cerca subito questo testo (suggerimento o ricerca recente).
     Search(Rc<str>),
+    /// "+" di un brano consigliato o trovato: va nella playlist aperta (suggest.rs).
+    Add(Rc<Track>),
 }
 
 impl Act {
@@ -155,6 +163,10 @@ pub struct Built {
     pub back_actions: Vec<C>,
     pub field_at: i32,
     pub placeholder: String,
+    /// Campo bianco a pillola con testo nero (Cerca, come Android).
+    pub field_light: bool,
+    /// Colore dell'alone in cima alla pagina al posto di quello del tema (pagina di una categoria).
+    pub halo: Option<crate::theme::Rgb>,
     pub fixed: Vec<B>,
     pub fixed_acts: Vec<Act>,
     pub blocks: Vec<B>,
@@ -162,10 +174,15 @@ pub struct Built {
 }
 
 impl Built {
-    fn new() -> Built {
+    /// Spazio in fondo alla pagina sotto mini player e schede galleggianti (barInset di Android).
+    pub(super) fn bottom_inset(&mut self, with_mini: bool) {
+        self.push(B { kind: K::Space, value: if with_mini { 153.0 } else { 80.0 }, ..Default::default() }, Act::None);
+    }
+
+    pub(super) fn new() -> Built {
         Built { field_at: -1, ..Default::default() }
     }
-    fn push(&mut self, b: B, a: Act) {
+    pub(super) fn push(&mut self, b: B, a: Act) {
         self.blocks.push(b);
         self.acts.push(a);
     }
@@ -438,6 +455,7 @@ impl App {
                 out
             }
             Page::Stats { period, offset } => self.build_stats(*period, *offset),
+            Page::Category { key, title } => self.build_category(key, title),
             Page::Settings(s) => self.build_settings_page(*s),
         }
     }
@@ -445,57 +463,47 @@ impl App {
     // ------------------------------------------------------------------ Home
 
     fn build_home(&self) -> Built {
+        // Come HomeScreen di Android: intestazione con logo e filtri, scorciatoie (le prime 8
+        // playlist), Wrapped, Ascoltati di recente, Nuove uscite per te, Tendenze, le altre playlist.
         let mut out = Built::new();
-        out.add(B::new(K::Logo));
+        let filter = self.home_filter;
+        let (show_playlists, show_tracks) = (filter != 2, filter != 1);
+        out.push(
+            B {
+                kind: K::Logo,
+                cards: HOME_FILTERS.iter().enumerate().map(|(i, t)| C { title: (*t).into(), selected: i == filter as usize, ..Default::default() }).collect(),
+                ..Default::default()
+            },
+            Act::Key("home-filter"),
+        );
         let playlists = self.lib.playlists();
-        if !playlists.is_empty() {
-            let first: Vec<_> = playlists.iter().take(6).collect();
+        if !playlists.is_empty() && show_playlists {
+            let first: Vec<_> = playlists.iter().take(8).collect();
             out.push(
                 B { kind: K::Shortcuts, cards: first.iter().map(|p| C { title: p.name.clone(), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                 Act::Cards(Rc::new(first.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
             );
         }
-        self.wrapped_banners(&mut out);
+        if filter == 0 {
+            self.wrapped_banners(&mut out);
+        }
         let recent = Rc::new(self.lib.recent(20));
-        if !recent.is_empty() {
-            out.section("Continua ad ascoltare");
+        if !recent.is_empty() && show_tracks {
+            out.section("Ascoltati di recente");
             let src: Rc<str> = "Ascoltati di recente".into();
             out.push(
                 B {
                     kind: K::Cards,
-                    value: 156.0,
+                    value: 148.0,
                     cards: recent.iter().map(|t| C { title: t.title.clone(), subtitle: t.artists.clone(), cover: t.thumbnail.clone(), selected: t.id == self.current_id(), ..Default::default() }).collect(),
                     ..Default::default()
                 },
                 Act::Cards(Rc::new((0..recent.len()).map(|i| Act::Track(TrackAct { list: recent.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false })).collect())),
             );
         }
-        for (title, list) in [("Tendenze Italia", &TRENDS_ITALY[..]), ("Tendenze globali", &TRENDS_GLOBAL[..])] {
-            out.section(title);
-            out.push(
-                B {
-                    kind: K::Cards,
-                    value: 156.0,
-                    cards: list
-                        .iter()
-                        .map(|(id, t, s)| C { title: (*t).into(), subtitle: (*s).into(), cover: self.yt_lists.get(*id).map(|p| p.thumb.clone()).unwrap_or_default(), ..Default::default() })
-                        .collect(),
-                    ..Default::default()
-                },
-                Act::Cards(Rc::new(list.iter().map(|(id, t, _)| Act::Open(Target::YtList { id: (*id).into(), title: (*t).into() })).collect())),
-            );
-        }
-        if playlists.len() > 6 {
-            out.section("Altre playlist");
-            let others: Vec<_> = playlists.iter().skip(6).collect();
-            out.push(
-                B { kind: K::Cards, cards: others.iter().map(|p| C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
-                Act::Cards(Rc::new(others.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
-            );
-        }
         let followed: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
-        if !followed.is_empty() {
-            out.section("Nuove uscite");
+        if !followed.is_empty() && show_tracks {
+            out.section("Nuove uscite per te");
             let today = timeutil::today();
             let list = releases::for_home(&self.rel.followed_releases(&followed), timeutil::now_ms(), today.y);
             if list.is_empty() {
@@ -507,6 +515,31 @@ impl App {
                     Act::Cards(Rc::new(list.into_iter().map(|r| Act::Release(Rc::new(r), src.clone())).collect())),
                 );
             }
+        }
+        if show_playlists {
+            for (title, list) in [("Tendenze in Italia", &TRENDS_ITALY[..]), ("Tendenze nel mondo", &TRENDS_GLOBAL[..])] {
+                out.section(title);
+                out.push(
+                    B {
+                        kind: K::Cards,
+                        value: 156.0,
+                        cards: list
+                            .iter()
+                            .map(|(id, t, s)| C { title: (*t).into(), subtitle: (*s).into(), cover: self.yt_lists.get(*id).map(|p| p.thumb.clone()).unwrap_or_default(), ..Default::default() })
+                            .collect(),
+                        ..Default::default()
+                    },
+                    Act::Cards(Rc::new(list.iter().map(|(id, t, _)| Act::Open(Target::YtList { id: (*id).into(), title: (*t).into() })).collect())),
+                );
+            }
+        }
+        if playlists.len() > 8 && show_playlists {
+            out.section("Le tue playlist");
+            let others: Vec<_> = playlists.iter().skip(8).collect();
+            out.push(
+                B { kind: K::Cards, cards: others.iter().map(|p| C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                Act::Cards(Rc::new(others.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
+            );
         }
         if recent.is_empty() && playlists.is_empty() {
             out.add(B {
@@ -559,7 +592,7 @@ impl App {
             }
             (cur, 0)
         };
-        let p = theme::palette(&self.settings.theme);
+        let p = self.palette();
         out.push(
             B {
                 kind: K::Banner,
@@ -579,15 +612,29 @@ impl App {
     fn build_search(&self) -> Built {
         let mut out = Built::new();
         out.fix(B::titled(K::Title, "Cerca"), Act::None);
-        out.fix(B { kind: K::Chips, cards: SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)).collect(), ..Default::default() }, Act::Key("search-filter"));
-        out.field_at = 1;
-        out.placeholder = "Artisti, brani, album…".into();
         let typed = self.search.query.trim();
+        // Come Android: i filtri solo con del testo scritto; senza, uno spazio di 10 dp. Il blocco
+        // resta comunque, perché il campo sta sopra il blocco 1.
+        if typed.is_empty() {
+            out.fix(B { kind: K::Space, value: 10.0, ..Default::default() }, Act::None);
+        } else {
+            out.fix(B { kind: K::Chips, cards: SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)).collect(), ..Default::default() }, Act::Key("search-filter"));
+        }
+        out.field_at = 1;
+        out.field_light = true;
+        out.placeholder = "Cosa vuoi ascoltare?".into();
         match &self.search.state {
             SearchState::Loading => out.add(B::titled(K::Loading, "")),
             SearchState::Failed(e) => out.add(B { kind: K::Empty, title: "Ricerca non riuscita".into(), subtitle: e.clone(), ..Default::default() }),
-            // Campo vuoto: le ricerche recenti, con l'immagine di quanto cercato.
-            _ if typed.is_empty() => self.recent_searches(&mut out),
+            // Campo vuoto: le ricerche recenti, con l'immagine di quanto cercato, se il campo è
+            // attivo; altrimenti "Sfoglia tutto", i riquadri di generi e momenti.
+            _ if typed.is_empty() => {
+                if self.search.recents.is_empty() || !self.search.focused {
+                    self.browse_all(&mut out);
+                } else {
+                    self.recent_searches(&mut out);
+                }
+            }
             SearchState::Ready(r) if r.query.trim() == typed => {
                 if r.is_empty() {
                     out.add(B { kind: K::Empty, title: "Nessun risultato".into(), subtitle: "Prova con altre parole.".into(), ..Default::default() });
@@ -608,10 +655,6 @@ impl App {
 
     fn recent_searches(&self, out: &mut Built) {
         let list = &self.search.recents;
-        if list.is_empty() {
-            out.add(B { kind: K::Empty, title: "Cerca su Hybris".into(), subtitle: "Artisti, band, brani, album e playlist.".into(), ..Default::default() });
-            return;
-        }
         out.push(B { kind: K::Section, title: "Ricerche recenti".into(), meta: "Cancella".into(), ..Default::default() }, Act::Key("recent-clear"));
         for r in list {
             let inner = match r.kind {
@@ -769,7 +812,7 @@ impl App {
             B {
                 kind: K::Title,
                 title: "La tua libreria".into(),
-                cards: vec![icon_card("Statistiche", Ic::BarChart, false), icon_card("Importa playlist", Ic::Upload, false), icon_card("Nuova playlist", Ic::Add, false)],
+                cards: vec![icon_card("Statistiche", Ic::BarChart, false), icon_card("Importa playlist", Ic::Link, false), icon_card("Nuova playlist", Ic::Add, false)],
                 ..Default::default()
             },
             Act::Key("library-title"),
@@ -779,7 +822,16 @@ impl App {
         match self.libv.section {
             0 => {
                 let pls = self.lib.playlists();
-                if pls.is_empty() {
+                // Righe fisse in cima, come "Brani che ti piacciono" e "Download" su Spotify.
+                let (favs, offline) = (self.lib.favorites().len(), self.offline_tracks().len());
+                let pinned = [
+                    ("Brani preferiti", format!("Playlist • {}", count_label(favs)), Ic::Favorite, Rgb(0x4F, 0x2B, 0xD9), Rgb(0x9B, 0xB8, 0xF0)),
+                    ("Download", format!("Offline • {}", count_label(offline)), Ic::DownloadDone, Rgb(0x0B, 0x6B, 0x45), Rgb(0x1D, 0xB9, 0x54)),
+                ];
+                for (i, (t, s, ic, c1, c2)) in pinned.into_iter().enumerate() {
+                    out.push(B { kind: K::Pinned, title: t.into(), subtitle: s, icon: ic, color: Some(c1), color2: Some(c2), number: i as i32 + 1, ..Default::default() }, Act::Key("library-pinned"));
+                }
+                if pls.is_empty() && favs == 0 && offline == 0 {
                     out.add(B { kind: K::Empty, title: "Nessuna playlist".into(), subtitle: "Crea una playlist con + oppure importala da un link YouTube o Spotify.".into(), ..Default::default() });
                 }
                 for p in pls {
@@ -1068,7 +1120,15 @@ impl App {
                 Act::Key("selection-bar"),
             );
         } else if v.edit {
-            out.fix(B { kind: K::Bar, title: "Trascina per riordinare, − per togliere".into(), cards: vec![C { title: "Fine".into(), ..Default::default() }], ..Default::default() }, Act::Key("edit-bar"));
+            out.fix(
+                B {
+                    kind: K::Bar,
+                    title: "Trascina per riordinare, − per togliere".into(),
+                    cards: vec![C { title: "Aggiungi brani".into(), ..Default::default() }, C { title: "Fine".into(), ..Default::default() }],
+                    ..Default::default()
+                },
+                Act::Key("edit-bar"),
+            );
         }
         if let Some((_, removed)) = &v.undo {
             let n = removed.len();
@@ -1090,12 +1150,14 @@ impl App {
                 cover,
                 value: 180.0,
                 mode: 1,
+                // "Aggiungi a questa playlist" sotto il titolo, tranne durante la selezione.
+                flag: v.selection.is_none(),
                 ..Default::default()
             },
             Act::Key("collection"),
         );
         if total == 0 {
-            out.add(B { kind: K::Empty, title: "Playlist vuota".into(), subtitle: "Aggiungi brani dal menu di una canzone.".into(), ..Default::default() });
+            out.add(B { kind: K::Empty, title: "Playlist vuota".into(), subtitle: "Tocca \"Aggiungi a questa playlist\" qui sopra.".into(), ..Default::default() });
             return out;
         }
         let tagmap = self.lib.tag_map();
@@ -1145,7 +1207,29 @@ impl App {
             }
             out.push(b, Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Local(v.uid.clone()), filtered }));
         }
+        if v.selection.is_none() && !filtered {
+            self.suggested_into(&mut out, v, &all);
+        }
         out
+    }
+
+    /// "Brani consigliati" in fondo alla playlist: un "+" per brano, "Aggiorna" ne propone altri.
+    fn suggested_into(&self, out: &mut Built, v: &LocalView, all: &[Track]) {
+        if matches!(&v.suggest, Some(s) if s.is_empty()) {
+            return;
+        }
+        out.push(
+            B { kind: K::Section, title: "Brani consigliati".into(), subtitle: "In base a questa playlist".into(), meta: "Aggiorna".into(), mode: 1, ..Default::default() },
+            Act::Key("suggested"),
+        );
+        let Some(list) = &v.suggest else {
+            out.add(B::titled(K::Loading, ""));
+            return;
+        };
+        let present: std::collections::HashSet<&str> = all.iter().map(|t| t.id.as_str()).collect();
+        for t in list.iter().filter(|t| !present.contains(t.id.as_str())).take(super::suggest::SHOWN) {
+            out.push(super::suggest::add_row(t, false), Act::Add(Rc::new(t.clone())));
+        }
     }
 
     // ------------------------------------------------------------------ Statistiche
@@ -1188,7 +1272,7 @@ impl App {
                 ..Default::default()
             });
         }
-        let p = theme::palette(&self.settings.theme);
+        let p = self.palette();
         out.push(
             B { kind: K::Banner, title: wrapped_title(&s), subtitle: "Guarda la storia dei tuoi ascolti".into(), color: Some(p.cta[0]), color2: Some(p.cta[1]), flag: dark(p.cta_ink), ..Default::default() },
             Act::Story(period, offset),
@@ -1249,18 +1333,30 @@ impl App {
     fn build_settings(&self) -> Built {
         let mut out = Built::new();
         out.fix(B::titled(K::Title, "Impostazioni"), Act::None);
-        let cats = [
-            ("Qualità audio", "Streaming", Ic::Equalizer, SettingsPage::Quality),
-            ("Aspetto", "Tema dell'app", Ic::Palette, SettingsPage::Appearance),
-            ("Dati e spazio", "Cache audio, brani offline", Ic::Download, SettingsPage::Storage),
-            ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::BarChart, SettingsPage::Privacy),
-            ("Backup", "Esporta e importa la libreria", Ic::Backup, SettingsPage::Backup),
-            ("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Ic::Info, SettingsPage::Info),
+        // Come SettingsScreen di Android: scheda dell'app e categorie divise in gruppi. "Riproduzione"
+        // (interruzioni e risparmio energetico del telefono) su Windows non ha senso e non c'è.
+        let theme_name = theme::THEMES[theme::index_of(&self.settings.theme)].1;
+        out.add(B { kind: K::Appcard, subtitle: format!("Versione {} • Tema {theme_name}", crate::APP_VERSION), ..Default::default() });
+        let groups: [(&str, &[(&str, &str, Ic, SettingsPage)]); 5] = [
+            ("Ascolto", &[("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality)]),
+            (
+                "Libreria e dati",
+                &[
+                    ("Dati e spazio", "Cache audio, brani offline, copertine", Ic::StorageOutline, SettingsPage::Storage),
+                    ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::InsightsOutline, SettingsPage::Privacy),
+                    ("Backup", "Esporta e importa la libreria", Ic::BackupOutline, SettingsPage::Backup),
+                ],
+            ),
+            ("Personalizza", &[("Aspetto", "Tema dell'app", Ic::PaletteOutline, SettingsPage::Appearance)]),
+            ("Dispositivi", &[("Connect", "Telefono come telecomando, libreria sincronizzata in Wi-Fi", Ic::Devices, SettingsPage::Connect)]),
+            ("Hybris", &[("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Ic::InfoOutline, SettingsPage::Info)]),
         ];
-        for (t, s, ic, page) in cats {
-            out.push(B { kind: K::Category, title: t.into(), subtitle: s.into(), icon: ic, ..Default::default() }, Act::Open(Target::Settings(page)));
+        for (group, cats) in groups {
+            out.add(B::titled(K::Group, group));
+            for (t, s, ic, page) in cats {
+                out.push(B { kind: K::Category, title: (*t).into(), subtitle: (*s).into(), icon: *ic, ..Default::default() }, Act::Open(Target::Settings(*page)));
+            }
         }
-        out.add(B::titled(K::Footer, format!("Hybris {}", env!("CARGO_PKG_VERSION"))));
         out
     }
 
@@ -1278,12 +1374,19 @@ impl App {
             SettingsPage::Appearance => {
                 out.back_title = "Aspetto".into();
                 out.section("Colore dell'app");
-                out.text("", "Pulsanti, barre, icone attive e sfumature del player.");
+                out.text("", "Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente).");
                 let cur = theme::index_of(&self.settings.theme);
                 out.push(
                     B {
                         kind: K::Colors,
-                        cards: theme::THEMES.iter().enumerate().map(|(i, (_, name, base, on))| C { title: (*name).into(), color: Some(*base), color2: Some(*on), selected: i == cur, ..Default::default() }).collect(),
+                        // Adattivo: cerchio a sfumatura (state 1), perché il colore cambia con la copertina.
+                        cards: theme::app_choices()
+                            .into_iter()
+                            .map(|i| {
+                                let (key, name, base, on) = theme::THEMES[i];
+                                C { title: name.into(), color: Some(base), color2: Some(on), selected: i == cur, state: theme::is_adaptive(key) as i32, ..Default::default() }
+                            })
+                            .collect(),
                         ..Default::default()
                     },
                     Act::Key("theme"),
@@ -1306,14 +1409,16 @@ impl App {
                 let used = crate::store::cache_bytes();
                 out.section("Cache audio");
                 out.text("", "I brani ascoltati restano qui e non consumano più dati. Quando è piena si eliminano quelli ascoltati meno di recente.");
-                out.add(B { kind: K::Info, title: "In uso".into(), subtitle: format!("{:.0} MB di {limit} MB", mb(used)), ..Default::default() });
-                out.add(B { kind: K::Info, title: "Spazio massimo".into(), subtitle: format!("{limit} MB (da {} a {} MB)", crate::store::MIN_MB, crate::store::MAX_MB), ..Default::default() });
+                let in_use = if limit == 0 { "Solo streaming: l'audio resta in RAM, sul disco non si salva niente".to_string() } else { format!("{:.0} MB di {limit} MB", mb(used)) };
+                out.add(B { kind: K::Info, title: "In uso".into(), subtitle: in_use, ..Default::default() });
+                let max = if limit == 0 { "0 MB (solo RAM)".to_string() } else { format!("{limit} MB") };
+                out.add(B { kind: K::Info, title: "Spazio massimo".into(), subtitle: format!("{max} · da 0 (solo RAM) a {} MB", crate::store::MAX_MB), ..Default::default() });
                 out.push(
                     B {
                         kind: K::Buttons,
                         cards: vec![
-                            button("− 100 MB", Ic::None, 1),
-                            button("+ 100 MB", Ic::None, 1),
+                            button("− Meno spazio", Ic::None, 1),
+                            button("+ Più spazio", Ic::None, 1),
                             button("Svuota cache audio", Ic::Delete, 1),
                         ],
                         ..Default::default()
@@ -1333,9 +1438,59 @@ impl App {
                 out.push(B { kind: K::Buttons, cards: vec![button("Esporta", Ic::Upload, 0), button("Importa", Ic::Download, 1)], ..Default::default() }, Act::Key("backup"));
                 out.text("", "Importare aggiunge solo quello che manca, anche le playlist cancellate dopo il backup: non cancella niente.");
             }
+            SettingsPage::Connect => {
+                out.back_title = "Connect".into();
+                let r = self.connect_page_rows();
+                out.section("Telefono e PC insieme");
+                out.text(
+                    "",
+                    "Dal telefono comandi la musica del PC (play, coda, volume, shuffle) e le playlist e i preferiti restano uguali sui due. Solo sulla rete di casa (Wi-Fi o cavo), tutto cifrato. Ogni telefono si abbina una volta con un PIN.",
+                );
+                if !r.available {
+                    out.add(B { kind: K::Info, title: "Stato".into(), subtitle: "Non disponibile: il certificato del PC non si è potuto creare (vedi il registro in Info).".into(), ..Default::default() });
+                } else {
+                    out.push(B { kind: K::Radio, title: "Acceso".into(), flag: r.enabled, ..Default::default() }, Act::Key("connect-on"));
+                    out.push(B { kind: K::Radio, title: "Spento (porta chiusa, il PC non si fa vedere in rete)".into(), flag: !r.enabled, ..Default::default() }, Act::Key("connect-off"));
+                    let state = if !r.enabled {
+                        "Spento".to_string()
+                    } else if r.port == 0 {
+                        "Avvio in corso…".to_string()
+                    } else if r.connected > 0 {
+                        format!("In ascolto sulla porta {} · {} collegati", r.port, r.connected)
+                    } else {
+                        format!("In ascolto sulla porta {} · nessun telefono collegato", r.port)
+                    };
+                    out.add(B { kind: K::Info, title: "Stato".into(), subtitle: state, ..Default::default() });
+                    out.add(B { kind: K::Info, title: "Nome del PC".into(), subtitle: r.name.clone(), ..Default::default() });
+                    if r.enabled {
+                        if let Some(ip) = &r.address {
+                            let addr = if r.port == crate::connect::server::PORT { ip.clone() } else { format!("{ip}:{}", r.port) };
+                            out.add(B { kind: K::Info, title: "Indirizzo del PC".into(), subtitle: format!("{addr} · da scrivere sul telefono solo se non trova il PC da solo"), ..Default::default() });
+                        }
+                    }
+                    if r.enabled {
+                        out.push(B { kind: K::Buttons, cards: vec![button("Abbina un telefono", Ic::Add, 1)], ..Default::default() }, Act::Key("connect-pair"));
+                    }
+                    out.section("Telefoni abbinati");
+                    if r.devices.is_empty() {
+                        out.text("", "Nessuno. Gli altri sulla stessa rete non vedono il nome di questo PC e non possono collegarsi senza il PIN.");
+                    } else {
+                        for (name, seen) in &r.devices {
+                            out.add(B { kind: K::Info, title: name.clone(), subtitle: seen.clone(), ..Default::default() });
+                        }
+                        out.push(
+                            B { kind: K::Buttons, cards: r.devices.iter().map(|(n, _)| button(&format!("Rimuovi {n}"), Ic::Delete, 1)).collect(), ..Default::default() },
+                            Act::Key("connect-remove"),
+                        );
+                    }
+                    out.section("Sicurezza");
+                    out.add(B { kind: K::Info, title: "Impronta del certificato".into(), subtitle: r.fingerprint.clone(), ..Default::default() });
+                    out.text("", "Il telefono la fissa all'abbinamento: se un altro dispositivo si spaccia per questo PC, il collegamento viene rifiutato.");
+                }
+            }
             SettingsPage::Info => {
                 out.back_title = "Info e diagnostica".into();
-                out.add(B { kind: K::Text, title: format!("Hybris {}", env!("CARGO_PKG_VERSION")), subtitle: "Solo audio, nessun account.".into(), flag: true, value: 18.0, ..Default::default() });
+                out.add(B { kind: K::Text, title: format!("Hybris {}", crate::APP_VERSION), subtitle: "Solo audio, nessun account.".into(), flag: true, value: 18.0, ..Default::default() });
                 out.section("Sorgente audio");
                 let src = if self.now.last_source.is_empty() { "Nessun brano caricato da YouTube in questa sessione.".to_string() } else { format!("Ultimo brano da: {}", self.now.last_source) };
                 out.add(B { kind: K::Info, title: "In ascolto".into(), subtitle: src, ..Default::default() });

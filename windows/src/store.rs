@@ -1,6 +1,7 @@
 //! Audio su disco, come su Android (AudioCacheProvider e OfflineDownloadManager):
-//! - cache dei brani ascoltati: un file per brano e qualità, con un limite in MB (100–2000, a
-//!   passi di 100); quando è piena si eliminano i brani usati meno di recente;
+//! - cache dei brani ascoltati: un file per brano e qualità, con un limite in MB (0–2048, uno di
+//!   [`STOPS_MB`]); quando è piena si eliminano i brani usati meno di recente. A 0 MB non si
+//!   scrive niente: l'audio resta solo in RAM;
 //! - brani offline scaricati: non contano nella cache e non si eliminano mai da soli.
 //! I file stanno in %LOCALAPPDATA%\Hybris (dati locali del PC, non sincronizzati col profilo).
 //! Il nome dice da dove viene l'audio: "{id}" è l'audio del video stesso, "{id}~{brano}" quello
@@ -15,17 +16,25 @@ use std::time::{Duration, SystemTime};
 use crate::diag;
 use crate::extractor::{AudioQuality, Extractor};
 
-pub const DEFAULT_MB: u64 = 500;
-pub const MIN_MB: u64 = 100;
-pub const MAX_MB: u64 = 2000;
-pub const STEP_MB: u64 = 100;
+pub const DEFAULT_MB: u64 = 100;
+pub const MIN_MB: u64 = 0;
+pub const MAX_MB: u64 = 2048;
+/// Valori ammessi, gli stessi del cursore di Android (CACHE_STOPS_MB): fitti in basso, larghi in alto.
+pub const STOPS_MB: &[u64] = &[0, 50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 800, 900, 1000, 1200, 1400, 1600, 1800, 2048];
 
 static LIMIT_MB: AtomicU64 = AtomicU64::new(DEFAULT_MB);
 
-/// Limite valido più vicino, a passi di 100 MB (clampCache su Android).
+/// Limite valido più vicino (a parità il più piccolo), come clampCache su Android.
 pub fn clamp_mb(mb: i64) -> u64 {
     let c = mb.clamp(MIN_MB as i64, MAX_MB as i64) as u64;
-    (c + STEP_MB / 2) / STEP_MB * STEP_MB
+    *STOPS_MB.iter().min_by_key(|s| s.abs_diff(c)).unwrap()
+}
+
+/// Valore successivo (o precedente) della scala, per i pulsanti + e −.
+pub fn step_mb(cur: u64, up: bool) -> u64 {
+    let i = STOPS_MB.iter().position(|s| *s == clamp_mb(cur as i64)).unwrap_or(0);
+    let j = if up { (i + 1).min(STOPS_MB.len() - 1) } else { i.saturating_sub(1) };
+    STOPS_MB[j]
 }
 
 fn base() -> PathBuf {
@@ -169,7 +178,12 @@ pub fn limit_mb() -> u64 {
 /// Nuovo limite: lo spazio in eccesso si libera subito.
 pub fn set_limit_mb(mb: u64) {
     LIMIT_MB.store(clamp_mb(mb as i64), Ordering::Relaxed);
-    evict_in(&cache_dir(), limit_mb() * 1024 * 1024);
+    if limit_mb() == 0 {
+        // Solo RAM: via subito tutto, anche i file temporanei rimasti.
+        clear_cache();
+    } else {
+        evict_in(&cache_dir(), limit_mb() * 1024 * 1024);
+    }
 }
 
 /// Toglie i file usati meno di recente finché la cartella sta nel limite.
@@ -381,10 +395,22 @@ mod tests {
 
     #[test]
     fn limits_round_like_android() {
-        assert_eq!(clamp_mb(0), 100);
-        assert_eq!(clamp_mb(149), 100);
-        assert_eq!(clamp_mb(150), 200);
-        assert_eq!(clamp_mb(9999), 2000);
+        assert_eq!(clamp_mb(0), 0);
+        assert_eq!(clamp_mb(-5), 0);
+        assert_eq!(clamp_mb(24), 0);
+        assert_eq!(clamp_mb(25), 0, "a parità il più piccolo");
+        assert_eq!(clamp_mb(26), 50);
+        assert_eq!(clamp_mb(149), 150);
+        assert_eq!(clamp_mb(2000), 2048, "il vecchio massimo diventa 2 GB");
+        assert_eq!(clamp_mb(1100), 1000);
+        assert_eq!(clamp_mb(9999), 2048);
+        assert_eq!(clamp_mb(DEFAULT_MB as i64), 100);
+        assert_eq!(step_mb(0, false), 0);
+        assert_eq!(step_mb(0, true), 50);
+        assert_eq!(step_mb(100, false), 50);
+        assert_eq!(step_mb(1800, true), 2048);
+        assert_eq!(step_mb(2048, true), 2048);
+        assert_eq!(step_mb(1100, true), 1200, "un valore vecchio fuori scala parte dal più vicino");
     }
 
     #[test]

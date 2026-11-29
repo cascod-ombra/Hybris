@@ -52,11 +52,12 @@ impl InnerTubeConfig {
     pub fn player_chain(&self) -> Vec<ClientConfig> {
         let published = if self.players.is_empty() { vec![self.player.clone()] } else { self.players.clone() };
         let mut seen = HashSet::new();
-        published
+        let chain = published
             .into_iter()
             .chain(defaults::players())
             .filter(|c| seen.insert(c.client_name.clone()))
-            .collect()
+            .collect::<Vec<_>>();
+        opus_first(chain)
     }
 
     /// Nomi dei client che la configurazione nomina (solo su questi la si giudica).
@@ -67,6 +68,16 @@ impl InnerTubeConfig {
             self.players.iter().map(|c| c.client_name.clone()).collect()
         }
     }
+}
+
+/// Client che danno solo AAC: misurato il 2026-11-28, IOS_PRODUCER non offre l'Opus 251 (VISIONOS e
+/// ANDROID_VR sì). Si mettono in coda qualunque ordine pubblichi il file remoto.
+pub const AAC_ONLY: &[&str] = &["IOS_PRODUCER"];
+
+/// Stesso ordine, con i client [`AAC_ONLY`] in fondo (ordinamento stabile).
+pub fn opus_first(mut chain: Vec<ClientConfig>) -> Vec<ClientConfig> {
+    chain.sort_by_key(|c| AAC_ONLY.contains(&c.client_name.as_str()));
+    chain
 }
 
 pub mod defaults {
@@ -129,7 +140,7 @@ pub mod defaults {
 
     /// Catena integrata, usata quando il file remoto non c'è o non nomina un client.
     pub fn players() -> Vec<ClientConfig> {
-        vec![player(), ios_producer(), android_vr()]
+        vec![player(), android_vr(), ios_producer()]
     }
 
     pub fn music() -> ClientConfig {
@@ -683,7 +694,7 @@ mod tests {
         assert!(c.player.base_url.ends_with('/'));
         assert_eq!(c.music, defaults::music());
         let chain: Vec<_> = c.player_chain().into_iter().map(|c| c.client_name).collect();
-        assert_eq!(chain, ["IOS", "VISIONOS", "IOS_PRODUCER", "ANDROID_VR"]);
+        assert_eq!(chain, ["IOS", "VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
         assert!(parse("{}").is_none());
         assert!(parse("not json").is_none());
         assert!(parse_payload(&serde_json::json!({"player": defaults::player()}).to_string()).is_none(), "no issuedAt");
@@ -704,7 +715,7 @@ mod tests {
         let c = parse(&text).unwrap();
         assert_eq!(c.players.len(), MAX_PLAYERS);
         let chain: Vec<_> = c.player_chain().into_iter().map(|c| c.client_name).collect();
-        assert_eq!(chain, ["VISIONOS", "IOS_PRODUCER", "ANDROID_VR"]);
+        assert_eq!(chain, ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
     }
 
     fn signed_state(issued: i64) -> ConfigState {

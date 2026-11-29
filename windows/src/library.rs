@@ -109,6 +109,9 @@ pub struct Library {
     plays: Vec<BPlay>,
     /// Ultimo errore di salvataggio (mostrato una volta nella finestra).
     pub save_error: Option<String>,
+    /// Cresce a ogni cambio di playlist o preferiti (Connect: i telefoni si risincronizzano).
+    sync_gen: u64,
+    sync_fp: u64,
 }
 
 impl Library {
@@ -119,8 +122,9 @@ impl Library {
         let plays = std::fs::read_to_string(&plays_path)
             .map(|s| s.lines().filter_map(|l| serde_json::from_str::<BPlay>(l).ok()).collect())
             .unwrap_or_default();
-        let mut lib = Library { path, plays_path, data, index: HashMap::new(), plays, save_error: None };
+        let mut lib = Library { path, plays_path, data, index: HashMap::new(), plays, save_error: None, sync_gen: now_ms().max(1) as u64, sync_fp: 0 };
         lib.reindex();
+        lib.sync_fp = lib.sync_fingerprint();
         lib
     }
 
@@ -129,6 +133,11 @@ impl Library {
     }
 
     fn save(&mut self) {
+        let fp = self.sync_fingerprint();
+        if fp != self.sync_fp {
+            self.sync_fp = fp;
+            self.sync_gen += 1;
+        }
         let res = (|| -> std::io::Result<()> {
             if let Some(p) = self.path.parent() {
                 std::fs::create_dir_all(p)?;
@@ -584,6 +593,134 @@ impl Library {
         }
     }
 
+    // ------------------------------------------------------------ Connect
+
+    /// Impronta di quello che si sincronizza col telefono (playlist e preferiti).
+    fn sync_fingerprint(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for p in &self.data.playlists {
+            (&p.uid, &p.name, &p.source, &p.source_url, &p.track_ids, p.updated_at).hash(&mut h);
+        }
+        for t in self.data.tracks.iter().filter(|t| t.favorite) {
+            t.id.hash(&mut h);
+        }
+        h.finish()
+    }
+
+    pub fn sync_gen(&self) -> u64 {
+        self.sync_gen
+    }
+
+    /// Playlist e preferiti nella forma di Connect, già nei limiti che il telefono accetta.
+    pub fn sync_snapshot(&self) -> crate::connect::proto::Snapshot {
+        use crate::connect::proto::{self as p, SPlaylist, Snapshot, WTrack};
+        let mut total = 0usize;
+        let mut playlists = Vec::new();
+        for b in &self.data.playlists {
+            if playlists.len() >= p::LIMIT_PLAYLISTS || !p::is_hex(&b.uid, 32) {
+                continue;
+            }
+            let mut seen = HashSet::new();
+            let room = p::LIMIT_IDS_PER_PLAYLIST.min(p::LIMIT_IDS_TOTAL - total);
+            let ids: Vec<String> = b.track_ids.iter().filter(|id| p::is_video_id(id) && seen.insert(id.as_str())).take(room).cloned().collect();
+            total += ids.len();
+            let name = p::clean(b.name.trim(), 200);
+            playlists.push(SPlaylist {
+                uid: b.uid.clone(),
+                name: if name.trim().is_empty() { "Playlist".into() } else { name },
+                src: if matches!(b.source.as_str(), "local" | "youtube" | "spotify") { b.source.clone() } else { "local".into() },
+                url: p::safe_url(b.source_url.as_deref().unwrap_or("")),
+                ids,
+                upd: b.updated_at.clamp(0, p::LIMIT_TIME_MS),
+            });
+        }
+        let favs: Vec<String> = self.data.tracks.iter().filter(|t| t.favorite && p::is_video_id(&t.id)).take(p::LIMIT_TRACKS).map(|t| t.id.clone()).collect();
+        let used: HashSet<&str> = playlists.iter().flat_map(|p| p.ids.iter()).chain(favs.iter()).map(String::as_str).collect();
+        let tracks = self
+            .data
+            .tracks
+            .iter()
+            .filter(|t| used.contains(t.id.as_str()))
+            .take(p::LIMIT_TRACKS)
+            .map(|t| WTrack {
+                id: t.id.clone(),
+                title: p::clean(&t.title, 300),
+                artists: p::clean(&t.artist, 300),
+                dur: t.duration_sec.clamp(0, 24 * 3600) as u32,
+                thumb: p::safe_url(if t.low_thumb.is_empty() { &t.high_thumb } else { &t.low_thumb }),
+            })
+            .collect();
+        Snapshot { tracks, playlists, favs }
+    }
+
+    /// Applica il risultato di un'unione con il telefono. true se è cambiato qualcosa.
+    pub fn apply_sync(&mut self, s: &crate::connect::proto::Snapshot) -> bool {
+        use crate::connect::proto::{is_hex, is_video_id};
+        let before = self.sync_fingerprint();
+        for w in &s.tracks {
+            self.upsert(&Track {
+                id: w.id.clone(),
+                title: w.title.clone(),
+                artists: w.artists.clone(),
+                duration: if w.dur > 0 { format_duration(w.dur as u64) } else { String::new() },
+                thumbnail: w.thumb.clone(),
+                ..Default::default()
+            });
+        }
+        let now = now_ms();
+        let want: HashSet<&str> = s.favs.iter().map(String::as_str).collect();
+        for id in &s.favs {
+            if !self.index.contains_key(id) {
+                self.upsert(&Track { id: id.clone(), ..Default::default() });
+            }
+        }
+        for t in self.data.tracks.iter_mut() {
+            let on = want.contains(t.id.as_str());
+            // Solo i brani che la sincronizzazione conosce (ID di YouTube) perdono il cuore.
+            if t.favorite != on && (on || is_video_id(&t.id)) {
+                t.favorite = on;
+                t.favorite_at = now;
+            }
+        }
+        // Playlist tolte dall'unione (solo quelle che si sincronizzano, con uid esadecimale).
+        let keep: HashSet<&str> = s.playlists.iter().map(|p| p.uid.as_str()).collect();
+        let gone: Vec<String> = self.data.playlists.iter().filter(|p| is_hex(&p.uid, 32) && !keep.contains(p.uid.as_str())).map(|p| p.uid.clone()).collect();
+        for uid in &gone {
+            self.data.playlists.retain(|p| &p.uid != uid);
+            self.data.skipped.remove(uid);
+            self.data.sorts.remove(uid);
+        }
+        for sp in &s.playlists {
+            match self.data.playlists.iter_mut().find(|p| p.uid == sp.uid) {
+                Some(p) => {
+                    // Gli elementi che non si sincronizzano (non ID di YouTube) restano in fondo.
+                    let ids = keep_local_items(&p.track_ids, &sp.ids);
+                    if p.name != sp.name || p.track_ids != ids {
+                        p.name = sp.name.clone();
+                        p.track_ids = ids;
+                        p.updated_at = p.updated_at.max(sp.upd);
+                    }
+                    if p.source_url.is_none() && !sp.url.is_empty() {
+                        p.source_url = Some(sp.url.clone());
+                    }
+                }
+                None => self.data.playlists.push(BPlaylist {
+                    uid: sp.uid.clone(),
+                    name: sp.name.clone(),
+                    source: sp.src.clone(),
+                    source_url: (!sp.url.is_empty()).then(|| sp.url.clone()),
+                    created_at: now,
+                    updated_at: sp.upd,
+                    track_ids: sp.ids.clone(),
+                }),
+            }
+        }
+        let changed = self.sync_fingerprint() != before;
+        self.save();
+        changed
+    }
+
     // ------------------------------------------------------------ backup
 
     pub fn snapshot(&self, app_version: &str) -> BackupSnapshot {
@@ -646,6 +783,43 @@ impl Library {
     }
 }
 
+/// Brani della playlist dopo l'unione: [merged] dà gli ID di YouTube; gli altri elementi (file
+/// locali, che non si sincronizzano) restano dopo lo stesso brano di prima, o in fondo se quel
+/// brano non c'è più. Se gli ID di YouTube non cambiano, la playlist resta identica.
+pub(crate) fn keep_local_items(old: &[String], merged: &[String]) -> Vec<String> {
+    use crate::connect::proto::is_video_id;
+    let vids: Vec<&String> = old.iter().filter(|id| is_video_id(id)).collect();
+    if vids.len() == merged.len() && vids.iter().zip(merged).all(|(a, b)| *a == b) {
+        return old.to_vec();
+    }
+    let mut head: Vec<String> = Vec::new();
+    let mut after: Vec<(String, Vec<String>)> = Vec::new();
+    let mut prev: Option<String> = None;
+    for id in old {
+        if is_video_id(id) {
+            prev = Some(id.clone());
+        } else if let Some(p) = &prev {
+            match after.iter_mut().find(|(k, _)| k == p) {
+                Some((_, v)) => v.push(id.clone()),
+                None => after.push((p.clone(), vec![id.clone()])),
+            }
+        } else {
+            head.push(id.clone());
+        }
+    }
+    let mut out = head;
+    for id in merged {
+        out.push(id.clone());
+        if let Some(i) = after.iter().position(|(k, _)| k == id) {
+            out.extend(after.remove(i).1);
+        }
+    }
+    for (_, v) in after {
+        out.extend(v);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,6 +832,57 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hybris-test-{name}-{}", fastrand::u64(..)));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn local_files_stay_where_they_were_after_a_sync() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let (a, b, c) = ("aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc");
+        let old = s(&["C:/f0.mp3", a, "C:/f1.mp3", b]);
+        assert_eq!(keep_local_items(&old, &s(&[a, b])), old);
+        assert_eq!(keep_local_items(&old, &s(&[b, a, c])), s(&["C:/f0.mp3", b, a, "C:/f1.mp3", c]));
+        assert_eq!(keep_local_items(&old, &s(&[b])), s(&["C:/f0.mp3", b, "C:/f1.mp3"]));
+        assert_eq!(keep_local_items(&[], &s(&[a])), s(&[a]));
+    }
+
+    #[test]
+    fn connect_snapshot_round_trip() {
+        use crate::connect::proto::{SPlaylist, WTrack, check_snapshot};
+        let dir = tmpdir("sync");
+        let mut lib = Library::open(&dir);
+        let g0 = lib.sync_gen();
+        let id = |c: char| format!("{c}{}", "x".repeat(10));
+        let uid = lib.create_playlist("Corsa", "local", None, &[tr(&id('a')), tr(&id('b')), tr("locale")]);
+        lib.set_favorite(&tr(&id('b')), true);
+        assert!(lib.sync_gen() > g0, "playlist e cuori cambiano la generazione");
+        let g1 = lib.sync_gen();
+        lib.mark_played(&tr(&id('a')), 9);
+        assert_eq!(lib.sync_gen(), g1, "un ascolto non fa risincronizzare");
+        let snap = lib.sync_snapshot();
+        assert!(check_snapshot(&snap).is_ok(), "il telefono accetta quello che il PC manda");
+        assert_eq!(snap.playlists[0].ids, vec![id('a'), id('b')], "solo ID di YouTube");
+        assert_eq!(snap.favs, vec![id('b')]);
+        assert!(!lib.apply_sync(&snap), "riapplicare la propria libreria non cambia niente");
+        assert_eq!(lib.sync_gen(), g1);
+        // Dal telefono: playlist rinominata con un brano in piu, nuova playlist, cuore spostato.
+        let mut s2 = snap.clone();
+        s2.playlists[0].name = "Corsa lunga".into();
+        s2.playlists[0].ids.push(id('c'));
+        s2.tracks.push(WTrack { id: id('c'), title: "Nuovo".into(), artists: "B".into(), dur: 200, thumb: String::new() });
+        s2.playlists.push(SPlaylist { uid: "f".repeat(32), name: "Dal telefono".into(), src: "local".into(), url: String::new(), ids: vec![id('c')], upd: 5 });
+        s2.favs = vec![id('c')];
+        assert!(lib.apply_sync(&s2));
+        assert_eq!(lib.playlist(&uid).unwrap().name, "Corsa lunga");
+        assert_eq!(lib.playlist(&uid).unwrap().track_ids, vec![id('a'), id('b'), "locale".to_string(), id('c')], "l'elemento non sincronizzato resta al suo posto");
+        assert_eq!(lib.track(&id('c')).unwrap().title, "Nuovo");
+        assert!(lib.is_favorite(&id('c')) && !lib.is_favorite(&id('b')));
+        assert_eq!(lib.playlists().len(), 2);
+        // Playlist cancellata dall'unione.
+        let mut s3 = lib.sync_snapshot();
+        s3.playlists.retain(|p| p.uid != uid);
+        assert!(lib.apply_sync(&s3));
+        assert!(lib.playlist(&uid).is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -46,6 +46,16 @@ pub enum Ic {
     Share,
     Favorite,
     FavoriteBorder,
+    // A contorno, per le Impostazioni.
+    GraphicEq,
+    StorageOutline,
+    PaletteOutline,
+    InsightsOutline,
+    BackupOutline,
+    Devices,
+    InfoOutline,
+    Link,
+    DownloadDone,
 }
 
 pub fn icon(i: &Icons, ic: Ic) -> SharedString {
@@ -80,6 +90,15 @@ pub fn icon(i: &Icons, ic: Ic) -> SharedString {
         Ic::Share => i.get_share(),
         Ic::Favorite => i.get_favorite(),
         Ic::FavoriteBorder => i.get_favorite_border(),
+        Ic::GraphicEq => i.get_graphic_eq(),
+        Ic::StorageOutline => i.get_storage_outline(),
+        Ic::PaletteOutline => i.get_palette_outline(),
+        Ic::InsightsOutline => i.get_insights_outline(),
+        Ic::BackupOutline => i.get_backup_outline(),
+        Ic::Devices => i.get_devices(),
+        Ic::InfoOutline => i.get_info_outline(),
+        Ic::Link => i.get_link(),
+        Ic::DownloadDone => i.get_download_done(),
     }
 }
 
@@ -173,7 +192,11 @@ fn main_size(kind: BlockKind) -> u32 {
 }
 
 fn card_size(kind: BlockKind) -> u32 {
-    if kind == BlockKind::Shortcuts { covers::SMALL } else { covers::MEDIUM }
+    match kind {
+        BlockKind::Shortcuts => covers::SMALL,
+        BlockKind::Tiles => covers::TILE,
+        _ => covers::MEDIUM,
+    }
 }
 
 pub fn to_card(c: &C, icons: &Icons, size: u32) -> Card {
@@ -278,6 +301,7 @@ impl List {
 pub struct CoverEntry {
     pub image: Image,
     pub tint: Option<[u8; 3]>,
+    pub accent: Option<[u8; 3]>,
 }
 
 /// Copertine pronte, con un tetto di memoria: oltre si tolgono le meno usate di recente. Quelle
@@ -375,7 +399,7 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
         }
         None => (Image::default(), 64),
     };
-    let entry = CoverEntry { image, tint: done.tint };
+    let entry = CoverEntry { image, tint: done.tint, accent: done.accent };
     COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     let (size, url) = done.key.split_once('|').unwrap_or(("0", ""));
     (url.to_string(), size.parse().unwrap_or(0), entry)
@@ -386,7 +410,7 @@ mod tests {
     use super::*;
 
     fn entry() -> CoverEntry {
-        CoverEntry { image: Image::default(), tint: None }
+        CoverEntry { image: Image::default(), tint: None, accent: None }
     }
 
     #[test]

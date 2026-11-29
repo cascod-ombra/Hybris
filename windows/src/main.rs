@@ -4,6 +4,10 @@
 mod audio;
 mod backup;
 mod config;
+/// Versione mostrata e usata nei rilasci (Telegram, Drive): +0.01 a ogni EXE inviato.
+pub const APP_VERSION: &str = "0.05(alpha)";
+
+mod connect;
 mod covers;
 mod diag;
 mod extractor;
@@ -29,6 +33,7 @@ mod tracker;
 mod theme;
 mod win;
 mod ytmusic;
+mod ytsync;
 
 use std::sync::Arc;
 
@@ -61,7 +66,7 @@ fn main() {
         }
         Some("yt") => {
             // Prova del client YouTube Music: hybris yt <search|artist|album|playlist|radio|meta|links|import|releases> <arg>
-            let it = InnerTube::new(http, repo);
+            let it = InnerTube::new(http.clone(), repo);
             let yt = ytmusic::YtMusic { it: &it };
             let arg = args.get(2..).map(|a| a.join(" ")).unwrap_or_default();
             let show = |t: &queue::Track| println!("  {} | {} | {} | {} | main={} | {}", t.id, t.title, t.artists, t.duration, t.main_artist, t.plays);
@@ -87,6 +92,45 @@ fn main() {
                     match yt.search_filtered(&arg, filter) {
                         Ok(v) => v.iter().take(8).for_each(|x| println!("  {}", format!("{x:?}").chars().take(200).collect::<String>())),
                         Err(e) => println!("errore: {e}"),
+                    }
+                }
+                Some("playlist-thumb") => match yt.playlist_thumb(&arg) {
+                    Ok(u) => println!("{u}"),
+                    Err(e) => println!("errore: {e}"),
+                },
+                // Riquadri di "Sfoglia tutto" come PNG (512x288, senza scritta), per controllarli
+                // senza aprire la finestra: stessa copertina e stessa bicromia dell'app.
+                Some("browse-tiles") => {
+                    let dir = std::path::PathBuf::from(&arg);
+                    let _ = std::fs::create_dir_all(&dir);
+                    for c in &gui::browse::CATEGORIES {
+                        let id = c.playlists[0].0;
+                        let url = match yt.playlist_thumb(id) {
+                            Ok(u) if !u.is_empty() => u,
+                            Ok(_) => {
+                                println!("{}: nessuna copertina", c.key);
+                                continue;
+                            }
+                            Err(e) => {
+                                println!("{}: errore {e}", c.key);
+                                continue;
+                            }
+                        };
+                        let (w, h) = (512u32, 288u32);
+                        let rgb = gui::browse::rgb_of(c.color);
+                        let mut tile = image::RgbaImage::from_pixel(w, h, image::Rgba([rgb.0, rgb.1, rgb.2, 255]));
+                        match covers::load_image(&http, &gui::browse::duo_url(c.color, &url), h) {
+                            Some(art) => {
+                                let art = image::imageops::resize(&art, h, h, image::imageops::FilterType::Triangle);
+                                image::imageops::replace(&mut tile, &art, (w - h) as i64, 0);
+                                let out = dir.join(format!("{}.png", c.key));
+                                match tile.save(&out) {
+                                    Ok(()) => println!("{}: {}", c.key, out.display()),
+                                    Err(e) => println!("{}: non salvato: {e}", c.key),
+                                }
+                            }
+                            None => println!("{}: immagine non scaricata ({url})", c.key),
+                        }
                     }
                 }
                 Some("artist") => match yt.artist(&arg) {
@@ -141,6 +185,16 @@ fn main() {
                     match yt.song_links(&arg) {
                         Ok(l) => println!("artisti {:?} album {:?}", l.artists.iter().map(|a| (&a.id, &a.name)).collect::<Vec<_>>(), l.album.map(|a| (a.id, a.title))),
                         Err(e) => println!("errore: {e}"),
+                    }
+                    // Come il pannello "Artisti e album": con l'album del brano per i videoclip.
+                    let title = std::env::args().nth(4).unwrap_or_default();
+                    let artists = std::env::args().nth(5).unwrap_or_default();
+                    if !title.is_empty() {
+                        let t = crate::queue::Track { id: arg.clone(), title, artists, ..Default::default() };
+                        match yt.song_links_full(&t, None) {
+                            Ok(l) => println!("completo: album {:?}", l.album.map(|a| (a.id, a.title))),
+                            Err(e) => println!("errore: {e}"),
+                        }
                     }
                 }
                 Some("releases") => match releases::refresh_artist(&yt, &arg, None, &[], true) {

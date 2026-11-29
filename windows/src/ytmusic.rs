@@ -257,6 +257,12 @@ fn browse_ref(nav: Option<&Value>) -> Option<BrowseRef> {
 }
 
 /// Miniatura con larghezza più vicina a `prefer`.
+/// Intestazione di una playlist (normale o modificabile).
+fn playlist_header(two: &Value) -> Option<&Value> {
+    let first = two.pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0")?;
+    first.get("musicResponsiveHeaderRenderer").or_else(|| get(first, &["musicEditablePlaylistDetailHeaderRenderer", "header", "musicResponsiveHeaderRenderer"]))
+}
+
 fn best_thumb(container: Option<&Value>, prefer: i64) -> String {
     let Some(c) = container else { return String::new() };
     let inner = c.get("musicThumbnailRenderer").unwrap_or(c);
@@ -555,6 +561,14 @@ impl YtMusic<'_> {
         parse_album(&v, browse_id)
     }
 
+    /// Solo la copertina di una playlist (riquadri di "Sfoglia tutto"): una richiesta, senza i brani.
+    pub fn playlist_thumb(&self, browse_id: &str) -> R<String> {
+        let id = if browse_id.starts_with("VL") { browse_id.to_string() } else { format!("VL{browse_id}") };
+        let v = self.it.music("browse", json!({"browseId": id}))?;
+        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Playlist non disponibile"))?;
+        Ok(best_thumb(playlist_header(two).and_then(|h| h.get("thumbnail")), 544))
+    }
+
     /// Playlist di YouTube Music (browseId "VL…"), compresa "tutti i brani" di un artista.
     pub fn playlist(&self, browse_id: &str, params: Option<&str>, max_tracks: usize, mut progress: impl FnMut(&str, usize)) -> R<PlaylistPage> {
         let id = if browse_id.starts_with("VL") { browse_id.to_string() } else { format!("VL{browse_id}") };
@@ -567,8 +581,8 @@ impl YtMusic<'_> {
             v = self.it.music("browse", json!({"browseId": id}))?;
         }
         let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Playlist non disponibile"))?;
-        let first = two.pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0");
-        let header = first.and_then(|f| f.get("musicResponsiveHeaderRenderer").or_else(|| get(f, &["musicEditablePlaylistDetailHeaderRenderer", "header", "musicResponsiveHeaderRenderer"])));
+        let visitor = v.pointer("/responseContext/visitorData").and_then(Value::as_str).map(str::to_string);
+        let header = playlist_header(two);
         let thumb = best_thumb(header.and_then(|h| h.get("thumbnail")), 544);
         let mut title = runs_text(header.and_then(|h| h.get("title")));
         if title.trim().is_empty() {
@@ -580,24 +594,35 @@ impl YtMusic<'_> {
             .collect();
         let mut collected: Vec<Track> = Vec::new();
         let mut skipped: Vec<Skipped> = Vec::new();
-        let take = |items: &[Value], collected: &mut Vec<Track>, skipped: &mut Vec<Skipped>| {
+        // Restituisce quante voci della pagina erano nuove (brani o video non disponibili).
+        let take = |items: &[Value], collected: &mut Vec<Track>, skipped: &mut Vec<Skipped>, first_page: bool| -> usize {
+            let mut fresh = 0;
             for r in items.iter().filter_map(|x| x.get("musicResponsiveListItemRenderer")) {
                 if collected.len() >= max_tracks {
-                    return;
+                    break;
                 }
                 match parse_list_item(r, None, &thumb) {
                     Some(Parsed::Song(t, _)) => {
                         if collected.iter().any(|c| c.id == t.id) {
+                            // Le pagine successive ripetono brani già letti: solo nella prima è un doppione vero.
+                            if !first_page {
+                                continue;
+                            }
                             skipped.push(Skipped { label: format!("{} – {}", t.artists, t.title), reason: "doppione nella playlist".into(), count: 1 });
                         } else {
                             collected.push(t);
+                            fresh += 1;
                         }
                     }
-                    _ => skipped.push(Skipped { label: list_item_label(r), reason: "video non disponibile su YouTube".into(), count: 1 }),
+                    _ => {
+                        skipped.push(Skipped { label: list_item_label(r), reason: "video non disponibile su YouTube".into(), count: 1 });
+                        fresh += 1;
+                    }
                 }
             }
+            fresh
         };
-        take(&first_items, &mut collected, &mut skipped);
+        take(&first_items, &mut collected, &mut skipped, true);
         progress(&title, collected.len());
         let mut token = continuation_token(&first_items);
         let mut pages = 0;
@@ -605,7 +630,7 @@ impl YtMusic<'_> {
             if collected.len() >= max_tracks || pages >= MAX_PAGES {
                 break;
             }
-            let next = self.it.music("browse", json!({"continuation": tk}))?;
+            let next = self.it.music_as("browse", json!({"continuation": tk}), visitor.as_deref())?;
             let items: Vec<Value> = arr(next.get("onResponseReceivedActions"))
                 .iter()
                 .flat_map(|a| arr(get(a, &["appendContinuationItemsAction", "continuationItems"])).iter().cloned())
@@ -614,7 +639,15 @@ impl YtMusic<'_> {
                 token = None;
                 break;
             }
-            take(&items, &mut collected, &mut skipped);
+            // Alcune playlist (es. "Chill Tracks 2026") ripetono all'infinito l'ultima pagina con un
+            // token sempre nuovo: una pagina di soli doppioni vuol dire che la playlist è finita, e
+            // quei doppioni non sono della playlist.
+            let before = skipped.len();
+            if take(&items, &mut collected, &mut skipped, false) == 0 {
+                skipped.truncate(before);
+                token = None;
+                break;
+            }
             progress(&title, collected.len());
             let nt = continuation_token(&items);
             if nt.as_deref() == Some(tk.as_str()) {
@@ -689,7 +722,11 @@ impl YtMusic<'_> {
 
     /// Artisti (con il loro canale) e album di un brano.
     pub fn song_links(&self, video_id: &str) -> R<SongLinks> {
-        let Some(r) = self.panel_row(video_id)? else { return Ok(SongLinks::default()) };
+        // Per un videoclip YouTube Music mette in cima il brano corrispondente, con il suo album
+        // (Android 1.24): senza la riga con lo stesso ID si usa la prima.
+        let v = self.it.music("next", json!({"videoId": video_id, "isAudioOnly": true}))?;
+        let panel = queue_panel(&v);
+        let Some(r) = panel.iter().find(|r| str_of(r, "videoId") == video_id).or_else(|| panel.first()).cloned() else { return Ok(SongLinks::default()) };
         let rs = runs(r.get("longBylineText"));
         let artists = dedup_by(
             rs.iter()
@@ -703,6 +740,53 @@ impl YtMusic<'_> {
             .find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM))
             .and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|rf| AlbumItem { id: rf.browse_id, title: str_of(x, "text").trim().into(), ..Default::default() }));
         Ok(SongLinks { artists, album })
+    }
+
+    /// Come [song_links], ma pronto da mostrare: foto degli artisti, copertina dell'album e,
+    /// se il brano è un videoclip senza album collegato, l'album trovato cercando il brano.
+    /// Le richieste in più falliscono in silenzio: il pannello mostra comunque quello che ha.
+    pub fn song_links_full(&self, track: &crate::queue::Track, swapped: Option<String>) -> R<SongLinks> {
+        let mut l = self.song_links(&track.id)?;
+        if l.album.is_none() && !track.title.is_empty() {
+            // Videoclip (es. No Kizzy): l'album del brano corrispondente. Prima quello già scelto
+            // per l'audio, poi la stessa scelta dello scambio video → brano sui risultati.
+            let song_id = swapped.filter(|id| id != &track.id).or_else(|| {
+                let q = format!("{} {}", track.title, track.artists);
+                let found = self.search_songs(&q, 10).ok()?;
+                let info = crate::songswap::VideoInfo {
+                    kind: "MUSIC_VIDEO_TYPE_OMV".into(),
+                    title: track.title.clone(),
+                    author: track.artists.clone(),
+                    length_sec: track.duration_sec(),
+                    thumb: None,
+                };
+                crate::songswap::pick_song(&info, &found, &track.id).map(|t| t.id.clone())
+            });
+            if let Some(song_id) = song_id {
+                {
+                    if let Ok(other) = self.song_links(&song_id) {
+                        l.album = other.album;
+                        if l.artists.is_empty() {
+                            l.artists = other.artists;
+                        }
+                    }
+                }
+            }
+        }
+        for a in l.artists.iter_mut().filter(|a| a.thumb.is_empty()) {
+            if let Ok(page) = self.artist(&a.id) {
+                a.thumb = page.image;
+            }
+        }
+        if let Some(al) = l.album.as_mut().filter(|al| al.thumb.is_empty()) {
+            if let Ok(page) = self.album(&al.id) {
+                al.thumb = page.thumb;
+                if al.subtitle.is_empty() && !page.type_and_year.is_empty() {
+                    al.subtitle = page.type_and_year;
+                }
+            }
+        }
+        Ok(l)
     }
 
     /// Discografia completa (pulsante "Mostra tutta la discografia").

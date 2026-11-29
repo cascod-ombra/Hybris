@@ -2,13 +2,20 @@
 //! artisti, album e playlist, statistiche, player, coda, testi). Lo stato vive nel thread
 //! dell'interfaccia (`APP`); la rete gira su thread separati e torna qui con `spawn`.
 
+mod accent;
+pub(crate) mod sleep;
 mod actions;
+mod connect;
 mod model;
 mod nowplaying;
 mod pages;
+pub(crate) mod browse;
+mod playercards;
+mod suggest;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -92,6 +99,9 @@ pub(crate) struct LocalView {
     pub undo: Option<(String, Vec<(usize, String)>)>,
     /// Album e date in arrivo per l'ordinamento: (fatti, totale).
     pub meta: Option<(usize, usize)>,
+    /// Brani consigliati in fondo (None finché arrivano) e giro di "Aggiorna".
+    pub suggest: Option<Vec<crate::queue::Track>>,
+    pub round: u32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -101,6 +111,7 @@ pub(crate) enum SettingsPage {
     Privacy,
     Storage,
     Backup,
+    Connect,
     Info,
 }
 
@@ -112,6 +123,7 @@ pub(crate) enum Page {
     Disco { title: String, rf: BrowseRef, load: Load<Vec<AlbumItem>> },
     Stats { period: Period, offset: i32 },
     Settings(SettingsPage),
+    Category { key: String, title: String },
 }
 
 pub(crate) enum SearchState {
@@ -130,6 +142,8 @@ pub(crate) struct SearchView {
     pub suggest: Suggest,
     pub suggest_seq: u64,
     pub recents: Vec<crate::searchhist::RecentSearch>,
+    /// Campo di ricerca attivo: a campo vuoto mostra le ricerche recenti invece di Sfoglia tutto.
+    pub focused: bool,
     /// Artisti e brani ascoltati, per i suggerimenti personali (rifatti ogni 5 minuti).
     pub pool: Option<(std::time::Instant, std::rc::Rc<LocalPool>)>,
     pub timer: slint::Timer,
@@ -184,14 +198,24 @@ pub(crate) struct App {
     pub fixed: List,
     pub dialog_list: List,
     pub queue_list: List,
+    /// Schede del player: "In coda" e "Artisti e album" (playercards.rs).
+    pub upnext_list: List,
+    pub links_list: List,
+    pub links: Option<playercards::LinksCard>,
     pub menu: Vec<actions::MenuItem>,
     pub dialog: Option<actions::Dialog>,
     pub toast: Option<(String, Instant)>,
     /// Playlist di YouTube già caricate (Tendenze, pagine aperte).
     pub yt_lists: HashMap<String, PlaylistPage>,
+    pub browse: browse::BrowseCovers,
     pub trend_loading: bool,
     pub releases_checking: bool,
     pub now: nowplaying::NowState,
+    pub connect: connect::ConnectView,
+    /// Filtro della Home: 0 Tutto, 1 Playlist, 2 Brani.
+    pub home_filter: u8,
+    /// Colore della copertina in riproduzione: mini player e tema Adattivo (accent.rs).
+    pub accent: RefCell<accent::AccentAnim>,
 }
 
 thread_local! {
@@ -232,8 +256,7 @@ fn color(c: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(c.0, c.1, c.2)
 }
 
-pub(crate) fn apply_theme(ui: &AppWindow, key: &str) {
-    let p = theme::palette(key);
+pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, icon: bool) {
     let t = ui.global::<Theme>();
     t.set_background(color(p.background));
     t.set_surface(color(p.dark_surface));
@@ -250,20 +273,27 @@ pub(crate) fn apply_theme(ui: &AppWindow, key: &str) {
     t.set_cta_ink(color(p.cta_ink));
     t.set_story1(color(p.story[0]));
     t.set_story2(color(p.story[1]));
-    ui.set_app_icon(tinted_icon(p.accent));
+    // Il logo è sempre cromatico: si mette una volta sola.
+    if icon && ui.get_app_icon().size().width == 0 {
+        ui.set_app_icon(app_icon());
+    }
 }
 
-/// Icona della finestra e della barra delle applicazioni: il simbolo (maschera bianca 256 px) nel
-/// colore del tema, come l'icona di Android che cambia con il tema.
-fn tinted_icon(c: Rgb) -> slint::Image {
-    static MASK: &[u8] = include_bytes!("../../assets/logo_mask_256.png");
-    let Ok(img) = image::load_from_memory_with_format(MASK, image::ImageFormat::Png) else { return slint::Image::default() };
-    let mut rgba = img.to_rgba8();
-    for px in rgba.pixels_mut() {
-        px.0[0] = c.0;
-        px.0[1] = c.1;
-        px.0[2] = c.2;
+impl App {
+    /// Tema scelto applicato subito (con Adattivo il colore attuale della copertina, senza attesa).
+    pub fn apply_theme_now(&mut self) {
+        self.accent.borrow_mut().jump();
+        self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(&self.settings.theme));
+        apply_palette(&self.ui, &self.palette(), true);
     }
+}
+
+/// Icona della finestra e della barra delle applicazioni: il logo cromatico, sempre lo stesso
+/// (come l'icona dell'eseguibile), qualunque sia il tema.
+fn app_icon() -> slint::Image {
+    static LOGO: &[u8] = include_bytes!("../../assets/logo_chroma_256.png");
+    let Ok(img) = image::load_from_memory_with_format(LOGO, image::ImageFormat::Png) else { return slint::Image::default() };
+    let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(rgba.as_raw(), w, h))
 }
@@ -304,6 +334,8 @@ impl App {
             self.tab_y[self.tab] = y;
         }
         self.stack.push((p, y));
+        // Come closeKeyboard() di Android: aprendo una pagina il campo di Cerca non è più attivo.
+        self.search.focused = false;
         self.close_overlays();
         self.render_scrolled(0.0);
         self.load_top();
@@ -333,6 +365,7 @@ impl App {
         }
         self.save_y();
         self.stack.clear();
+        self.search.focused = false;
         self.tab = t;
         self.ui.set_tab(t as i32);
         let y = self.tab_y[t];
@@ -340,6 +373,15 @@ impl App {
         if t == 0 {
             self.home_loads();
         }
+    }
+
+    /// Dati della pagina arrivati dalla rete: la lista si ricostruisce da zero alla stessa posizione.
+    /// La ListView di Slint stima l'altezza delle righe da quelle già viste: passando da una sola
+    /// riga "caricamento" a decine di righe, senza questo i brani di un album comparivano solo
+    /// scorrendo.
+    pub(crate) fn relayout_page(&mut self) {
+        let y = -self.ui.get_page_y();
+        self.render_scrolled(y);
     }
 
     fn render_scrolled(&mut self, y: f32) {
@@ -351,7 +393,8 @@ impl App {
 
     /// Rifà la pagina mostrata (solo le righe cambiate arrivano a Slint).
     pub fn render(&mut self) {
-        let built = self.build();
+        let mut built = self.build();
+        built.bottom_inset(self.now.queue.current.is_some());
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
         self.ui.set_back_title(built.back_title.as_str().into());
@@ -360,6 +403,12 @@ impl App {
         self.ui.set_back_actions(ModelRc::new(VecModel::from(actions)));
         self.ui.set_field_at(built.field_at);
         self.ui.set_field_placeholder(built.placeholder.as_str().into());
+        self.ui.set_field_light(built.field_light);
+        self.ui.set_has_halo(built.halo.is_some());
+        self.ui.set_page_halo(model::rgb(built.halo));
+        if self.stack.is_empty() && self.tab == 1 && self.search.query.trim().is_empty() {
+            self.refresh_browse_covers();
+        }
         self.fixed.sync(built.fixed, built.fixed_acts, &ui);
         self.page.sync(built.blocks, built.acts, &ui);
     }
@@ -387,6 +436,7 @@ impl App {
                                 }
                             }
                         }
+                        app.relayout_page();
                     }
                 });
                 let id = a.id.clone();
@@ -409,6 +459,7 @@ impl App {
                             }
                         }
                     }
+                    app.relayout_page();
                 });
             }
             Page::YtList { id, .. } => {
@@ -423,6 +474,7 @@ impl App {
                 let id2 = id.clone();
                 spawn(&net, move |n| n.yt().playlist(&id, None, 500, |_, _| {}).map_err(|e| e.to_string()), move |app, r| {
                     if let Ok(pg) = &r {
+                        app.browse_cover_seen(&id2, &pg.thumb);
                         app.yt_lists.insert(id2.clone(), pg.clone());
                     }
                     for (p, _) in app.stack.iter_mut() {
@@ -435,6 +487,7 @@ impl App {
                             }
                         }
                     }
+                    app.relayout_page();
                 });
             }
             Page::Disco { rf, .. } => {
@@ -451,11 +504,17 @@ impl App {
                             }
                         }
                     }
+                    app.relayout_page();
                 });
             }
             Page::Local(v) => {
                 let uid = v.uid.clone();
                 self.fetch_meta_if_needed(&uid);
+                self.load_suggested();
+            }
+            Page::Category { key, .. } => {
+                let key = key.clone();
+                self.load_category(&key);
             }
             _ => {}
         }
@@ -483,6 +542,8 @@ impl App {
         self.fixed.cover_arrived(&url, &ui);
         self.dialog_list.cover_arrived(&url, &ui);
         self.queue_list.cover_arrived(&url, &ui);
+        self.upnext_list.cover_arrived(&url, &ui);
+        self.links_list.cover_arrived(&url, &ui);
         self.now_cover_arrived(&url, size, &entry);
         self.story_cover_arrived(&url);
     }
@@ -510,7 +571,15 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     player.send(Cmd::Volume(settings.volume));
     let ui = AppWindow::new()?;
     covers::set_scale(ui.window().scale_factor());
-    apply_theme(&ui, &settings.theme);
+    ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
+    ui.set_side_open(settings.side_panel);
+    let accent = accent::AccentAnim::new(settings.last_accent);
+    {
+        let adaptive = theme::is_adaptive(&settings.theme);
+        let p = if adaptive { theme::derived(accent.shown, theme::on_accent(accent.shown)) } else { theme::palette(&settings.theme) };
+        ui.global::<Theme>().set_adaptive(adaptive);
+        apply_palette(&ui, &p, true);
+    }
     if let Some(area) = crate::win::work_area() {
         let (x, y, w, h) = crate::win::initial_geometry(area, ui.window().scale_factor());
         ui.window().set_position(slint::PhysicalPosition::new(x, y));
@@ -536,6 +605,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
             suggest: Suggest::default(),
             suggest_seq: 0,
             recents: crate::searchhist::load(&crate::searchhist::path()),
+            focused: false,
             pool: None,
             timer: slint::Timer::default(),
         },
@@ -544,17 +614,26 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         fixed: List::new(),
         dialog_list: List::new(),
         queue_list: List::new(),
+        upnext_list: List::new(),
+        links_list: List::new(),
+        links: None,
         menu: Vec::new(),
         dialog: None,
         toast: None,
         yt_lists: HashMap::new(),
+        browse: browse::BrowseCovers::load(),
         trend_loading: false,
         releases_checking: false,
         now: nowplaying::NowState::new(),
+        connect: connect::ConnectView::new(),
+        home_filter: 0,
+        accent: RefCell::new(accent),
     };
     ui.set_page_blocks(app.page.rc());
     ui.set_fixed_blocks(app.fixed.rc());
     ui.set_queue_blocks(app.queue_list.rc());
+    ui.global::<NowPlaying>().set_up_next(app.upnext_list.rc());
+    ui.global::<NowPlaying>().set_links(app.links_list.rc());
     ui.global::<DialogState>().set_blocks(app.dialog_list.rc());
     app.now.attach(&ui);
     if let Some(e) = app.lib.save_error.clone() {
@@ -579,21 +658,118 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     });
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), || with_app(|app| app.tick()));
+    // Playlist importate da YouTube: si allineano a quella online poco dopo l'avvio e poi ogni
+    // mezz'ora con l'app aperta (ytsync.rs).
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(20));
+        loop {
+            let _ = slint::invoke_from_event_loop(|| with_app(|app| app.sync_yt_playlists(None, crate::ytsync::PERIOD)));
+            std::thread::sleep(crate::ytsync::PERIOD);
+        }
+    });
     if let Some(q) = std::env::var_os("HYBRIS_DEMO") {
         let q = q.to_string_lossy().to_string();
         with_app(move |app| app.demo(q));
+    }
+    if let Some(dir) = std::env::var_os("HYBRIS_SHOTS") {
+        shots(&ui, PathBuf::from(dir));
     }
     let res = ui.run();
     with_app(|app| app.shutdown());
     res
 }
 
+/// Prova visiva (HYBRIS_SHOTS=cartella): la finestra, visibile, passa da sola per le schede e
+/// il player e salva un PNG di ognuna, per confrontarle con il tablet. Poi l'app si chiude.
+fn shots(ui: &AppWindow, dir: PathBuf) {
+    let _ = std::fs::create_dir_all(&dir);
+    let steps: Vec<(&'static str, u64)> = vec![
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("fine", 1),
+    ];
+    // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
+    if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 860.0));
+    }
+    // Con HYBRIS_SHOTS_PLAY si carica l'ultimo brano ascoltato (e si mette subito in pausa), per
+    // vedere mini player e colore Adattivo.
+    if std::env::var_os("HYBRIS_SHOTS_PLAY").is_some() {
+        slint::Timer::single_shot(Duration::from_secs(2), || {
+            with_app(|app| {
+                let recent = app.lib.recent(1);
+                app.play_tracks(&recent, 0, "Ascoltati di recente", false, false);
+            })
+        });
+        // In pausa e a metà brano: il testo ha una riga accesa, senza suonare (né contare ascolti).
+        slint::Timer::single_shot(Duration::from_millis(3500), || {
+            with_app(|app| {
+                app.player.send(Cmd::Toggle);
+                app.player.send(Cmd::Seek(60_000));
+            })
+        });
+    }
+    let weak = ui.as_weak();
+    fn go(weak: slint::Weak<AppWindow>, dir: PathBuf, steps: std::rc::Rc<Vec<(&'static str, u64)>>, i: usize) {
+        let Some((name, wait)) = steps.get(i).copied() else { return };
+        slint::Timer::single_shot(Duration::from_secs(wait), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if name == "fine" {
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            match ui.window().take_snapshot() {
+                Ok(buf) => {
+                    let (w, h) = (buf.width(), buf.height());
+                    if let Some(img) = image::RgbaImage::from_raw(w, h, buf.as_bytes().to_vec()) {
+                        let _ = img.save(dir.join(format!("{name}.png")));
+                    }
+                }
+                Err(e) => diag::log(format!("shots: {e}")),
+            }
+            // Prepara la schermata successiva.
+            match steps.get(i + 1).map(|s| s.0) {
+                Some("cerca") => with_app(|app| app.set_tab(1)),
+                Some("categoria") => with_app(|app| app.open_target(pages::Target::Category { key: "pop".into(), title: "Pop".into() })),
+                Some("ricerca") => with_app(|app| {
+                    app.set_tab(1);
+                    app.search_for("lucio dalla");
+                }),
+                Some("libreria") => with_app(|app| app.set_tab(2)),
+                Some("impostazioni") => with_app(|app| app.set_tab(3)),
+                Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
+                Some("player") => {
+                    with_app(|app| app.set_tab(0));
+                    ui.set_show_full(true);
+                    ui.invoke_player_opened(true);
+                }
+                Some("schede") => ui.global::<NowPlaying>().set_shots_scroll(ui.window().size().height as f32 / ui.window().scale_factor() - 120.0),
+                Some("testo") => {
+                    ui.global::<NowPlaying>().set_shots_scroll(0.0);
+                    ui.global::<NowPlaying>().invoke_lyrics_toggled();
+                }
+                // Di nuovo la Home: col testo caricato il pannello a destra mostra l'anteprima.
+                Some("pannello") => {
+                    ui.global::<NowPlaying>().invoke_lyrics_toggled();
+                    ui.set_show_full(false);
+                    ui.invoke_player_opened(false);
+                }
+                Some("pannello-giu") => ui.global::<NowPlaying>().set_shots_scroll(560.0),
+                _ => {}
+            }
+            go(weak, dir, steps, i + 1);
+        });
+    }
+    go(weak, dir, std::rc::Rc::new(steps), 0);
+}
+
 /// Collega i callback di Slint allo stato.
 fn wire(ui: &AppWindow) {
     ui.on_tab_clicked(|t| with_app(move |app| app.set_tab(t as usize)));
+    // Connect dal mini player: dove suona la musica (questo PC o un telefono).
+    ui.on_connect_clicked(|| with_app(|app| app.open_devices()));
     ui.on_back(|| with_app(|app| app.back()));
     ui.on_back_action(|i| with_app(move |app| app.back_action(i as usize)));
     ui.on_field_edited(|t| with_app(move |app| app.field_edited(t.to_string())));
+    ui.on_field_focus_changed(|f| with_app(move |app| app.field_focus_changed(f)));
     ui.on_field_accepted(|t| with_app(move |app| app.field_accepted(t.to_string())));
     ui.on_field_cleared(|| with_app(|app| app.field_edited(String::new())));
     ui.on_player_opened(|open| {
@@ -606,6 +782,14 @@ fn wire(ui: &AppWindow) {
         })
     });
     ui.on_queue_opened(|_| with_app(|app| app.render_queue(true)));
+    // Pannello In riproduzione: comparso (finestra allargata, primo brano) → testo e schede.
+    ui.on_side_changed(|_| with_app(|app| app.lyrics_visibility_changed()));
+    ui.on_side_toggled(|open| {
+        with_app(move |app| {
+            app.settings.side_panel = open;
+            let _ = app.settings.save_to(&crate::settings::Settings::path());
+        })
+    });
     let b = ui.global::<Bridge>();
     b.on_act(|list, kind, block, sub| with_app(move |app| app.on_act(&list, &kind, block.max(0) as usize, sub)));
     b.on_menu(|list, kind, block, sub, x, y| with_app(move |app| app.on_menu(&list, &kind, block.max(0) as usize, sub, x, y)));

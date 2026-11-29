@@ -1,8 +1,9 @@
 // Mini player, player grande e pannello del testo (MiniPlayer.kt, PlayerScreen.kt, LyricsPanel.kt).
 // I dati del brano in ascolto stanno nel global `NowPlaying`, impostato da Rust.
 
-import { Theme, Icons } from "theme.slint";
-import { Icon, Spinner, IconBtn, PlayPause, Cover, Bar, TextBtn } from "components.slint";
+import { Theme, Icons, Bridge } from "theme.slint";
+import { Block } from "blocks.slint";
+import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Bar, TextBtn } from "components.slint";
 
 export struct LyricLine {
     text: string,
@@ -39,10 +40,31 @@ export global NowPlaying {
     in-out property <string> lyrics-error;
     in-out property <string> lyrics-offset;
     in-out property <string> lyrics-hint;
+    // Player (FullPlayer.kt): tempo che manca, download e timer di spegnimento.
+    in-out property <string> remaining-text: "--:--";
+    in-out property <bool> offline;
+    in-out property <bool> downloading;
+    in-out property <bool> sleep-active;
+    in-out property <string> sleep-label;
+    // Schede sotto il player: anteprima del testo, in coda, artisti e album (0 cerco, 1 pronti, 2 niente).
+    in-out property <[string]> lyrics-preview;
+    in-out property <[Block]> up-next;
+    in-out property <int> up-next-count;
+    in-out property <[Block]> links;
+    in-out property <int> links-state;
+    callback more-clicked(length, length);
+    callback download-clicked(length, length);
+    callback sleep-clicked(length, length);
+    callback share-clicked();
+    callback connect-clicked();
     callback toggle();
     callback next();
     callback prev();
     callback seek(float);
+    // Volume dell'app (0–1), salvato nelle impostazioni.
+    in-out property <float> volume: 1;
+    callback volume-changed(float);
+    in-out property <length> shots-scroll;
     callback favorite-clicked();
     callback shuffle-clicked();
     callback repeat-clicked();
@@ -54,100 +76,155 @@ export global NowPlaying {
     callback lyrics-shift(int);
     callback lyrics-retry();
 }
+// Volume alla Spotify desktop: altoparlante (azzera e ripristina) e barra corta; al passaggio del
+// mouse la barra prende il colore del tema e compare il pallino. Anche con la rotella.
+component VolumeControl inherits HorizontalLayout {
+    in property <color> tint: #FFFFFF;
+    in property <length> bar-width: 96px;
+    spacing: 2px;
+    VerticalLayout {
+        alignment: center;
+        IconBtn {
+            icon: NowPlaying.volume == 0 ? Icons.volume-off : NowPlaying.volume < 0.5 ? Icons.volume-down : Icons.volume;
+            label: NowPlaying.volume > 0 ? "Disattiva l'audio" : "Riattiva l'audio";
+            tint: root.tint;
+            clicked => { NowPlaying.volume-changed(NowPlaying.volume > 0 ? 0 : 1); }
+        }
+    }
+    Rectangle {
+        width: root.bar-width;
+        TouchArea {
+            scroll-event(e) => {
+                NowPlaying.volume-changed(clamp(NowPlaying.volume + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+                accept
+            }
+        }
+        vb := Bar {
+            width: parent.width;
+            y: (parent.height - self.height) / 2;
+            value: NowPlaying.volume;
+            label: "Volume";
+            live: true;
+            track: 4px;
+            thumb: vb.hovered || vb.dragging ? 12px : 0px;
+            active: vb.hovered || vb.dragging ? Theme.accent : root.tint;
+            inactive: #FFFFFF.with-alpha(0.25);
+            changed(v) => { NowPlaying.volume-changed(v); }
+        }
+    }
+}
 
+
+
+// Mini player di Android (MiniPlayer in PlayerComponents.kt): scheda galleggiante col colore della
+// copertina (grigia finché non è pronto), copertina 44, Connect, play/pausa, successivo e una
+// linea di avanzamento sottile in basso.
 export component MiniPlayer inherits Rectangle {
     callback open();
-    height: 64px;
+    callback connect();
+    // Finestra larga: pulsante del pannello In riproduzione (acceso quando il pannello è aperto).
+    in property <bool> side-toggle;
+    in property <bool> side-on;
+    callback side();
+    height: 65px;
+    border-radius: 16px;
+    clip: true;
+    background: NowPlaying.has-tint ? NowPlaying.tint : Theme.card;
+    // Stessa durata e curva del tema Adattivo (FastOutSlowIn, 1,2 s): cambiano insieme.
+    animate background { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    accessible-role: button;
+    accessible-label: "Apri il player: " + NowPlaying.title;
+    accessible-action-default => { root.open(); }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+    HorizontalLayout {
+        padding: 8px;
+        padding-bottom: 13px;
+        spacing: 0px;
+        Cover {
+            width: 44px;
+            height: 44px;
+            border-radius: 6px;
+            source: NowPlaying.cover;
+        }
+        Rectangle { width: 10px; }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: NowPlaying.title;
+                color: #FFFFFF;
+                font-size: 14px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: NowPlaying.artist;
+                color: #FFFFFF.with-alpha(0.72);
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+        if root.width >= 560px: VolumeControl {
+            tint: #FFFFFF;
+        }
+        if root.side-toggle: VerticalLayout {
+            alignment: center;
+            GlyphBtn {
+                glyph: Icons.side-glyph;
+                label: root.side-on ? "Nascondi In riproduzione" : "Mostra In riproduzione";
+                icon-size: 22px;
+                stroke: 1.6px;
+                tint: root.side-on ? Theme.accent.mix(#FFFFFF, 0.5) : #FFFFFF;
+                clicked => { root.side(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            // Connect come in Spotify: apre i dispositivi.
+            IconBtn {
+                icon: Icons.devices;
+                label: "Connect";
+                tint: #FFFFFF;
+                clicked => { root.connect(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            PlayPause {
+                size: 40px;
+                playing: NowPlaying.playing;
+                loading: NowPlaying.loading;
+                tint: #FFFFFF;
+                clicked => { NowPlaying.toggle(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: Icons.next;
+                label: "Successivo";
+                tint: #FFFFFF;
+                enabled: NowPlaying.has-next;
+                clicked => { NowPlaying.next(); }
+            }
+        }
+    }
     Rectangle {
-        x: 8px;
-        y: 4px;
-        width: parent.width - 16px;
-        height: 56px;
-        border-radius: 14px;
+        x: 10px;
+        y: parent.height - 5px;
+        width: parent.width - 20px;
+        height: 2px;
+        border-radius: 1px;
         clip: true;
-        background: NowPlaying.has-tint ? NowPlaying.tint : Theme.card;
-        animate background { duration: 500ms; }
-        accessible-role: button;
-        accessible-label: "Apri il player: " + NowPlaying.title;
-        accessible-action-default => { root.open(); }
-        TouchArea {
-            mouse-cursor: pointer;
-            clicked => { root.open(); }
-        }
-        HorizontalLayout {
-            padding-left: 6px;
-            padding-right: 4px;
-            spacing: 10px;
-            VerticalLayout {
-                alignment: center;
-                Cover {
-                    width: 44px;
-                    height: 44px;
-                    border-radius: 8px;
-                    source: NowPlaying.cover;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                horizontal-stretch: 1;
-                Text {
-                    text: NowPlaying.title;
-                    color: #FFFFFF;
-                    font-size: 14px;
-                    font-weight: 700;
-                    overflow: elide;
-                }
-                Text {
-                    text: NowPlaying.artist;
-                    color: #FFFFFF.with-alpha(0.72);
-                    font-size: 13px;
-                    overflow: elide;
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.previous;
-                    label: "Precedente";
-                    size: 40px;
-                    tint: #FFFFFF;
-                    clicked => { NowPlaying.prev(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                PlayPause {
-                    size: 40px;
-                    playing: NowPlaying.playing;
-                    loading: NowPlaying.loading;
-                    tint: #FFFFFF;
-                    clicked => { NowPlaying.toggle(); }
-                }
-            }
-            VerticalLayout {
-                alignment: center;
-                IconBtn {
-                    icon: Icons.next;
-                    label: "Successivo";
-                    size: 40px;
-                    tint: #FFFFFF;
-                    enabled: NowPlaying.has-next;
-                    clicked => { NowPlaying.next(); }
-                }
-            }
-        }
+        background: #FFFFFF.with-alpha(0.22);
         Rectangle {
-            x: 8px;
-            y: parent.height - 2px;
-            width: parent.width - 16px;
+            x: 0;
+            width: parent.width * clamp(NowPlaying.progress, 0, 1);
             height: 2px;
-            background: #FFFFFF.with-alpha(0.22);
-            Rectangle {
-                x: 0;
-                width: parent.width * clamp(NowPlaying.progress, 0, 1);
-                height: 2px;
-                background: #FFFFFF;
-            }
+            background: #FFFFFF;
         }
     }
 }
@@ -156,12 +233,14 @@ component LyricText inherits Rectangle {
     in property <string> text;
     in property <int> state; // -1 passata, 0 attuale, 1 futura
     callback clicked;
-    height: t.preferred-height + 14px;
+    // spacedBy(14) più l'interlinea di 30 di LyricsPanel.kt (Inter da solo ne ha ~25).
+    height: t.preferred-height + 19px;
     t := Text {
-        y: 7px;
+        y: 9px;
         width: parent.width;
         text: root.text == "" ? "♪" : root.text;
         color: root.state == 0 ? #FFFFFF : root.state < 0 ? #FFFFFF.with-alpha(0.45) : Theme.text-secondary.with-alpha(0.75);
+        animate color { duration: 300ms; easing: ease-out; }
         font-size: root.state == 0 ? 24px : 21px;
         font-weight: root.state == 0 ? 700 : 600;
         wrap: word-wrap;
@@ -178,10 +257,13 @@ component SyncedLines inherits Flickable {
     property <bool> manual;
     function follow-line(y: length, h: length) {
         if (!root.manual) {
-            root.content-y = clamp(-(y - root.height * 0.3 + h / 2), min(0px, root.height - root.content-height), 0px);
+            // y è dentro il blocco delle righe, che parte dal 30 %: la riga va proprio lì.
+            root.content-y = clamp(-y, min(0px, root.height - root.content-height), 0px);
         }
     }
-    content-height: col.preferred-height;
+    // Spazio sopra 30 % e sotto 60 % (contentPadding di LyricsPanel.kt), fuori dal layout delle
+    // righe: un padding legato all'altezza farebbe un giro di dipendenze con la Flickable.
+    content-height: root.height * 0.3 + col.preferred-height + root.height * 0.6;
     animate content-y { duration: 350ms; easing: ease-out; }
     flicked => { root.manual = true; }
     Timer {
@@ -190,8 +272,9 @@ component SyncedLines inherits Flickable {
         triggered => { root.manual = false; }
     }
     col := VerticalLayout {
-        padding-top: 8px;
-        padding-bottom: 160px;
+        y: root.height * 0.3;
+        width: root.width;
+        height: self.preferred-height;
         for l[i] in NowPlaying.lyrics: LyricText {
             text: l.text;
             state: i == NowPlaying.lyrics-current ? 0 : i < NowPlaying.lyrics-current ? -1 : 1;
@@ -299,100 +382,140 @@ component LyricsPanel inherits Rectangle {
     }
 }
 
-export component FullPlayer inherits Rectangle {
+// Play/pausa alla Material 3 Expressive (ExpressivePlayButton): bianco pieno, cerchio in pausa e
+// quadrato arrotondato mentre suona, con il passaggio animato.
+component ExpressivePlay inherits Rectangle {
+    in property <length> size: 72px;
+    width: root.size;
+    height: root.size;
+    border-radius: NowPlaying.playing ? root.size * 0.3 : root.size / 2;
+    animate border-radius { duration: 250ms; easing: ease-out; }
+    background: ta.has-hover ? #E6E6E6 : #FFFFFF;
+    accessible-role: button;
+    accessible-label: NowPlaying.playing ? "Pausa" : "Riproduci";
+    accessible-action-default => { NowPlaying.toggle(); }
+    if NowPlaying.loading && !NowPlaying.playing: Spinner {
+        x: root.size * 0.275;
+        y: root.size * 0.275;
+        width: root.size * 0.45;
+        height: root.size * 0.45;
+        color: #000000;
+    }
+    if !(NowPlaying.loading && !NowPlaying.playing): Icon {
+        x: root.size * 0.2;
+        y: root.size * 0.2;
+        width: root.size * 0.6;
+        height: root.size * 0.6;
+        commands: NowPlaying.playing ? Icons.pause : Icons.play;
+        fill: #000000;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { NowPlaying.toggle(); }
+    }
+}
+
+// Parte alta del player grande (PlayerHero di FullPlayer.kt), alta quanto la finestra: sfumatura
+// dal colore della copertina, intestazione con la provenienza e il menu ⋮, copertina, titolo con
+// ⊕ download e cuore, barra del tempo, comandi con il play bianco e la riga in fondo (Connect,
+// testo, timer, condividi, coda).
+component PlayerHero inherits Rectangle {
     callback close();
     callback show-queue();
-    background: @linear-gradient(180deg, (NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated) 0%, Theme.background 75%);
-    TouchArea { }
+    property <color> muted: #FFFFFF.with-alpha(0.7);
+    // Il colore della copertina cambia sfumando (animateColorAsState, 1200 ms, FastOutSlowIn).
+    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    background: @linear-gradient(180deg, root.top 0%, Theme.background 75%);
     VerticalLayout {
         padding-left: 24px;
         padding-right: 24px;
         padding-top: 8px;
-        padding-bottom: 20px;
-        spacing: 8px;
+        padding-bottom: 12px;
+        spacing: 0px;
         HorizontalLayout {
             spacing: 4px;
             height: 56px;
-            IconBtn {
-                icon: Icons.arrow-down;
-                label: "Chiudi il player";
-                icon-size: 30px;
-                clicked => { root.close(); }
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.arrow-down;
+                    label: "Chiudi player";
+                    tint: #FFFFFF;
+                    clicked => { root.close(); }
+                }
             }
             VerticalLayout {
                 horizontal-stretch: 1;
                 alignment: center;
                 Text {
                     text: "In riproduzione da";
-                    color: Theme.text-secondary;
+                    color: root.muted;
                     font-size: 11px;
                     horizontal-alignment: center;
                 }
                 Text {
                     text: NowPlaying.source;
-                    color: Theme.text;
-                    font-size: 13px;
+                    color: #FFFFFF;
+                    font-size: 14px;
                     font-weight: 700;
                     horizontal-alignment: center;
                     overflow: elide;
                 }
             }
-            IconBtn {
-                icon: Icons.queue;
-                label: "Coda";
-                clicked => { root.show-queue(); }
-            }
-            IconBtn {
-                icon: Icons.subject;
-                label: "Testo";
-                tint: NowPlaying.lyrics-open ? Theme.accent : Theme.text;
-                clicked => { NowPlaying.lyrics-toggled(); }
-            }
-            IconBtn {
-                icon: Icons.playlist-add;
-                label: "Aggiungi a playlist";
-                clicked => { NowPlaying.add-to-playlist(); }
+            VerticalLayout {
+                alignment: center;
+                more := IconBtn {
+                    icon: Icons.more;
+                    label: "Altre azioni";
+                    tint: #FFFFFF;
+                    clicked => { NowPlaying.more-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
+                }
             }
         }
+        Rectangle { height: 16px; }
         area := Rectangle {
             vertical-stretch: 1;
             min-height: 160px;
             property <length> side: min(self.width, self.height);
-            if !NowPlaying.lyrics-open: Cover {
+            Cover {
                 x: (parent.width - parent.side) / 2;
                 y: (parent.height - parent.side) / 2;
                 width: parent.side;
                 height: parent.side;
-                border-radius: 24px;
+                border-radius: 18px;
                 source: NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
             }
-            if NowPlaying.lyrics-open: LyricsPanel {
-                width: parent.width;
-                height: parent.height;
-            }
         }
+        Rectangle { height: 24px; }
         HorizontalLayout {
-            spacing: 8px;
-            padding-top: 8px;
+            spacing: 0px;
             vertical-stretch: 0;
             VerticalLayout {
                 horizontal-stretch: 1;
                 spacing: 2px;
-                alignment: start;
+                alignment: center;
                 Text {
                     text: NowPlaying.title;
-                    color: Theme.text;
-                    font-size: 22px;
+                    color: #FFFFFF;
+                    // headlineSmall di Android: 24, grassetto, spaziatura -0,3.
+                    font-size: 24px;
                     font-weight: 700;
+                    letter-spacing: -0.3px;
+                    wrap: word-wrap;
+                    max-height: 64px;
                     overflow: elide;
                 }
+                // Tocco sugli artisti: artisti e album del brano.
                 Rectangle {
-                    height: at.preferred-height;
+                    height: at.preferred-height + 4px;
                     at := Text {
+                        y: 2px;
                         width: parent.width;
                         text: NowPlaying.artist;
-                        color: ata.has-hover ? Theme.text : Theme.text-secondary;
+                        color: ata.has-hover ? #FFFFFF : root.muted;
                         font-size: 16px;
+                        font-weight: 500;
                         overflow: elide;
                     }
                     ata := TouchArea {
@@ -405,66 +528,91 @@ export component FullPlayer inherits Rectangle {
                     color: Theme.accent;
                     font-size: 12px;
                 }
+            }
+            // Aggiungi a una playlist con un tocco, come il ⊕ di Apple Music.
+            VerticalLayout {
+                alignment: center;
+                GlyphBtn {
+                    glyph: Icons.add-circle-glyph;
+                    label: "Aggiungi a una playlist";
+                    tint: #FFFFFF;
+                    clicked => { NowPlaying.add-to-playlist(); }
+                }
+            }
+            // Download accanto al cuore: un tocco scarica; se è già offline chiede prima di eliminarlo.
+            VerticalLayout {
+                alignment: center;
                 Rectangle {
-                    height: tg.preferred-height + 4px;
-                    tg := Text {
-                        y: 4px;
-                        width: parent.width;
-                        text: NowPlaying.tags != "" ? NowPlaying.tags : "+ Aggiungi tag";
-                        color: NowPlaying.tags != "" ? Theme.accent.with-alpha(0.85) : Theme.text-secondary;
-                        font-size: 13px;
-                        overflow: elide;
+                    width: 48px;
+                    height: 48px;
+                    if NowPlaying.downloading: Spinner {
+                        x: 13px;
+                        y: 13px;
+                        width: 22px;
+                        height: 22px;
                     }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { NowPlaying.tags-clicked(); }
+                    if !NowPlaying.downloading: IconBtn {
+                        icon: NowPlaying.offline ? Icons.download-done : Icons.download;
+                        label: NowPlaying.offline ? "Scaricato: elimina download" : "Scarica offline";
+                        tint: NowPlaying.offline ? Theme.accent : #FFFFFF;
+                        clicked => { NowPlaying.download-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
                     }
                 }
             }
             VerticalLayout {
-                alignment: start;
+                alignment: center;
                 IconBtn {
                     icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
-                    tint: NowPlaying.favorite ? Theme.accent : Theme.text;
+                    tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
                     label: NowPlaying.favorite ? "Togli dai preferiti" : "Aggiungi ai preferiti";
-                    icon-size: 28px;
                     clicked => { NowPlaying.favorite-clicked(); }
                 }
             }
         }
+        Rectangle { height: 8px; }
         VerticalLayout {
-            spacing: 0px;
+            spacing: 2px;
             seek := Bar {
                 value: NowPlaying.progress;
                 label: "Posizione nel brano";
+                track: 4px;
+                thumb: 12px;
                 active: #FFFFFF;
-                inactive: #FFFFFF.with-alpha(0.22);
+                inactive: #FFFFFF.with-alpha(0.25);
                 changed(v) => { NowPlaying.seek(v); }
             }
             HorizontalLayout {
                 Text {
                     text: NowPlaying.position-text;
-                    color: Theme.text-secondary;
-                    font-size: 12px;
+                    color: root.muted;
+                    font-size: 11px;
                 }
                 Rectangle {
                     horizontal-stretch: 1;
                 }
+                // A destra quanto manca, come Android.
                 Text {
-                    text: NowPlaying.duration-text;
-                    color: Theme.text-secondary;
-                    font-size: 12px;
+                    text: NowPlaying.remaining-text;
+                    color: root.muted;
+                    font-size: 11px;
                 }
             }
         }
+        Rectangle { height: 4px; }
         HorizontalLayout {
             alignment: space-between;
             VerticalLayout {
                 alignment: center;
-                IconBtn {
-                    icon: NowPlaying.shuffle == 2 ? Icons.auto-awesome : Icons.shuffle;
-                    tint: NowPlaying.shuffle != 0 ? Theme.accent : Theme.text;
-                    label: NowPlaying.shuffle == 0 ? "Casuale: spento" : NowPlaying.shuffle == 1 ? "Casuale: attivo" : "Shuffle intelligente";
+                if NowPlaying.shuffle == 2: IconBtn {
+                    icon: Icons.auto-awesome;
+                    tint: Theme.accent;
+                    label: "Shuffle intelligente attivo";
+                    clicked => { NowPlaying.shuffle-clicked(); }
+                }
+                if NowPlaying.shuffle != 2: GlyphBtn {
+                    glyph: Icons.shuffle-glyph;
+                    tint: NowPlaying.shuffle != 0 ? Theme.accent : #FFFFFF;
+                    label: NowPlaying.shuffle == 0 ? "Casuale disattivato" : "Casuale attivo";
                     clicked => { NowPlaying.shuffle-clicked(); }
                 }
             }
@@ -474,16 +622,13 @@ export component FullPlayer inherits Rectangle {
                     icon: Icons.previous;
                     label: "Precedente";
                     size: 56px;
-                    icon-size: 36px;
+                    icon-size: 40px;
+                    tint: #FFFFFF;
                     clicked => { NowPlaying.prev(); }
                 }
             }
-            PlayPause {
-                size: 68px;
-                filled: true;
-                playing: NowPlaying.playing;
-                loading: NowPlaying.loading;
-                clicked => { NowPlaying.toggle(); }
+            ExpressivePlay {
+                size: 72px;
             }
             VerticalLayout {
                 alignment: center;
@@ -491,7 +636,8 @@ export component FullPlayer inherits Rectangle {
                     icon: Icons.next;
                     label: "Successivo";
                     size: 56px;
-                    icon-size: 36px;
+                    icon-size: 40px;
+                    tint: NowPlaying.has-next ? #FFFFFF : root.muted.with-alpha(0.4);
                     enabled: NowPlaying.has-next;
                     clicked => { NowPlaying.next(); }
                 }
@@ -500,10 +646,802 @@ export component FullPlayer inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: NowPlaying.repeat == 2 ? Icons.repeat-one : Icons.repeat;
-                    tint: NowPlaying.repeat != 0 ? Theme.accent : Theme.text;
-                    label: NowPlaying.repeat == 0 ? "Ripeti: spento" : NowPlaying.repeat == 1 ? "Ripeti la coda" : "Ripeti il brano";
+                    tint: NowPlaying.repeat != 0 ? Theme.accent : #FFFFFF;
+                    label: NowPlaying.repeat == 0 ? "Ripeti disattivato" : NowPlaying.repeat == 1 ? "Ripeti la coda" : "Ripeti il brano";
                     clicked => { NowPlaying.repeat-clicked(); }
                 }
+            }
+        }
+        Rectangle { height: 4px; }
+        Rectangle { height: 8px; }
+        // Riga in fondo (BottomActions): Connect, testo, timer, condividi, coda.
+        HorizontalLayout {
+            alignment: space-between;
+            IconBtn {
+                icon: Icons.devices;
+                label: "Connect: dispositivi";
+                tint: root.muted;
+                clicked => { NowPlaying.connect-clicked(); }
+            }
+            IconBtn {
+                icon: Icons.lyrics;
+                label: "Testo a schermo intero";
+                tint: root.muted;
+                clicked => { NowPlaying.lyrics-toggled(); }
+            }
+            Rectangle {
+                width: sleep-row.preferred-width + 24px;
+                height: 48px;
+                border-radius: 24px;
+                background: sta.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: NowPlaying.sleep-label != "" ? "Timer di spegnimento: " + NowPlaying.sleep-label : "Timer di spegnimento";
+                sleep-row := HorizontalLayout {
+                    x: 12px;
+                    spacing: 6px;
+                    alignment: center;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            width: 24px;
+                            height: 24px;
+                            commands: Icons.bedtime;
+                            fill: NowPlaying.sleep-active ? Theme.accent : root.muted;
+                        }
+                    }
+                    if NowPlaying.sleep-label != "": Text {
+                        text: NowPlaying.sleep-label;
+                        color: Theme.accent;
+                        font-size: 14px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { NowPlaying.sleep-clicked(self.absolute-position.x + self.width, self.absolute-position.y); }
+                }
+            }
+            IconBtn {
+                icon: Icons.share;
+                label: "Condividi brano";
+                tint: root.muted;
+                clicked => { NowPlaying.share-clicked(); }
+            }
+            IconBtn {
+                icon: Icons.queue;
+                label: "Coda";
+                tint: root.muted;
+                clicked => { root.show-queue(); }
+            }
+            VolumeControl {
+                tint: root.muted;
+            }
+        }
+    }
+}
+
+// Scheda sotto il player (PlayerCard): velo chiaro sul fondo, titolo 16 grassetto, contenuto.
+component PlayerCard inherits VerticalLayout {
+    in property <string> title;
+    in property <color> bg: #FFFFFF14;
+    in property <bool> clickable: true;
+    callback clicked();
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    Rectangle {
+        border-radius: 12px;
+        background: ta.has-hover && root.clickable ? root.bg.brighter(0.25) : root.bg;
+        accessible-role: button;
+        accessible-label: root.title;
+        accessible-action-default => {
+            if (root.clickable) {
+                root.clicked();
+            }
+        }
+        ta := TouchArea {
+            enabled: root.clickable;
+            mouse-cursor: root.clickable ? pointer : default;
+            clicked => { root.clicked(); }
+        }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            Text {
+                text: root.title;
+                color: #FFFFFF;
+                font-size: 16px;
+                font-weight: 700;
+            }
+            @children
+        }
+    }
+}
+
+// Riga di "In coda": copertina 44, titolo e artista; tocco = salta a quel brano.
+component UpNextRow inherits Rectangle {
+    in property <Block> b;
+    callback clicked();
+    height: 56px;
+    border-radius: 8px;
+    background: ta.has-hover ? #FFFFFF12 : transparent;
+    accessible-role: button;
+    accessible-label: root.b.title;
+    accessible-description: root.b.subtitle;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    HorizontalLayout {
+        padding-top: 6px;
+        padding-bottom: 6px;
+        spacing: 12px;
+        Cover {
+            width: 44px;
+            height: 44px;
+            border-radius: 8px;
+            source: root.b.cover;
+            url: root.b.cover-url;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.b.title;
+                color: #FFFFFF;
+                font-size: 16px;
+                overflow: elide;
+            }
+            Text {
+                text: root.b.subtitle;
+                color: #FFFFFF.with-alpha(0.72);
+                font-size: 14px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Riga di "Artisti e album" (LinkRow di LinksSheet.kt): copertina 56, tonda per gli artisti con
+// Segui (attivo quando è arrivata la pagina dell'artista), ⊕ / ✓ per salvare l'album.
+component LinkRow inherits Rectangle {
+    in property <Block> b;
+    callback open();
+    callback follow();
+    height: 72px;
+    border-radius: 8px;
+    background: ta.has-hover ? #FFFFFF12 : transparent;
+    accessible-role: button;
+    accessible-label: root.b.title;
+    accessible-description: root.b.subtitle;
+    accessible-action-default => { root.open(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.open(); }
+    }
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 14px;
+        Cover {
+            width: 56px;
+            height: 56px;
+            border-radius: root.b.round ? 28px : 10px;
+            person: root.b.round;
+            source: root.b.cover;
+            url: root.b.cover-url;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.b.title;
+                color: #FFFFFF;
+                font-size: 16px;
+                font-weight: 700;
+                overflow: elide;
+            }
+            Text {
+                text: root.b.subtitle;
+                color: Theme.text-secondary;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+        if root.b.meta != "": VerticalLayout {
+            alignment: center;
+            Rectangle {
+                property <color> ink: !root.b.flag ? #FFFFFF.with-alpha(0.35) : root.b.flag2 ? Theme.accent : #FFFFFF;
+                width: fl-text.preferred-width + 32px;
+                height: 32px;
+                border-radius: 16px;
+                border-width: 1px;
+                border-color: root.b.flag2 ? self.ink : self.ink.with-alpha(0.6);
+                background: fa.has-hover && root.b.flag ? #FFFFFF14 : transparent;
+                accessible-role: button;
+                accessible-label: root.b.meta + " " + root.b.title;
+                accessible-enabled: root.b.flag;
+                accessible-action-default => {
+                    if (root.b.flag) {
+                        root.follow();
+                    }
+                }
+                fl-text := Text {
+                    text: root.b.meta;
+                    color: parent.ink;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                fa := TouchArea {
+                    enabled: root.b.flag;
+                    mouse-cursor: root.b.flag ? pointer : default;
+                    clicked => { root.follow(); }
+                }
+            }
+        }
+        if root.b.icon != "" && root.b.flag: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                Spinner {
+                    x: 13px;
+                    y: 13px;
+                    width: 22px;
+                    height: 22px;
+                }
+            }
+        }
+        if root.b.icon != "" && !root.b.flag: VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: root.b.icon;
+                icon-size: 28px;
+                tint: root.b.favorite ? Theme.accent : #FFFFFF;
+                label: root.b.extra;
+                clicked => { root.follow(); }
+            }
+        }
+    }
+}
+
+// Testo a schermo intero (FullScreenLyrics di FullPlayer.kt), alla Apple Music: titolo in alto,
+// righe grandi, barra del tempo e play in fondo.
+component FullScreenLyrics inherits Rectangle {
+    property <color> muted: #FFFFFF.with-alpha(0.72);
+    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    background: @linear-gradient(180deg, root.top 0%, Theme.background 75%);
+    TouchArea { }
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 8px;
+        padding-bottom: 16px;
+        HorizontalLayout {
+            height: 56px;
+            spacing: 4px;
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.arrow-down;
+                    label: "Chiudi testo";
+                    tint: #FFFFFF;
+                    clicked => { NowPlaying.lyrics-toggled(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: NowPlaying.title;
+                    color: #FFFFFF;
+                    font-size: 16px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: NowPlaying.artist;
+                    color: root.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+        Rectangle {
+            height: 12px;
+        }
+        LyricsPanel {
+            vertical-stretch: 1;
+        }
+        Rectangle {
+            height: 8px;
+        }
+        VerticalLayout {
+            spacing: 2px;
+            Bar {
+                value: NowPlaying.progress;
+                label: "Posizione nel brano";
+                track: 4px;
+                thumb: 12px;
+                active: #FFFFFF;
+                inactive: #FFFFFF.with-alpha(0.25);
+                changed(v) => { NowPlaying.seek(v); }
+            }
+            HorizontalLayout {
+                Text {
+                    text: NowPlaying.position-text;
+                    color: root.muted;
+                    font-size: 11px;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: NowPlaying.remaining-text;
+                    color: root.muted;
+                    font-size: 11px;
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            ExpressivePlay {
+                size: 56px;
+            }
+        }
+    }
+}
+
+// Player grande (FullPlayer.kt 1.24): in alto la parte "da ascolto", sotto, scorrendo, le schede
+// alla Spotify (testo, in coda, artisti e album, tag). Quando la parte alta esce dallo schermo resta
+// una mini barra fissa con copertina, titolo e play.
+// "In coda": dopo il testo nel player (come Android), in fondo nel pannello (come Spotify).
+component UpNextCard inherits VerticalLayout {
+    callback show-queue();
+    property <color> muted: #FFFFFF.with-alpha(0.72);
+    PlayerCard {
+        title: "In coda";
+        clicked => { root.show-queue(); }
+        if NowPlaying.up-next.length == 0: Text {
+            text: "Nessun brano dopo questo";
+            color: root.muted;
+            font-size: 14px;
+        }
+        for b[i] in NowPlaying.up-next: UpNextRow {
+            b: b;
+            clicked => { Bridge.act("upnext", "play", i, 0); }
+        }
+        if NowPlaying.up-next-count > NowPlaying.up-next.length: Text {
+            text: "Mostra tutta la coda (" + NowPlaying.up-next-count + ")";
+            color: Theme.accent;
+            font-size: 14px;
+            font-weight: 500;
+        }
+    }
+}
+
+// Schede sotto il player (testo, in coda, artisti e album, tag): le stesse nel player grande e nel
+// pannello "In riproduzione" a destra, così restano uguali.
+component PlayerCards inherits VerticalLayout {
+    in property <color> tint;
+    in property <bool> tags: true;
+    // Pannello: "In coda" in fondo, come "Next in queue" di Spotify.
+    in property <bool> queue-last;
+    property <color> muted: #FFFFFF.with-alpha(0.72);
+    callback show-queue();
+    callback open-lyrics();
+    // Anteprima del testo sul colore della copertina; tocco = testo al posto della copertina.
+    PlayerCard {
+        title: "Testo";
+        bg: root.tint.mix(#FFFFFF, 0.94);
+        clickable: NowPlaying.lyrics-state == 5 || NowPlaying.lyrics-preview.length > 0;
+        clicked => {
+            if (NowPlaying.lyrics-state == 5) {
+                NowPlaying.lyrics-retry();
+            } else {
+                root.open-lyrics();
+            }
+        }
+        if NowPlaying.lyrics-state == 0: Text {
+            text: "Cerco il testo…";
+            color: root.muted;
+            font-size: 16px;
+        }
+        if NowPlaying.lyrics-state == 5: Text {
+            text: "Testo non caricato. Tocca per riprovare.";
+            color: root.muted;
+            font-size: 16px;
+            wrap: word-wrap;
+        }
+        if NowPlaying.lyrics-state != 0 && NowPlaying.lyrics-state != 5 && NowPlaying.lyrics-preview.length == 0: Text {
+            text: NowPlaying.lyrics-state == 3 ? "Brano strumentale" : "Testo non disponibile per questo brano";
+            color: root.muted;
+            font-size: 16px;
+            wrap: word-wrap;
+        }
+        if NowPlaying.lyrics-preview.length > 0: VerticalLayout {
+            for line[i] in NowPlaying.lyrics-preview: Rectangle {
+                height: pt.height + 8px;
+                pt := Text {
+                    y: 4px;
+                    width: parent.width;
+                    height: min(self.preferred-height, 56px);
+                    text: line;
+                    color: i == 0 ? #FFFFFF : root.muted;
+                    font-size: 22px;
+                    font-weight: 700;
+                    letter-spacing: -0.3px;
+                    wrap: word-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        if NowPlaying.lyrics-preview.length > 0: HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: pill.preferred-width + 28px;
+                height: 36px;
+                border-radius: 18px;
+                background: #FFFFFF;
+                pill := Text {
+                    text: "Testo a schermo intero";
+                    color: #000000;
+                    font-size: 14px;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+    if !root.queue-last: UpNextCard {
+        show-queue => { root.show-queue(); }
+    }
+    PlayerCard {
+        title: "Artisti e album";
+        clickable: false;
+        if NowPlaying.links-state == 0: HorizontalLayout {
+            alignment: center;
+            spacing: 12px;
+            padding: 8px;
+            Spinner {
+                width: 22px;
+                height: 22px;
+            }
+            Text {
+                text: "Cerco artisti e album…";
+                color: root.muted;
+                font-size: 14px;
+                vertical-alignment: center;
+            }
+        }
+        if NowPlaying.links-state == 2: Text {
+            text: "Nessun artista o album trovato per questo brano.";
+            color: root.muted;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+        for b[i] in NowPlaying.links: LinkRow {
+            b: b;
+            open => { Bridge.act("links", "open", i, 0); }
+            follow => { Bridge.act("links", "pill", i, 0); }
+        }
+    }
+    if root.queue-last: UpNextCard {
+        show-queue => { root.show-queue(); }
+    }
+    if root.tags: PlayerCard {
+        title: "Tag";
+        clicked => { NowPlaying.tags-clicked(); }
+        Text {
+            text: NowPlaying.tags != "" ? NowPlaying.tags : "+ Aggiungi tag";
+            color: NowPlaying.tags != "" ? Theme.accent.with-alpha(0.85) : root.muted;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component FullPlayer inherits Rectangle {
+    callback close();
+    callback show-queue();
+    property <color> muted: #FFFFFF.with-alpha(0.72);
+    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    animate tint { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    background: Theme.background;
+    TouchArea { }
+    if NowPlaying.lyrics-open: FullScreenLyrics {
+        width: root.width;
+        height: root.height;
+    }
+    // Player con le schede e la mini barra fissa; il testo ha la sua schermata (sopra).
+    if !NowPlaying.lyrics-open: Rectangle {
+    width: root.width;
+    height: root.height;
+    fl := Flickable {
+        // Solo per la prova visiva (HYBRIS_SHOTS): scorre fino alle schede.
+        property <length> shots-y: NowPlaying.shots-scroll;
+        changed shots-y => { self.content-y = -self.shots-y; }
+        width: root.width;
+        height: root.height;
+        content-width: root.width;
+        content-height: root.height + cards.preferred-height;
+        PlayerHero {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            close => { root.close(); }
+            show-queue => { root.show-queue(); }
+        }
+        cards := PlayerCards {
+            x: 0;
+            y: root.height;
+            width: root.width;
+            height: self.preferred-height;
+            padding-bottom: 32px;
+            tint: root.tint;
+            show-queue => { root.show-queue(); }
+            open-lyrics => {
+                if (!NowPlaying.lyrics-open) {
+                    NowPlaying.lyrics-toggled();
+                }
+            }
+        }
+    }
+    // Mini barra fissa (StickyBar) quando più di metà della parte alta è uscita dallo schermo.
+    Rectangle {
+        property <bool> shown: -fl.content-y > root.height * 0.55;
+        y: self.shown ? 0 : -self.height;
+        animate y { duration: 220ms; easing: ease-out; }
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: 220ms; }
+        width: root.width;
+        height: 58px;
+        background: root.tint.mix(#000000, 0.65);
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 6px;
+            padding-bottom: 8px;
+            spacing: 0px;
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: Icons.arrow-down;
+                    label: "Chiudi player";
+                    tint: #FFFFFF;
+                    clicked => { root.close(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Cover {
+                    width: 40px;
+                    height: 40px;
+                    border-radius: 8px;
+                    source: NowPlaying.cover;
+                }
+            }
+            Rectangle {
+                width: 12px;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: NowPlaying.title;
+                    color: #FFFFFF;
+                    font-size: 14px;
+                    font-weight: 700;
+                    overflow: elide;
+                }
+                Text {
+                    text: NowPlaying.artist;
+                    color: root.muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                IconBtn {
+                    icon: NowPlaying.playing ? Icons.pause : Icons.play;
+                    label: NowPlaying.playing ? "Pausa" : "Riproduci";
+                    tint: #FFFFFF;
+                    clicked => { NowPlaying.toggle(); }
+                }
+            }
+        }
+        Rectangle {
+            x: 0;
+            y: parent.height - 2px;
+            width: parent.width;
+            height: 2px;
+            background: #FFFFFF33;
+            Rectangle {
+                x: 0;
+                width: parent.width * clamp(NowPlaying.progress, 0, 1);
+                height: parent.height;
+                background: #FFFFFF;
+            }
+        }
+    }
+    }
+}
+
+// Pannello "In riproduzione" a destra, come la vista In riproduzione di Spotify desktop: da dove
+// suona, copertina grande, titolo e artisti con ⊕ e ♥, poi le stesse schede del player (testo,
+// in coda, artisti e album). Solo con la finestra larga; si chiude dall'icona in alto a sinistra
+// e si riapre dal mini player.
+export component NowPlayingPanel inherits Rectangle {
+    callback close();
+    callback open-player();
+    callback show-queue();
+    callback open-lyrics();
+    property <color> muted: #FFFFFF.with-alpha(0.72);
+    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    animate tint { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    border-radius: 12px;
+    clip: true;
+    // Fondo piatto e un po' più chiaro della pagina, come la colonna di Spotify (#121212 su nero).
+    background: Theme.background.mix(#FFFFFF, 0.95);
+    accessible-role: groupbox;
+    accessible-label: "In riproduzione";
+    TouchArea { }
+    Flickable {
+        // Solo per la prova visiva (HYBRIS_SHOTS): scorre fino alle schede.
+        property <length> shots-y: NowPlaying.shots-scroll;
+        changed shots-y => { self.content-y = -self.shots-y; }
+        width: root.width;
+        height: root.height;
+        content-width: root.width;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            width: root.width;
+            padding-top: 8px;
+            padding-bottom: 24px;
+            spacing: 0px;
+            // Intestazione di Spotify: chiudi il pannello, da dove suona, altre azioni, player grande.
+            HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                height: 52px;
+                spacing: 0px;
+                VerticalLayout {
+                    alignment: center;
+                    GlyphBtn {
+                        glyph: Icons.side-glyph;
+                        label: "Nascondi In riproduzione";
+                        size: 40px;
+                        icon-size: 22px;
+                        stroke: 1.6px;
+                        tint: root.muted;
+                        clicked => { root.close(); }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: NowPlaying.source != "" ? NowPlaying.source : "In riproduzione";
+                    color: #FFFFFF;
+                    font-size: 16px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: Icons.more-horiz;
+                        label: "Altre azioni";
+                        size: 40px;
+                        tint: root.muted;
+                        clicked => { NowPlaying.more-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: Icons.open-full;
+                        label: "Apri il player";
+                        size: 40px;
+                        icon-size: 18px;
+                        tint: root.muted;
+                        clicked => { root.open-player(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 4px;
+                Rectangle {
+                    height: self.width;
+                    Cover {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 8px;
+                        source: NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.open-player(); }
+                    }
+                }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 8px;
+                padding-top: 16px;
+                padding-bottom: 8px;
+                spacing: 0px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Rectangle {
+                        height: tt.preferred-height;
+                        tt := Text {
+                            width: parent.width;
+                            text: NowPlaying.title;
+                            color: #FFFFFF;
+                            font-size: 24px;
+                            font-weight: 700;
+                            letter-spacing: -0.3px;
+                            overflow: elide;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-player(); }
+                        }
+                    }
+                    Rectangle {
+                        height: ar.preferred-height;
+                        ar := Text {
+                            width: parent.width;
+                            text: NowPlaying.artist;
+                            color: ata.has-hover ? #FFFFFF : root.muted;
+                            font-size: 14px;
+                            overflow: elide;
+                        }
+                        ata := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { NowPlaying.artist-clicked(); }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    GlyphBtn {
+                        glyph: Icons.add-circle-glyph;
+                        label: "Aggiungi a una playlist";
+                        tint: #FFFFFF;
+                        clicked => { NowPlaying.add-to-playlist(); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
+                        tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
+                        label: NowPlaying.favorite ? "Togli dai preferiti" : "Aggiungi ai preferiti";
+                        clicked => { NowPlaying.favorite-clicked(); }
+                    }
+                }
+            }
+            PlayerCards {
+                tint: root.tint;
+                tags: false;
+                queue-last: true;
+                show-queue => { root.show-queue(); }
+                open-lyrics => { root.open-lyrics(); }
             }
         }
     }

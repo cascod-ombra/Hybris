@@ -27,6 +27,8 @@ const RECENT_EXCLUDE_MS: i64 = 24 * 60 * 60 * 1000;
 const SMART_SEEDS: usize = 3;
 
 pub struct NowState {
+    /// Volume prima di azzerarlo con l'altoparlante.
+    pub volume_before_mute: f32,
     pub current_id: String,
     pub source: String,
     pub smart: bool,
@@ -44,6 +46,8 @@ pub struct NowState {
     tracker: Tracker,
     started: Instant,
     lyrics: LyricsView,
+    /// Timer di spegnimento (sleep.rs).
+    pub sleep: super::sleep::Sleep,
 }
 
 /// Come LEAD_MS di LyricsPanel.kt: la riga cambia un attimo prima, per non sembrare in ritardo.
@@ -74,6 +78,7 @@ struct LyricsView {
 impl NowState {
     pub fn new() -> NowState {
         NowState {
+            volume_before_mute: 1.0,
             current_id: String::new(),
             source: String::new(),
             smart: false,
@@ -97,6 +102,7 @@ impl NowState {
             tracker: Tracker::default(),
             started: Instant::now(),
             lyrics: LyricsView::default(),
+            sleep: Default::default(),
         }
     }
 
@@ -122,12 +128,32 @@ fn offset_text(ms: i64) -> String {
 }
 
 impl App {
-    fn np(&self) -> NowPlaying<'_> {
+    /// Timer di spegnimento: pausa quando scade (anche con il player chiuso).
+    fn sleep_tick(&mut self) {
+        let at = Instant::now();
+        if self.now.sleep.active() {
+            let s = self.player.status();
+            if self.now.sleep.due(at, &self.now.current_id, s.position_ms, s.duration_ms) {
+                self.now.sleep = super::sleep::Sleep::Off;
+                if s.state == PlayState::Playing {
+                    self.player.send(Cmd::Toggle);
+                }
+                diag::log("Timer di spegnimento: pausa");
+                self.toast("Timer di spegnimento: musica in pausa");
+            }
+        }
+        let np = self.np();
+        np.set_sleep_label(self.now.sleep.label(at).into());
+        np.set_sleep_active(self.now.sleep.active());
+    }
+
+    pub(crate) fn np(&self) -> NowPlaying<'_> {
         self.ui.global::<NowPlaying>()
     }
 
     /// Lettura periodica dello stato del player.
     pub fn tick(&mut self) {
+        self.sleep_tick();
         // Videoclip appena sostituiti dal brano: copertina e durata del brano in coda e in libreria.
         let looks = crate::songswap::take_looks();
         if !looks.is_empty() {
@@ -151,10 +177,18 @@ impl App {
         let np = self.np();
         np.set_playing(s.state == PlayState::Playing);
         np.set_loading(s.state == PlayState::Loading);
-        let dur = s.duration_ms.max(1);
-        np.set_progress((s.position_ms.min(dur) as f64 / dur as f64) as f32);
+        // Durata non ancora letta dal flusso (copia su disco senza intestazione, primo istante):
+        // quella del brano, come Android. Senza nessuna delle due la barra resta vuota, non piena.
+        let known = if s.duration_ms > 0 { s.duration_ms } else { self.now.queue.current_track().map_or(0, |t| t.duration_sec() * 1000) };
+        np.set_progress(progress(s.position_ms, known));
         np.set_position_text(mmss(s.position_ms).into());
-        np.set_duration_text(mmss(s.duration_ms).into());
+        np.set_duration_text(mmss(known).into());
+        np.set_remaining_text(if known > 0 { format!("-{}", mmss(known.saturating_sub(s.position_ms.min(known)))) } else { "--:--".into() }.into());
+        if self.ui.get_show_full() {
+            let id = self.now.current_id.as_str();
+            np.set_offline(!id.is_empty() && crate::store::is_offline(id));
+            np.set_downloading(!id.is_empty() && crate::store::is_downloading(id));
+        }
         if matches!(s.state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !s.codec.is_empty() {
             self.now.last_source = format!("{} · {} {} kbps · {} kHz", s.client, s.codec, s.kbps, s.rate as f32 / 1000.0);
         }
@@ -200,7 +234,8 @@ impl App {
         }
         // Riga del testo sincronizzato (poi ci pensa il timer da 50 ms).
         self.lyrics_tick();
-        if changed_track && self.np().get_lyrics_open() {
+        // Col player aperto il testo serve anche all'anteprima nella scheda (come Android).
+        if changed_track && self.cards_shown() {
             self.load_lyrics(false);
         }
         if let Some((_, at)) = &self.toast {
@@ -209,6 +244,7 @@ impl App {
                 self.show_toast();
             }
         }
+        self.connect_tick();
     }
 
     /// Coda cambiata: titolo, copertina, pulsanti. Restituisce true se è cambiato il brano.
@@ -254,6 +290,10 @@ impl App {
         if self.ui.get_show_queue() {
             self.render_queue(false);
         }
+        self.render_up_next();
+        if changed {
+            self.load_links();
+        }
         if changed {
             // Riga evidenziata del brano in ascolto.
             self.render();
@@ -288,12 +328,13 @@ impl App {
             np.set_cover(Default::default());
             np.set_big_cover(Default::default());
             np.set_has_tint(false);
+            self.ask_accent(super::accent::Target { accent: None, tint: None });
             return;
         }
         model::request(url, covers::SMALL, false);
         np.set_cover(model::image(url, covers::SMALL));
-        model::request(url, covers::BIG, true);
-        match model::cached(url, covers::BIG) {
+        model::request(url, covers::PLAYER, true);
+        match model::cached(url, covers::PLAYER) {
             Some(e) => self.set_big(&e),
             None if fresh => np.set_big_cover(Default::default()),
             // Si tiene il colore di prima finché arriva quello nuovo (niente lampo grigio).
@@ -304,13 +345,9 @@ impl App {
     fn set_big(&self, e: &CoverEntry) {
         let np = self.np();
         np.set_big_cover(e.image.clone());
-        match e.tint {
-            Some([r, g, b]) => {
-                np.set_tint(slint::Color::from_rgb_u8(r, g, b));
-                np.set_has_tint(true);
-            }
-            None => np.set_has_tint(false),
-        }
+        // Il colore arriva col ritardo e la sfumatura di Android (accent.rs), anche per il mini player.
+        let rgb = |c: [u8; 3]| crate::theme::Rgb(c[0], c[1], c[2]);
+        self.ask_accent(super::accent::Target { accent: e.accent.map(rgb), tint: e.tint.map(rgb) });
     }
 
     pub fn now_cover_arrived(&self, url: &str, size: u32, e: &CoverEntry) {
@@ -319,7 +356,7 @@ impl App {
         }
         if size == covers::SMALL {
             self.np().set_cover(e.image.clone());
-        } else if size == covers::BIG {
+        } else if size == covers::PLAYER {
             self.set_big(e);
         }
     }
@@ -481,8 +518,9 @@ impl App {
     // ------------------------------------------------------------------ testi
 
     pub fn lyrics_visibility_changed(&mut self) {
-        if self.ui.get_show_full() && self.np().get_lyrics_open() {
+        if self.cards_shown() {
             self.load_lyrics(false);
+            self.player_cards();
         }
     }
 
@@ -510,7 +548,9 @@ impl App {
         let np = self.np();
         np.set_lyrics_state(0);
         np.set_lyrics_hint(SharedString::new());
+        self.set_lyrics_preview(Vec::new());
         let cached = self.lib.lyrics(&track.id).cloned();
+        let tid = track.id.clone();
         spawn(
             &self.net,
             move |n| lyrics::fetch_entry(&n.http, &track, playing_sec, now, cached.as_ref()),
@@ -526,6 +566,12 @@ impl App {
                     }
                     Err(e) => {
                         diag::log(format!("Testo non scaricato: {e}"));
+                        // Ricontrollo senza rete: resta il testo salvato.
+                        if let Some(c) = app.lib.lyrics(&tid).filter(|c| lyrics::has_fallback(c)) {
+                            let res = lyrics::to_result(c, playing_sec);
+                            app.show_lyrics(res);
+                            return;
+                        }
                         let np = app.np();
                         np.set_lyrics_error(friendly(&e).into());
                         np.set_lyrics_state(5);
@@ -536,10 +582,11 @@ impl App {
     }
 
     /// Riga corrente del testo come Android: si guarda 150 ms avanti e lo spostamento scelto
-    /// (+ = testo più tardi) si toglie. Il timer da 50 ms gira solo col testo sincronizzato a vista.
+    /// (+ = testo più tardi) si toglie. Il timer da 50 ms gira solo col player aperto e il testo
+    /// sincronizzato (pannello o anteprima nella scheda).
     fn lyrics_tick(&mut self) {
         let np = self.np();
-        let visible = self.ui.get_show_full() && np.get_lyrics_open() && !self.now.lyrics.lines.is_empty();
+        let visible = self.cards_shown() && !self.now.lyrics.lines.is_empty();
         if !visible {
             if self.now.lyrics.timer.running() {
                 self.now.lyrics.timer.stop();
@@ -554,6 +601,7 @@ impl App {
         if i != self.now.lyrics.current {
             np.set_lyrics_current(i);
             self.now.lyrics.current = i;
+            self.set_lyrics_preview(super::playercards::preview_synced(&self.now.lyrics.lines, i));
         }
     }
 
@@ -572,16 +620,24 @@ impl App {
                 if version_diff_sec > 1.5 {
                     np.set_lyrics_hint("Il testo è di un'altra versione del brano: il tempo può non tornare.".into());
                 }
+                self.set_lyrics_preview(super::playercards::preview_synced(&lines, -1));
                 self.now.lyrics.lines = lines;
                 self.now.lyrics.offset = offset_ms;
                 np.set_lyrics_state(1);
             }
             LyricsResult::Plain(text) => {
+                self.set_lyrics_preview(super::playercards::preview_plain(&text));
                 np.set_lyrics_plain(text.into());
                 np.set_lyrics_state(2);
             }
-            LyricsResult::Instrumental => np.set_lyrics_state(3),
-            LyricsResult::NotFound => np.set_lyrics_state(4),
+            LyricsResult::Instrumental => {
+                self.set_lyrics_preview(Vec::new());
+                np.set_lyrics_state(3);
+            }
+            LyricsResult::NotFound => {
+                self.set_lyrics_preview(Vec::new());
+                np.set_lyrics_state(4);
+            }
         }
     }
 
@@ -630,6 +686,20 @@ pub fn wire(ui: &AppWindow) {
     np.on_toggle(|| with_app(|app| app.player.send(Cmd::Toggle)));
     np.on_next(|| with_app(|app| app.skip(Cmd::Next)));
     np.on_prev(|| with_app(|app| app.skip(Cmd::Prev)));
+    np.on_volume_changed(|v| {
+        with_app(move |app| {
+            let v = v.clamp(0.0, 1.0);
+            // Azzerato con l'altoparlante: si ricorda il livello per riattivarlo uguale.
+            if v == 0.0 && app.settings.volume > 0.0 {
+                app.now.volume_before_mute = app.settings.volume;
+            }
+            let v = if v == 1.0 && app.settings.volume == 0.0 && app.now.volume_before_mute > 0.0 { app.now.volume_before_mute } else { v };
+            app.player.send(Cmd::Volume(v));
+            app.settings.volume = v;
+            app.np().set_volume(v);
+            app.connect.volume_dirty = Some(std::time::Instant::now());
+        })
+    });
     np.on_seek(|f| {
         with_app(move |app| {
             let s = app.player.status();
@@ -661,6 +731,30 @@ pub fn wire(ui: &AppWindow) {
             }
         })
     });
+    np.on_more_clicked(|x, y| with_app(move |app| app.open_player_menu("more", x, y)));
+    np.on_sleep_clicked(|x, y| with_app(move |app| app.open_player_menu("sleep", x, y)));
+    // Download: un tocco scarica; se è già offline chiede prima di eliminarlo.
+    np.on_download_clicked(|x, y| {
+        with_app(move |app| {
+            let Some(t) = app.now.current_track().cloned() else { return };
+            if crate::store::is_offline(&t.id) {
+                app.open_player_menu("download", x, y);
+            } else if !crate::store::is_downloading(&t.id) {
+                app.download_tracks(vec![t]);
+            }
+        })
+    });
+    // Condividi: su Windows titolo, artisti e link negli appunti (Android apre la condivisione).
+    np.on_share_clicked(|| {
+        with_app(|app| {
+            let Some(t) = app.now.current_track().cloned() else { return };
+            let text = format!("{} – {}
+https://music.youtube.com/watch?v={}", t.title, t.artists, t.id);
+            let ok = crate::win::copy_text(&text);
+            app.toast(if ok { "Link del brano copiato" } else { "Impossibile copiare il link" });
+        })
+    });
+    np.on_connect_clicked(|| with_app(|app| app.open_devices()));
     np.on_add_to_playlist(|| {
         with_app(|app| {
             if let Some(t) = app.now.current_track().cloned() {
@@ -713,5 +807,26 @@ mod tests {
         assert_eq!(offset_text(0), "");
         assert_eq!(offset_text(500), "+0,5 s");
         assert_eq!(offset_text(-1500), "-1,5 s");
+    }
+}
+
+/// Avanzamento della barra (0–1); 0 se la durata non si conosce.
+fn progress(position_ms: u64, duration_ms: u64) -> f32 {
+    if duration_ms == 0 {
+        return 0.0;
+    }
+    (position_ms.min(duration_ms) as f64 / duration_ms as f64) as f32
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::progress;
+
+    #[test]
+    fn progress_is_empty_without_duration() {
+        assert_eq!(progress(1000, 0), 0.0, "durata sconosciuta: barra vuota, non piena");
+        assert_eq!(progress(0, 0), 0.0);
+        assert_eq!(progress(30_000, 120_000), 0.25);
+        assert_eq!(progress(200_000, 120_000), 1.0);
     }
 }

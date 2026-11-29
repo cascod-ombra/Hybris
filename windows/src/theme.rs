@@ -39,7 +39,9 @@ pub struct Palette {
 }
 
 /// (chiave salvata, nome mostrato, colore base, testo sopra il colore pieno).
-pub const THEMES: [(&str, &str, Rgb, Rgb); 6] = [
+/// Adattivo segue la copertina in riproduzione (Verde se non suona niente), come Android 1.21+.
+pub const THEMES: [(&str, &str, Rgb, Rgb); 7] = [
+    ("adattivo", "Adattivo", Rgb::hex(0x1DB954), BLACK),
     ("verde", "Verde", Rgb::hex(0x1DB954), BLACK),
     ("oro", "Oro", Rgb::hex(0xD8B25A), BLACK),
     ("emerald", "Smeraldo", Rgb::hex(0x10B981), BLACK),
@@ -50,7 +52,111 @@ pub const THEMES: [(&str, &str, Rgb, Rgb); 6] = [
 
 /// Chiave → indice in [THEMES]; Smeraldo se manca o non è valida.
 pub fn index_of(key: &str) -> usize {
-    THEMES.iter().position(|t| t.0 == key).unwrap_or(2)
+    THEMES.iter().position(|t| t.0 == key).unwrap_or(3)
+}
+
+/// Colori dell'app tra cui scegliere: Oro tolto nella 1.21 di Android (resta per chi l'aveva).
+pub fn app_choices() -> Vec<usize> {
+    (0..THEMES.len()).filter(|&i| THEMES[i].0 != "oro").collect()
+}
+
+pub fn is_adaptive(key: &str) -> bool {
+    key == "adattivo"
+}
+
+/// Palette del tema `key`; per Adattivo con l'accento della copertina (Verde senza).
+pub fn palette_with(key: &str, cover_accent: Option<Rgb>) -> Palette {
+    match (is_adaptive(key), cover_accent) {
+        (true, Some(a)) => derived(a, on_accent(a)),
+        (true, None) => palette("verde"),
+        _ => palette(key),
+    }
+}
+
+// ------------------------------------------------------------------ Adattivo (AdaptiveAccent.kt)
+
+/// Sotto questa saturazione la copertina è "grigia" e l'accento è neutro (0,10 dalla 1.22).
+pub const MIN_SATURATION: f32 = 0.10;
+const NEUTRAL_VALUE: f32 = 0.86;
+
+/// Accento del tema Adattivo dal colore medio (pesato sulla saturazione) di una copertina:
+/// un colore vivo e leggibile sul fondo quasi nero (contrasto ≥ 4,5:1); copertine grigie, nere o
+/// bianche → grigio chiaro con appena la loro tinta (mai Verde se il mini player non lo è).
+pub fn adaptive_accent(avg: Rgb) -> Rgb {
+    let (h, s0, v0) = rgb_to_hsv(avg);
+    if s0 < MIN_SATURATION || v0 < 0.08 {
+        return hsv(h, if v0 < 0.08 { 0.0 } else { s0.min(MIN_SATURATION) }, NEUTRAL_VALUE);
+    }
+    let (mut s, mut v) = (s0.clamp(0.45, 0.80), v0.clamp(0.80, 0.95));
+    let mut c = hsv(h, s, v);
+    // I blu e i viola puri sono scuri anche a luminosità piena: prima si alza la luminosità,
+    // poi si toglie saturazione (verso il pastello) finché il contrasto col fondo basta.
+    while contrast(c, BASE_DARK) < 4.5 {
+        if v < 1.0 {
+            v = (v + 0.05).min(1.0);
+        } else if s > 0.05 {
+            s = (s - 0.05).max(0.05);
+        } else {
+            break;
+        }
+        c = hsv(h, s, v);
+    }
+    c
+}
+
+/// Nero o bianco sopra l'accento pieno, il più leggibile.
+pub fn on_accent(a: Rgb) -> Rgb {
+    if contrast(a, BLACK) >= contrast(a, WHITE) { BLACK } else { WHITE }
+}
+
+fn luminance(c: Rgb) -> f32 {
+    let ch = |x: u8| {
+        let x = x as f32 / 255.0;
+        if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * ch(c.0) + 0.7152 * ch(c.1) + 0.0722 * ch(c.2)
+}
+
+pub fn contrast(a: Rgb, b: Rgb) -> f32 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+fn rgb_to_hsv(c: Rgb) -> (f32, f32, f32) {
+    let (r, g, b) = (c.0 as f32 / 255.0, c.1 as f32 / 255.0, c.2 as f32 / 255.0);
+    let (mx, mn) = (r.max(g).max(b), r.min(g).min(b));
+    let d = mx - mn;
+    let h = if d == 0.0 {
+        0.0
+    } else if mx == r {
+        60.0 * ((g - b) / d).rem_euclid(6.0)
+    } else if mx == g {
+        60.0 * ((b - r) / d + 2.0)
+    } else {
+        60.0 * ((r - g) / d + 4.0)
+    };
+    (h, if mx == 0.0 { 0.0 } else { d / mx }, mx)
+}
+
+fn hsv(h: f32, s: f32, v: f32) -> Rgb {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    let u = |f: f32| ((f + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    Rgb(u(r), u(g), u(b))
 }
 
 pub fn palette(key: &str) -> Palette {
@@ -87,6 +193,13 @@ pub fn palette(key: &str) -> Palette {
         },
         _ => {
             let (_, _, a, on) = THEMES[index_of(key)];
+            derived(a, on)
+        }
+    }
+}
+
+/// Tutte le varianti da un solo colore (derivedPalette di Android).
+pub fn derived(a: Rgb, on: Rgb) -> Palette {
             Palette {
                 background: BASE_DARK,
                 dark_surface: Rgb::hex(0x0D0D0D).lerp(a, 0.025),
@@ -102,8 +215,6 @@ pub fn palette(key: &str) -> Palette {
                 cta_ink: on,
                 story: [BASE_DARK.lerp(a, 0.22), a.lerp(BLACK, 0.3)],
             }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -112,8 +223,8 @@ mod tests {
 
     #[test]
     fn keys_and_derived_colours() {
-        assert_eq!(index_of("indigo"), 3);
-        assert_eq!(index_of("boh"), 2);
+        assert_eq!(THEMES[index_of("indigo")].0, "indigo");
+        assert_eq!(THEMES[index_of("boh")].0, "emerald");
         let p = palette("emerald");
         assert_eq!(p.accent, Rgb(0x10, 0xB9, 0x81));
         assert_eq!(p.on_accent, BLACK);
@@ -122,5 +233,26 @@ mod tests {
         assert_eq!(palette("indigo").cta_ink, WHITE);
         assert_eq!(palette("oro").card_surface, Rgb(0x1A, 0x16, 0x11));
         assert_eq!(palette("nessuno"), palette("emerald"));
+        assert_eq!(palette_with("adattivo", None), palette("verde"));
+        assert_eq!(palette_with("indigo", Some(Rgb(255, 0, 0))), palette("indigo"));
+        assert!(!app_choices().iter().any(|&i| THEMES[i].0 == "oro"));
+        assert_eq!(THEMES[app_choices()[0]].0, "adattivo");
+    }
+
+    #[test]
+    fn adaptive_accent_is_readable_and_neutral_for_grey() {
+        // Copertina grigia → grigio chiaro (non Verde).
+        let g = adaptive_accent(Rgb(120, 120, 120));
+        assert_eq!((g.0, g.1, g.2), (219, 219, 219));
+        // Copertina quasi nera → grigio chiaro senza tinta.
+        assert_eq!(adaptive_accent(Rgb(10, 5, 5)), Rgb(219, 219, 219));
+        // Blu scuro: si schiarisce fino a contrasto 4,5:1.
+        for c in [Rgb(20, 20, 160), Rgb(90, 10, 120), Rgb(200, 30, 30), Rgb(30, 160, 60)] {
+            let a = adaptive_accent(c);
+            assert!(contrast(a, BASE_DARK) >= 4.5, "{c:?} → {a:?}");
+            assert_ne!(a, Rgb(219, 219, 219));
+        }
+        assert_eq!(on_accent(Rgb(219, 219, 219)), BLACK);
+        assert_eq!(on_accent(Rgb(20, 20, 120)), WHITE);
     }
 }
