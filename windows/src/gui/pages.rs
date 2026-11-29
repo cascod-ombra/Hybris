@@ -193,7 +193,7 @@ impl Built {
         self.fixed.push(b);
         self.fixed_acts.push(a);
     }
-    fn section(&mut self, title: &str) {
+    pub(super) fn section(&mut self, title: &str) {
         self.add(B::titled(K::Section, title));
     }
     fn text(&mut self, title: &str, body: &str) {
@@ -1352,6 +1352,7 @@ impl App {
                     ("Dati e spazio", "Cache audio, brani offline, copertine", Ic::StorageOutline, SettingsPage::Storage),
                     ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::InsightsOutline, SettingsPage::Privacy),
                     ("Backup", "Esporta e importa la libreria", Ic::BackupOutline, SettingsPage::Backup),
+                    ("Backup OneDrive", "Playlist e preferiti al sicuro sul tuo OneDrive", Ic::BackupOutline, SettingsPage::Cloud),
                 ],
             ),
             ("Personalizza", &[("Aspetto", "Tema dell'app", Ic::PaletteOutline, SettingsPage::Appearance)]),
@@ -1495,6 +1496,7 @@ impl App {
                     out.text("", "Il telefono la fissa all'abbinamento: se un altro dispositivo si spaccia per questo PC, il collegamento viene rifiutato.");
                 }
             }
+            SettingsPage::Cloud => self.cloud_page(&mut out),
             SettingsPage::Info => {
                 out.back_title = "Info e diagnostica".into();
                 out.add(B { kind: K::Text, title: format!("Hybris {}", crate::APP_VERSION), subtitle: "Solo audio, nessun account.".into(), flag: true, value: 18.0, ..Default::default() });

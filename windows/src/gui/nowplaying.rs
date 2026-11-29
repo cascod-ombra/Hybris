@@ -245,6 +245,7 @@ impl App {
             }
         }
         self.connect_tick();
+        self.cloud_tick();
     }
 
     /// Coda cambiata: titolo, copertina, pulsanti. Restituisce true se è cambiato il brano.

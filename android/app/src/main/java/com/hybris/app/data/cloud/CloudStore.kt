@@ -1,0 +1,93 @@
+package com.hybris.app.data.cloud
+
+import com.hybris.app.data.connect.TokenCipher
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.security.SecureRandom
+
+/**
+ * Stato del backup OneDrive sul telefono: cloud/state.json nella cartella privata dell'app.
+ * Chiave di licenza e token di rinnovo Microsoft cifrati con una chiave AES del Keystore
+ * ([com.hybris.app.data.connect.KeystoreTokenCipher] con un alias suo).
+ */
+@Serializable
+data class CloudState(
+    val deviceId: String = "",
+    val licenseEnc: String = "",
+    val instanceId: String = "",
+    val activatedAt: Long = 0,
+    val validatedAt: Long = 0,
+    val refreshEnc: String = "",
+    val linkedAt: Long = 0,
+    val lastBackupAt: Long = 0,
+    val lastHash: String = "",
+    val lastError: String = "",
+    val lastErrorAt: Long = 0,
+    val auto: Boolean = true,
+    /** Login in corso (il processo può essere chiuso mentre si è nel browser). */
+    val pendingState: String = "",
+    val pendingVerifier: String = "",
+    val pendingAt: Long = 0
+) {
+    val fileName: String get() = CloudFile.fileName(CloudFile.PLATFORM, deviceId)
+
+    companion object {
+        const val VALIDATE_EVERY_MS = 7L * 24 * 3600 * 1000
+        const val GRACE_MS = 45L * 24 * 3600 * 1000
+    }
+}
+
+enum class Lic { NONE, ACTIVE, STALE }
+
+class CloudStore(private val file: File, private val cipher: TokenCipher) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val lock = Any()
+    @Volatile var state: CloudState = load()
+        private set
+
+    private fun load(): CloudState {
+        val s = runCatching { json.decodeFromString(CloudState.serializer(), file.readText()) }.getOrNull() ?: CloudState()
+        if (s.deviceId.length == 32 && s.deviceId.all { it in '0'..'9' || it in 'a'..'f' }) return s
+        val id = ByteArray(16).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        return s.copy(deviceId = id).also { write(it) }
+    }
+
+    private fun write(s: CloudState) {
+        runCatching {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(json.encodeToString(CloudState.serializer(), s))
+            if (!tmp.renameTo(file)) {
+                file.delete()
+                tmp.renameTo(file)
+            }
+        }
+    }
+
+    fun update(f: (CloudState) -> CloudState): CloudState = synchronized(lock) {
+        val n = f(state)
+        if (n != state) {
+            state = n
+            write(n)
+        }
+        n
+    }
+
+    fun seal(plain: String): String = runCatching { cipher.seal(plain.toByteArray(Charsets.UTF_8)) }.getOrDefault("")
+
+    private fun open(sealed: String): String? =
+        sealed.takeIf { it.isNotEmpty() }?.let { cipher.open(it) }?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
+
+    fun licenseKey(): String? = open(state.licenseEnc)
+    fun refreshToken(): String? = open(state.refreshEnc)
+    val linked: Boolean get() = refreshToken() != null
+
+    fun lic(now: Long): Lic = when {
+        state.instanceId.isEmpty() || licenseKey() == null -> Lic.NONE
+        now - state.validatedAt > CloudState.GRACE_MS -> Lic.STALE
+        else -> Lic.ACTIVE
+    }
+
+    fun validationDue(now: Long) = state.instanceId.isNotEmpty() && now - state.validatedAt > CloudState.VALIDATE_EVERY_MS
+}

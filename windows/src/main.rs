@@ -3,6 +3,7 @@
 
 mod audio;
 mod backup;
+mod cloud;
 mod config;
 /// Versione mostrata e usata nei rilasci (Telegram, Drive): +0.01 a ogni EXE inviato.
 pub const APP_VERSION: &str = "0.05(alpha)";

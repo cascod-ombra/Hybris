@@ -72,6 +72,11 @@ pub enum Dialog {
     AddTracks(super::suggest::AddTracks),
     /// Nuova versione di Hybris (updates.rs).
     Update,
+    /// Backup OneDrive (cloud.rs): codice di licenza, collegamento, conferme.
+    CloudCode { busy: bool },
+    CloudLink { waiting: bool },
+    CloudUnlink,
+    CloudDeactivate,
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -601,6 +606,7 @@ impl App {
                     self.import_backup();
                 }
             }
+            ("cloud-lic", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) => self.cloud_key(k, j),
             ("update-open", _) => {
                 self.open_dialog(Dialog::Update);
                 self.update_dialog_status();
@@ -1326,6 +1332,7 @@ impl App {
         if matches!(self.dialog, Some(Dialog::Pair)) {
             self.cancel_pairing_if_open();
         }
+        self.cloud_dialog_closed();
         self.dialog = None;
         self.dialog_list.clear();
         self.ui.global::<DialogState>().set_open(false);
@@ -1429,6 +1436,10 @@ impl App {
                 let (title, body, confirm, cancel) = self.update_dialog_parts();
                 (0, title, body, false, "", confirm, false, cancel)
             }
+            Dialog::CloudCode { .. } | Dialog::CloudLink { .. } | Dialog::CloudUnlink | Dialog::CloudDeactivate => {
+                let (title, body, input, placeholder, confirm, danger, cancel) = self.cloud_dialog_parts(d).unwrap_or_default();
+                (0, title, body, input, placeholder, confirm, danger, cancel)
+            }
             Dialog::Skipped { uid } => {
                 let rows = self.lib.skipped(uid);
                 for r in &rows {
@@ -1448,7 +1459,7 @@ impl App {
         ds.set_danger(danger);
         ds.set_cancel(cancel.into());
         let enabled = match d {
-            Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { .. } => !ds.get_text().trim().is_empty(),
+            Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { .. } | Dialog::CloudCode { .. } => !ds.get_text().trim().is_empty(),
             _ => true,
         };
         ds.set_confirm_enabled(enabled);
@@ -1511,7 +1522,7 @@ impl App {
         }
         let ds = self.ui.global::<DialogState>();
         ds.set_error(SharedString::new());
-        if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. })) {
+        if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. } | Dialog::CloudCode { busy: false })) {
             ds.set_confirm_enabled(!text.trim().is_empty());
         }
     }
@@ -1533,6 +1544,10 @@ impl App {
     pub fn dialog_confirmed(&mut self) {
         let text = self.ui.global::<DialogState>().get_text().trim().to_string();
         let Some(d) = self.dialog.take() else { return };
+        let d = match self.cloud_dialog_confirmed(d, &text) {
+            Ok(()) => return,
+            Err(d) => d,
+        };
         match d {
             Dialog::NewPlaylist { tracks } => {
                 if text.is_empty() {

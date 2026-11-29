@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
@@ -81,6 +82,7 @@ internal enum class SettingsPage(val title: String, val subtitle: String, val ic
     APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
     STATS("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Icons.Outlined.Insights, "Libreria e dati"),
     BACKUP("Backup", "Esporta e importa la libreria", Icons.Outlined.Backup, "Libreria e dati"),
+    CLOUD("Backup OneDrive", "Playlist e preferiti al sicuro sul tuo OneDrive", Icons.Outlined.CloudUpload, "Libreria e dati"),
     CONNECT("Connect", "Comanda il PC e sincronizza la libreria in Wi-Fi", Icons.Outlined.Devices, "Dispositivi"),
     ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris")
 }
@@ -121,6 +123,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                     SettingsPage.APPEARANCE -> AppearanceSettingsSection()
                     SettingsPage.STATS -> StatsPage(viewModel)
                     SettingsPage.BACKUP -> BackupSettingsSection(viewModel)
+                    SettingsPage.CLOUD -> CloudSettingsSection()
                     SettingsPage.CONNECT -> ConnectPanel(showTitle = false)
                     SettingsPage.ABOUT -> AboutPage(viewModel)
                 }

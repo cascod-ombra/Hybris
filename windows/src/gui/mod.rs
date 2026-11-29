@@ -5,6 +5,7 @@
 mod accent;
 pub(crate) mod sleep;
 mod actions;
+mod cloud;
 mod connect;
 mod model;
 mod nowplaying;
@@ -113,6 +114,7 @@ pub(crate) enum SettingsPage {
     Storage,
     Backup,
     Connect,
+    Cloud,
     Info,
 }
 
@@ -215,6 +217,8 @@ pub(crate) struct App {
     pub releases_checking: bool,
     pub now: nowplaying::NowState,
     pub connect: connect::ConnectView,
+    /// Backup OneDrive (cloud.rs).
+    pub cloud: cloud::CloudView,
     /// Filtro della Home: 0 Tutto, 1 Playlist, 2 Brani.
     pub home_filter: u8,
     /// Colore della copertina in riproduzione: mini player e tema Adattivo (accent.rs).
@@ -630,6 +634,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         releases_checking: false,
         now: nowplaying::NowState::new(),
         connect: connect::ConnectView::new(),
+        cloud: cloud::CloudView::new(),
         home_filter: 0,
         accent: RefCell::new(accent),
     };
@@ -639,6 +644,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     ui.global::<NowPlaying>().set_up_next(app.upnext_list.rc());
     ui.global::<NowPlaying>().set_links(app.links_list.rc());
     ui.global::<DialogState>().set_blocks(app.dialog_list.rc());
+    app.cloud.start_gen(app.lib.sync_gen());
     app.now.attach(&ui);
     if let Some(e) = app.lib.save_error.clone() {
         app.toast(e);
@@ -656,6 +662,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         app.render();
         app.home_loads();
         app.start_update_checks();
+        app.cloud_startup();
     });
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
     crate::win::media_keys(|k| {
@@ -689,7 +696,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("fine", 1),
     ];
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
@@ -741,7 +748,26 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("libreria") => with_app(|app| app.set_tab(2)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
+                Some("onedrive") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Cloud))),
+                Some("onedrive-codice") => with_app(|app| app.open_dialog(actions::Dialog::CloudCode { busy: false })),
+                // Codice inventato confermato davvero: la risposta di Lemon Squeezy torna nella finestra.
+                Some("onedrive-errore") => with_app(|app| {
+                    app.ui.global::<DialogState>().set_text("HYBRIS-PROVA-0000-NON-VALIDO".into());
+                    app.dialog_confirmed();
+                }),
+                Some("onedrive-collega") => with_app(|app| {
+                    app.close_dialog();
+                    app.open_dialog(actions::Dialog::CloudLink { waiting: false });
+                }),
+                Some("onedrive-attivo") => with_app(|app| {
+                    app.close_dialog();
+                    app.cloud_shots_state();
+                }),
                 Some("player") => {
+                    with_app(|app| {
+                        app.back();
+                        app.back();
+                    });
                     with_app(|app| app.set_tab(0));
                     ui.set_show_full(true);
                     ui.invoke_player_opened(true);

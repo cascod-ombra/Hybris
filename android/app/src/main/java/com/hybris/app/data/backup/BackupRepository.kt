@@ -48,15 +48,31 @@ class BackupRepository(private val context: Context, private val db: AppDatabase
 
     fun encode(s: BackupSnapshot): ByteArray = json.encodeToString(BackupSnapshot.serializer(), s).toByteArray(Charsets.UTF_8)
 
-    fun decode(bytes: ByteArray): BackupSnapshot {
-        val s = try {
-            json.decodeFromString(BackupSnapshot.serializer(), bytes.toString(Charsets.UTF_8))
-        } catch (e: Exception) {
-            throw BackupException("il file non è un backup di Hybris", e)
+    fun decode(bytes: ByteArray): BackupSnapshot = decodeBytes(bytes)
+
+    /** Importa un backup già letto (OneDrive): aggiunge quello che manca, come [importFrom]. */
+    suspend fun importSnapshot(backup: BackupSnapshot): ImportPlan = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            val plan = BackupImport.plan(snapshot(), backup)
+            if (!plan.isEmpty) apply(plan)
+            plan
         }
-        if (s.format != BackupSnapshot.FORMAT && s.format != BackupSnapshot.OLD_FORMAT) throw BackupException("il file non è un backup di Hybris")
-        if (s.version > BackupSnapshot.VERSION) throw BackupException("il backup viene da una versione più nuova di Hybris: aggiorna l'app")
-        return s
+    }
+
+    companion object {
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
+
+        /** Legge un file di backup (anche quelli di OneDrive, che hanno campi in più: ignorati). */
+        fun decodeBytes(bytes: ByteArray): BackupSnapshot {
+            val s = try {
+                json.decodeFromString(BackupSnapshot.serializer(), bytes.toString(Charsets.UTF_8).trimStart('\uFEFF'))
+            } catch (e: Exception) {
+                throw BackupException("il file non è un backup di Hybris", e)
+            }
+            if (s.format != BackupSnapshot.FORMAT && s.format != BackupSnapshot.OLD_FORMAT) throw BackupException("il file non è un backup di Hybris")
+            if (s.version > BackupSnapshot.VERSION) throw BackupException("il backup viene da una versione più nuova di Hybris: aggiorna l'app")
+            return s
+        }
     }
 
     /** Backup completo in un file scelto dall'utente (anche su Google Drive, tramite il selettore di Android). */

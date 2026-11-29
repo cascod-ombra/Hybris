@@ -101,6 +101,7 @@ class MusicApp : Application(), ImageLoaderFactory {
         // Tema salvato prima del primo frame, così non si vede l'altro colore all'avvio.
         com.hybris.app.ui.theme.Appearance.loadAppTheme(this)
         appUpdater.start()
+        cloud.start()
         // All'avvio, in background e senza bloccare la UI: configurazione salvata, poi
         // config.json remoto (validato), poi pulizia degli URL scaduti.
         appScope.launch {
@@ -198,6 +199,22 @@ class MusicApp : Application(), ImageLoaderFactory {
             library = com.hybris.app.data.connect.ConnectLibrary(dao),
             discovery = com.hybris.app.data.connect.ConnectDiscovery(this),
             localChanges = dao.changes()
+        )
+    }
+
+    /** Backup OneDrive (licenza Lemon Squeezy, file nella cartella dell'app su OneDrive). */
+    val cloud: com.hybris.app.data.cloud.CloudManager by lazy {
+        com.hybris.app.data.cloud.CloudManager(
+            scope = appScope,
+            ids = com.hybris.app.data.cloud.CloudIds.build(),
+            store = com.hybris.app.data.cloud.CloudStore(File(filesDir, "cloud/state.json"), com.hybris.app.data.connect.KeystoreTokenCipher("hybris_cloud_v1")),
+            http = com.hybris.app.data.cloud.OkCloudHttp(okHttpClient),
+            snapshot = { backup.snapshot() },
+            decode = { com.hybris.app.data.backup.BackupRepository.decodeBytes(it) },
+            importSnapshot = { backup.importSnapshot(it) },
+            changes = database.connectDao().changes(),
+            deviceName = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).joinToString(" ").trim().take(40),
+            log = { PlaybackDiagnostics.log(it) }
         )
     }
 

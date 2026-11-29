@@ -236,7 +236,7 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn pc_name() -> String {
+pub(crate) fn pc_name() -> String {
     let n: String = std::env::var("COMPUTERNAME").unwrap_or_default().chars().filter(|c| !c.is_control()).take(40).collect();
     if n.trim().is_empty() { "PC".into() } else { n }
 }
