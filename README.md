@@ -1,0 +1,48 @@
+# Hybris
+
+Player musicale personale per **Android** e **Windows**, con YouTube Music come catalogo: ricerca, libreria, playlist, testi sincronizzati, download offline, shuffle intelligente e temi (Adattivo, Cromatica e altri).
+
+Le due app si parlano con **Connect**: dal telefono scegli il PC come uscita audio, e i brani che avvii sul telefono suonano sul PC mentre il telefono fa da telecomando.
+
+## Struttura
+
+| Cartella | Cosa contiene |
+| --- | --- |
+| `app/` | App Android (Kotlin, Jetpack Compose, Media3), minSdk 26, targetSdk 35 |
+| `windows/` | App Windows (Rust + Slint), portata dal codice Compose di Android |
+| `tools/innertube-config/` | Genera e firma `config.json` con i parametri InnerTube, pubblicato su Cloudflare Pages |
+| `tools/send-apk-telegram.sh` | Invia APK ed EXE su Telegram |
+
+## Versioni
+
+- Android: `1.xx(beta)`, in `app/build.gradle.kts` (`versionName`, `versionCode`).
+- Windows: `0.xx(alpha)`, in `windows/src/main.rs` (`APP_VERSION`).
+
+Connect deve avere lo stesso protocollo su tutte e due le app: quando cambia, vanno aggiornate insieme.
+Le versioni pubblicate sono nelle [release](../../releases), con APK, EXE zippato e changelog.
+
+## Compilare
+
+**Android** (JDK 17):
+
+```sh
+./gradlew :app:assembleRelease
+```
+
+La firma usa `app/keystore/hybris.jks`, che non è nel repository. Le password vanno in `local.properties` (`hybris.storePass`, `hybris.keyPass`) oppure nelle variabili `HYBRIS_STORE_PASS` / `HYBRIS_KEY_PASS`.
+
+**Windows** (Rust stable, target `x86_64-pc-windows-gnu`):
+
+```sh
+cd windows
+cargo build --release
+cargo test
+```
+
+L'icona dell'EXE (`assets/hybris.ico`) viene inserita da `build.rs`, senza strumenti esterni.
+
+## Non nel repository
+
+Keystore, `local.properties`, cartelle di build, `node_modules`, cache di wrangler, la chiave privata che firma `config.json` (in `%USERPROFILE%\.hybris`) e le immagini di riferimento in `design-ref/`.
+
+Repository privato, per uso personale.
