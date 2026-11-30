@@ -638,6 +638,7 @@ mod tests {
             skipped: false,
             source: String::new(),
             recommended: false,
+            podcast: false,
         }
     }
 

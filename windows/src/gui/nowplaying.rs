@@ -158,6 +158,9 @@ impl App {
     pub fn tick(&mut self) {
         self.sleep_tick();
         // Videoclip appena sostituiti dal brano: copertina e durata del brano in coda e in libreria.
+        for id in crate::songswap::take_podcasts() {
+            self.lib.mark_podcast(&id);
+        }
         let looks = crate::songswap::take_looks();
         if !looks.is_empty() {
             let mut lib_changed = false;

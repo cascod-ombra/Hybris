@@ -55,6 +55,11 @@ impl VideoInfo {
     pub fn is_video(&self) -> bool {
         self.kind == "MUSIC_VIDEO_TYPE_OMV" || self.kind == "MUSIC_VIDEO_TYPE_UGC"
     }
+
+    /// Puntata di un podcast: non è musica (fuori da statistiche e Wrapped).
+    pub fn is_podcast(&self) -> bool {
+        self.kind == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+    }
 }
 
 pub fn parse_info(v: &Value) -> Option<VideoInfo> {
@@ -207,6 +212,13 @@ pub fn take_looks() -> Vec<(String, Track)> {
     std::mem::take(&mut *LOOKS.lock().unwrap())
 }
 
+/// Puntate di podcast riconosciute dal player: la finestra le segna in libreria (`take_podcasts`).
+static PODCASTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn take_podcasts() -> Vec<String> {
+    std::mem::take(&mut *PODCASTS.lock().unwrap())
+}
+
 /// Decisioni già prese, per ID del video: Some(brano) se va scambiato, None se resta com'è.
 #[derive(Default)]
 pub struct SongSwap {
@@ -233,6 +245,10 @@ impl SongSwap {
             }
         };
         let Some(info) = info else { return None };
+        if info.is_podcast() {
+            diag::log(format!("{video_id} è una puntata di podcast: fuori da statistiche e Wrapped"));
+            PODCASTS.lock().unwrap().push(video_id.to_string());
+        }
         if !info.is_video() {
             if let Some(t) = info.thumb.as_deref().filter(|t| is_song_cover(t)) {
                 // Già un brano: copertina quadrata al posto del fotogramma 480x360 di i.ytimg.com

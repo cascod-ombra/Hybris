@@ -73,7 +73,9 @@ data class BPlay(
     val completed: Boolean,
     val skipped: Boolean,
     val source: String = "",
-    val recommended: Boolean = false
+    val recommended: Boolean = false,
+    /** Puntata di un podcast (come `podcast` su Windows, che lo scrive solo se vero). */
+    val podcast: Boolean = false
 )
 
 @Serializable

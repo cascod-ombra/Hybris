@@ -147,8 +147,9 @@ impl Summary {
     }
 }
 
+/// Ascolti del periodo che contano: le puntate dei podcast restano fuori (vedi BPlay::is_music).
 fn in_range(p: &BPlay, from: i64, to: i64) -> bool {
-    p.started_at >= from && p.started_at < to
+    p.started_at >= from && p.started_at < to && p.is_music()
 }
 
 fn totals(plays: &[BPlay], from: i64, to: i64) -> (i64, i64, i64, i64) {
@@ -269,7 +270,7 @@ fn prev_from(r: &Range) -> i64 {
 
 fn new_artists(plays: &[BPlay], from: i64, to: i64) -> i64 {
     let mut first: HashMap<&str, i64> = HashMap::new();
-    for p in plays.iter().filter(|p| p.listened_ms >= MIN_PLAY_MS) {
+    for p in plays.iter().filter(|p| p.listened_ms >= MIN_PLAY_MS && p.is_music()) {
         let e = first.entry(p.primary_artist.as_str()).or_insert(i64::MAX);
         *e = (*e).min(p.started_at);
     }
@@ -352,7 +353,26 @@ mod tests {
             skipped: ms < 30_000,
             source: String::new(),
             recommended: false,
+            podcast: false,
         }
+    }
+
+    #[test]
+    fn podcasts_and_very_long_plays_stay_out_of_stats_and_wrapped() {
+        let mut plays = vec![play("a", "Artista", 10, 180_000), play("a", "Artista", 20, 180_000)];
+        plays.push(BPlay { podcast: true, ..play("ep", "Muschio Selvaggio", 30, 3_000_000) });
+        plays.push(BPlay { podcast: true, duration_ms: 1_200_000, ..play("ep2", "Podcast corto", 40, 600_000) });
+        // Puntata ascoltata prima che il tipo si salvasse: la durata la tradisce.
+        plays.push(BPlay { duration_ms: 4_430_000, ..play("vecchia", "Altro podcast", 50, 2_000_000) });
+        let s = summary(&plays, &Range { from: 0, to: 100, ..range(Period::All, 0, crate::timeutil::today()) }, 10);
+        assert_eq!(s.top_tracks.iter().map(|t| t.track_id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(s.top_artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Artista"]);
+        assert_eq!(s.plays, 2);
+        assert_eq!(s.minutes, 6);
+        assert_eq!(new_artists(&plays, 0, 100), 1, "chi conduce un podcast non è un artista nuovo");
+        // Un brano lungo ma sotto la mezz'ora resta.
+        let long = BPlay { duration_ms: 29 * 60_000, ..play("suite", "Band", 60, 600_000) };
+        assert!(long.is_music());
     }
 
     #[test]

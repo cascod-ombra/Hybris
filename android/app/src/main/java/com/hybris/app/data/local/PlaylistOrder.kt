@@ -13,3 +13,10 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
         db.execSQL("UPDATE `playlists` SET `sortOrder` = -`createdAt`")
     }
 }
+
+/** 1.27: ascolti segnati come puntate di podcast (fuori da statistiche e Wrapped). */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `play_events` ADD COLUMN `podcast` INTEGER NOT NULL DEFAULT 0")
+    }
+}

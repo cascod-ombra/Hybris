@@ -71,6 +71,8 @@ class StatsRepository(private val dao: StatsDao) {
 
     suspend fun clear() = dao.clear()
 
+    suspend fun markPodcast(trackId: String) = dao.markPodcast(trackId)
+
     /**
      * Periodo di calendario: settimana da lunedì, mese, anno solare. [offset] = 0 è quello
      * in corso, -1 il precedente e così via.

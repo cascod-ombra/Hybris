@@ -23,6 +23,9 @@ data class VideoInfo(
     val thumb: String? = null
 ) {
     val isVideo: Boolean get() = kind == "MUSIC_VIDEO_TYPE_OMV" || kind == "MUSIC_VIDEO_TYPE_UGC"
+
+    /** Puntata di un podcast: non è musica (fuori da statistiche e Wrapped). */
+    val isPodcast: Boolean get() = kind == "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
 }
 
 object SongMatch {
@@ -153,6 +156,18 @@ object SongLooks {
     val flow = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, Track>>(extraBufferCapacity = 32)
 }
 
+/** Puntate di podcast riconosciute dal player: l'ascolto si salva già segnato, i vecchi si correggono. */
+object Podcasts {
+    private val ids = ConcurrentHashMap.newKeySet<String>()
+    val flow = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 32)
+
+    fun add(id: String) {
+        if (ids.add(id)) flow.tryEmit(id)
+    }
+
+    fun contains(id: String): Boolean = id in ids
+}
+
 class SongSwap(
     private val info: suspend (String) -> VideoInfo?,
     private val searchSongs: suspend (String) -> List<Track>,
@@ -177,6 +192,10 @@ class SongSwap(
             log("Tipo di $videoId non verificato: ${e.message}")
             return null
         } ?: return null
+        if (v.isPodcast) {
+            log("$videoId è una puntata di podcast: fuori da statistiche e Wrapped")
+            Podcasts.add(videoId)
+        }
         var swap: String? = null
         if (!v.isVideo && SongLookRule.isSongCover(v.thumb)) {
             // Già un brano: si usa la sua copertina quadrata (fino a 1080 px nel player) al posto

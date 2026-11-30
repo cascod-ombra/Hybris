@@ -100,7 +100,8 @@ class PlayTracker(
             completed = completed,
             skipped = skipped,
             source = extras?.getString(PlaybackStateStore.EXTRA_SOURCE).orEmpty(),
-            recommended = extras?.getBoolean(PlaybackStateStore.EXTRA_RECOMMENDED) ?: false
+            recommended = extras?.getBoolean(PlaybackStateStore.EXTRA_RECOMMENDED) ?: false,
+            podcast = com.hybris.app.data.extractor.Podcasts.contains(done.mediaId)
         )
         scope.launch(Dispatchers.IO) {
             runCatching { stats.record(event) }

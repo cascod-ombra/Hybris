@@ -1,5 +1,6 @@
 package com.hybris.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
@@ -73,7 +74,9 @@ data class PlayEventEntity(
     val completed: Boolean,
     val skipped: Boolean,
     val source: String,
-    val recommended: Boolean
+    val recommended: Boolean,
+    /** Puntata di un podcast (MUSIC_VIDEO_TYPE_PODCAST_EPISODE): fuori da statistiche e Wrapped. */
+    @ColumnInfo(defaultValue = "0") val podcast: Boolean = false
 )
 
 data class StatsTotals(
@@ -120,7 +123,7 @@ interface StatsDao {
                   COALESCE(SUM(CASE WHEN listenedMs >= 30000 THEN 1 ELSE 0 END), 0) AS plays,
                   COUNT(DISTINCT CASE WHEN listenedMs >= 30000 THEN trackId END) AS tracks,
                   COUNT(DISTINCT CASE WHEN listenedMs >= 30000 THEN primaryArtist END) AS artists
-           FROM play_events WHERE startedAt >= :from AND startedAt < :to"""
+           FROM play_events WHERE startedAt >= :from AND startedAt < :to AND podcast = 0 AND durationMs < 1800000"""
     )
     suspend fun totals(from: Long, to: Long): StatsTotals
 
@@ -128,7 +131,7 @@ interface StatsDao {
         """SELECT trackId, MAX(title) AS title, MAX(artist) AS artist, MAX(thumbUrl) AS thumbUrl,
                   COUNT(*) AS plays, SUM(listenedMs) AS listenedMs
            FROM play_events
-           WHERE startedAt >= :from AND startedAt < :to AND listenedMs >= 30000
+           WHERE startedAt >= :from AND startedAt < :to AND listenedMs >= 30000 AND podcast = 0 AND durationMs < 1800000
            GROUP BY trackId ORDER BY plays DESC, listenedMs DESC LIMIT :limit"""
     )
     suspend fun topTracks(from: Long, to: Long, limit: Int): List<TopTrackRow>
@@ -137,7 +140,7 @@ interface StatsDao {
         """SELECT primaryArtist AS name, MAX(thumbUrl) AS thumbUrl, COUNT(*) AS plays,
                   COUNT(DISTINCT trackId) AS tracks, SUM(listenedMs) AS listenedMs
            FROM play_events
-           WHERE startedAt >= :from AND startedAt < :to AND listenedMs >= 30000
+           WHERE startedAt >= :from AND startedAt < :to AND listenedMs >= 30000 AND podcast = 0 AND durationMs < 1800000
            GROUP BY primaryArtist ORDER BY listenedMs DESC, plays DESC LIMIT :limit"""
     )
     suspend fun topArtists(from: Long, to: Long, limit: Int): List<TopArtistRow>
@@ -146,7 +149,7 @@ interface StatsDao {
     @Query(
         """SELECT strftime('%H', startedAt / 1000, 'unixepoch', 'localtime') AS bucket,
                   SUM(listenedMs) AS listenedMs
-           FROM play_events WHERE startedAt >= :from AND startedAt < :to
+           FROM play_events WHERE startedAt >= :from AND startedAt < :to AND podcast = 0 AND durationMs < 1800000
            GROUP BY bucket"""
     )
     suspend fun byHour(from: Long, to: Long): List<BucketRow>
@@ -155,7 +158,7 @@ interface StatsDao {
     @Query(
         """SELECT strftime('%Y-%m-%d', startedAt / 1000, 'unixepoch', 'localtime') AS bucket,
                   SUM(listenedMs) AS listenedMs
-           FROM play_events WHERE startedAt >= :from AND startedAt < :to
+           FROM play_events WHERE startedAt >= :from AND startedAt < :to AND podcast = 0 AND durationMs < 1800000
            GROUP BY bucket ORDER BY bucket"""
     )
     suspend fun byDay(from: Long, to: Long): List<BucketRow>
@@ -164,7 +167,7 @@ interface StatsDao {
     @Query(
         """SELECT COUNT(*) FROM (
                SELECT primaryArtist, MIN(startedAt) AS firstAt FROM play_events
-               WHERE listenedMs >= 30000 GROUP BY primaryArtist
+               WHERE listenedMs >= 30000 AND podcast = 0 AND durationMs < 1800000 GROUP BY primaryArtist
            ) WHERE firstAt >= :from AND firstAt < :to"""
     )
     suspend fun newArtists(from: Long, to: Long): Int
@@ -187,8 +190,17 @@ interface StatsDao {
     @Query("DELETE FROM play_events")
     suspend fun clear()
 
+    /** `trackId` è una puntata di podcast: lo diventano anche i suoi ascolti già salvati. */
+    @Query("UPDATE play_events SET podcast = 1 WHERE trackId = :trackId AND podcast = 0")
+    suspend fun markPodcast(trackId: String)
+
     companion object {
         const val MIN_PLAY_MS = 30_000L
+        /**
+         * Oltre questa durata non è un brano (puntate di prima del tipo salvato, mix di ore, album
+         * interi in un video): non entra in statistiche e Wrapped. Uguale a LONG_PLAY_MS su Windows.
+         */
+        const val LONG_PLAY_MS = 30 * 60_000L
     }
 }
 
