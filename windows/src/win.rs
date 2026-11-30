@@ -134,6 +134,7 @@ unsafe extern "system" {
     fn EmptyClipboard() -> i32;
     fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
     fn CloseClipboard() -> i32;
+    fn RegisterClipboardFormatW(name: *const u16) -> u32;
 }
 
 #[link(name = "kernel32")]
@@ -150,6 +151,7 @@ const OFN_PATHMUSTEXIST: u32 = 0x800;
 const OFN_FILEMUSTEXIST: u32 = 0x1000;
 const OFN_EXPLORER: u32 = 0x80000;
 const CF_UNICODETEXT: u32 = 13;
+const CF_DIB: u32 = 8;
 const GMEM_MOVEABLE: u32 = 0x2;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -164,9 +166,15 @@ pub fn foreground() -> isize {
 /// Dialogo "Salva" o "Apri" di Windows per un file JSON. Blocca il thread che lo chiama:
 /// va chiamato fuori dal thread dell'interfaccia.
 pub fn file_dialog(owner: isize, save: bool, title: &str, default_name: &str) -> Option<std::path::PathBuf> {
-    let filter: Vec<u16> = "Backup di Hybris (*.json)\0*.json\0Tutti i file\0*.*\0\0".encode_utf16().collect();
+    file_dialog_for(owner, save, title, default_name, "Backup di Hybris (*.json)\0*.json\0Tutti i file\0*.*\0\0", "json")
+}
+
+/// Come [`file_dialog`] con filtro ed estensione a scelta. `filter` è nel formato di Windows:
+/// coppie "descrizione\0modello\0" chiuse da un doppio zero.
+pub fn file_dialog_for(owner: isize, save: bool, title: &str, default_name: &str, filter: &str, default_ext: &str) -> Option<std::path::PathBuf> {
+    let filter: Vec<u16> = filter.encode_utf16().collect();
     let title_w = wide(title);
-    let ext = wide("json");
+    let ext = wide(default_ext);
     let mut buf = vec![0u16; 1024];
     for (i, c) in default_name.encode_utf16().take(1000).enumerate() {
         buf[i] = c;
@@ -209,6 +217,44 @@ pub fn copy_text(text: &str) -> bool {
             if !ok {
                 GlobalFree(mem);
             }
+        }
+        CloseClipboard();
+        ok
+    }
+}
+
+/// Mette una immagine negli appunti: bitmap (CF_DIB, per Paint, Word...) e il PNG intero nel
+/// formato "PNG" (per browser e app di chat, che lo preferiscono e tengono la qualità).
+pub fn copy_image(dib: &[u8], png: &[u8]) -> bool {
+    unsafe fn put(format: u32, bytes: &[u8]) -> bool {
+        unsafe {
+            let mem = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            if mem.is_null() {
+                return false;
+            }
+            let p = GlobalLock(mem) as *mut u8;
+            if p.is_null() {
+                GlobalFree(mem);
+                return false;
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), p, bytes.len());
+            GlobalUnlock(mem);
+            if SetClipboardData(format, mem).is_null() {
+                GlobalFree(mem);
+                return false;
+            }
+            true
+        }
+    }
+    unsafe {
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            return false;
+        }
+        EmptyClipboard();
+        let ok = put(CF_DIB, dib);
+        let fmt = RegisterClipboardFormatW(wide("PNG").as_ptr());
+        if ok && fmt != 0 {
+            put(fmt, png);
         }
         CloseClipboard();
         ok

@@ -9,7 +9,7 @@ mod cloud;
 mod connect;
 mod model;
 mod nowplaying;
-mod pages;
+pub(crate) mod pages;
 pub(crate) mod browse;
 mod playercards;
 mod suggest;

@@ -35,6 +35,7 @@ mod tracker;
 mod update;
 mod theme;
 mod win;
+mod wrapped_image;
 mod ytmusic;
 mod ytsync;
 

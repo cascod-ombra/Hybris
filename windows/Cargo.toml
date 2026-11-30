@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+ab_glyph = "0.2.32"
 base64 = "0.23.1"
 cpal = "0.18.2"
 fastrand = "2.5.0"
