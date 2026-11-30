@@ -361,6 +361,19 @@ impl Queue {
         }
     }
 
+    /// Coda finita senza ripeti: si ricomincia dal primo brano. Se era mescolata si rimescola,
+    /// così il secondo giro ha un ordine diverso.
+    pub fn restart(&mut self, rng: &mut fastrand::Rng) -> Option<&Track> {
+        if self.items.is_empty() {
+            return None;
+        }
+        if self.is_shuffled() && self.items.len() > 1 {
+            rng.shuffle(&mut self.items);
+        }
+        self.current = Some(0);
+        self.current()
+    }
+
     /// Ripeti tutto: dall'ultimo si torna al primo.
     pub fn wrap_to_start(&mut self) -> Option<&Track> {
         if self.items.is_empty() {
@@ -394,6 +407,29 @@ mod tests {
     }
     fn ids(q: &Queue) -> Vec<String> {
         q.items().iter().map(|i| i.track.id.clone()).collect()
+    }
+
+    #[test]
+    fn restart_goes_back_to_first_and_reshuffles() {
+        let mut q = Queue::default();
+        let mut rng = fastrand::Rng::with_seed(7);
+        assert!(q.restart(&mut rng).is_none());
+        let tracks: Vec<Track> = (0..12).map(|i| t(&format!("t{i}"))).collect();
+        q.set(tracks.clone(), 0);
+        while q.advance().is_some() {}
+        assert_eq!(q.restart(&mut rng).unwrap().id, "t0", "senza casuale stesso ordine");
+        assert_eq!(ids(&q), tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
+        q.shuffle_all(&mut rng);
+        let first_round = ids(&q);
+        while q.advance().is_some() {}
+        q.restart(&mut rng);
+        assert_eq!(q.current_index(), Some(0));
+        assert_ne!(ids(&q), first_round, "in casuale il secondo giro è rimescolato");
+        assert!(q.is_shuffled(), "resta in casuale: si può ancora tornare all'ordine originale");
+        q.unshuffle();
+        let mut sorted = ids(&q);
+        sorted.sort_by_key(|s| s[1..].parse::<u32>().unwrap());
+        assert_eq!(ids(&q), sorted);
     }
 
     #[test]

@@ -1435,6 +1435,10 @@ impl Control {
                     self.start(0, false);
                 } else if self.queue.advance().is_some() || (self.repeat == Repeat::All && self.queue.wrap_to_start().is_some()) {
                     self.start(0, false);
+                } else if self.queue.restart(&mut self.rng).is_some() {
+                    // Coda finita: si ricomincia da capo (rimescolata se era in casuale).
+                    diag::log("Fine della coda: si ricomincia");
+                    self.start(0, false);
                 } else {
                     diag::log("Fine della coda");
                     self.set_own_status(|st| st.state = PlayState::Ended);
