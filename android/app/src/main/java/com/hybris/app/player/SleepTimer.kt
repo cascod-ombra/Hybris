@@ -3,6 +3,7 @@ package com.hybris.app.player
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.hybris.app.i18n.tr
 
 /**
  * Timer di spegnimento. Lo stato vive nel processo e lo applica il servizio di riproduzione:
@@ -27,7 +28,7 @@ object SleepTimer {
     var nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() }
 
     fun startMinutes(minutes: Int) {
-        require(minutes > 0) { "minuti > 0" }
+        require(minutes > 0) { tr("minuti > 0") }
         val total = minutes * 60_000L
         _state.value = State.At(nowMs() + total, total)
     }
@@ -48,11 +49,11 @@ object SleepTimer {
     fun presetLabel(minutes: Int): String {
         val h = minutes / 60
         val m = minutes % 60
-        val hours = if (h == 1) "1 ora" else "$h ore"
+        val hours = if (h == 1) tr("1 ora") else tr("{0} ore", h)
         return when {
-            h == 0 -> "$m minuti"
+            h == 0 -> tr("{0} minuti", m)
             m == 0 -> hours
-            else -> "$hours e $m minuti"
+            else -> tr("{0} e {1} minuti", hours, m)
         }
     }
 

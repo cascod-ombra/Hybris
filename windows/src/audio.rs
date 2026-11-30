@@ -33,6 +33,7 @@ use crate::extractor::{AudioQuality, Extractor, ResolveError};
 use crate::gate::{NextTrackGate, prefetch_due};
 use crate::queue::{Added, Previous, Queue, QueueItem, Track};
 use crate::settings::Settings;
+use crate::i18n::tr;
 
 const CHUNK: u64 = 1024 * 1024;
 /// Rinnovi dell'URL di fila senza scaricare niente (MAX_URL_REFRESHES su Android).
@@ -380,7 +381,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
         }
         let end = if total > 0 { (start + CHUNK - 1).min(total - 1) } else { start + CHUNK - 1 };
         let req_url = hooks::request_url(&url, start);
-        let mut resp = match http.get(&req_url).header("Range", &format!("bytes={start}-{end}")).call() {
+        let mut resp = match http.get(&req_url).header("Range", &format!("bytes={start}-{end}", start = start, end = end)).call() {
             Ok(r) => r,
             Err(e) => {
                 // Rete assente o caduta: si aspetta senza limite, ripartendo dallo stesso byte.
@@ -388,7 +389,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
                 if net_failures == 1 {
                     diag::log(format!("Download di {id}: connessione persa a {start} byte ({e}), riprendo appena torna la rete"));
                 }
-                ctl.set_note(NET_NOTE);
+                ctl.set_note(tr(NET_NOTE));
                 if !sh.pause(Duration::from_millis(250 << net_failures.min(5)).min(Duration::from_secs(5))) {
                     return;
                 }
@@ -409,7 +410,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
             }
             refreshes += 1;
             if refreshes > MAX_URL_REFRESHES {
-                fail(&sh, DlError::Recoverable(format!("HTTP {code} anche dopo {MAX_URL_REFRESHES} URL nuovi")));
+                fail(&sh, DlError::Recoverable(tf!("HTTP {code} anche dopo {MAX_URL_REFRESHES} URL nuovi"; code = code, MAX_URL_REFRESHES = MAX_URL_REFRESHES)));
                 return;
             }
             diag::log(format!(
@@ -487,7 +488,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
         if got == 0 {
             if read_error.is_some() {
                 net_failures += 1;
-                ctl.set_note(NET_NOTE);
+                ctl.set_note(tr(NET_NOTE));
                 if !sh.pause(Duration::from_millis(250 << net_failures.min(5)).min(Duration::from_secs(5))) {
                     return;
                 }
@@ -495,7 +496,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
             }
             other_failures += 1;
             if other_failures > 5 {
-                fail(&sh, DlError::Recoverable("download: nessun dato".into()));
+                fail(&sh, DlError::Recoverable(tr("download: nessun dato").into()));
                 return;
             }
             continue;
@@ -589,7 +590,7 @@ impl Seek for HttpStream {
             SeekFrom::End(d) => total + d,
         };
         if p < 0 {
-            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "posizione negativa"));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, tr("posizione negativa")));
         }
         self.pos = p as u64;
         Ok(self.pos)
@@ -1153,7 +1154,7 @@ impl Control {
                     self.queue.unshuffle();
                     self.smart = false;
                     if had_smart {
-                        self.message("Shuffle disattivato, consigli rimossi");
+                        self.message(tr("Shuffle disattivato, consigli rimossi"));
                     }
                 }
                 self.publish_queue();
@@ -1162,7 +1163,7 @@ impl Control {
                 if self.queue.apply_smart(&current, len, upcoming) {
                     self.smart = true;
                 } else {
-                    self.message("La coda è cambiata, riprova lo shuffle intelligente");
+                    self.message(tr("La coda è cambiata, riprova lo shuffle intelligente"));
                 }
                 self.publish_queue();
             }
@@ -1233,10 +1234,10 @@ impl Control {
         if tracks.is_empty() {
             return;
         }
-        let what = if tracks.len() == 1 { tracks[0].title.clone() } else { format!("{} brani", tracks.len()) };
+        let what = if tracks.len() == 1 { tracks[0].title.clone() } else { tf!("{} brani", tracks.len()) };
         if self.queue.current().is_none() {
             self.smart = false;
-            self.source = "Coda".into();
+            self.source = tr("Coda").into();
             self.no_rec = false;
             self.queue.set(tracks, 0);
             self.fresh_start();
@@ -1257,9 +1258,9 @@ impl Control {
             }
         }
         self.message(match ahead {
-            0 => format!("Dopo questo: {what}"),
-            1 => format!("In coda: {what}, dopo 1 brano che avevi messo in coda"),
-            n => format!("In coda: {what}, dopo {n} brani che avevi messo in coda"),
+            0 => tf!("Dopo questo: {what}"; what = what),
+            1 => tf!("In coda: {what}, dopo 1 brano che avevi messo in coda"; what = what),
+            n => tf!("In coda: {what}, dopo {n} brani che avevi messo in coda"; what = what, n = n),
         });
         self.publish_queue();
         // A coda finita il brano aggiunto parte da solo, come con ExoPlayer.
@@ -1449,13 +1450,13 @@ impl Control {
                         self.attempts
                     ));
                     self.retry = Some((Instant::now() + Duration::from_secs(wait), pos, paused));
-                    let note = format!("Errore: riprovo tra {wait} s");
+                    let note = tf!("Errore: riprovo tra {wait} s"; wait = wait);
                     self.set_own_status(|st| {
                         st.state = PlayState::Loading;
                         st.note = note;
                     });
                 } else {
-                    self.skip(&id, format!("{e} (dopo {MAX_RECOVERY_ATTEMPTS} tentativi)"));
+                    self.skip(&id, tf!("{e} (dopo {MAX_RECOVERY_ATTEMPTS} tentativi)"; e = e, MAX_RECOVERY_ATTEMPTS = MAX_RECOVERY_ATTEMPTS));
                 }
             }
             Outcome::Offline(e) => {
@@ -1463,7 +1464,7 @@ impl Control {
                 self.retry = Some((Instant::now() + Duration::from_secs(3), pos, paused));
                 self.set_own_status(|st| {
                     st.state = PlayState::Loading;
-                    st.note = NET_NOTE.into();
+                    st.note = tr(NET_NOTE).into();
                 });
             }
             Outcome::Fatal(e) => {
@@ -1479,12 +1480,12 @@ impl Control {
         self.attempts = 0;
         diag::log(format!("Salto {id}: {e} ({} di fila)", self.errors));
         if self.errors >= MAX_CONSECUTIVE_ERRORS {
-            let msg = format!("{e}. Mi fermo dopo {} brani non riprodotti di fila", self.errors);
+            let msg = tf!("{e}. Mi fermo dopo {} brani non riprodotti di fila", self.errors; e = e);
             self.errors = 0;
             self.set_own_status(|st| st.state = PlayState::Error(msg));
         } else if self.queue.advance().is_some() {
             self.start(0, false);
-            let note = format!("Brano saltato: {e}");
+            let note = tf!("Brano saltato: {e}"; e = e);
             self.set_own_status(|st| st.note = note);
         } else {
             self.set_own_status(|st| st.state = PlayState::Error(e));
@@ -1514,9 +1515,9 @@ fn make_refresh(ex: Arc<Extractor>, ctl: Arc<SessionCtl>, q: AudioQuality, itag:
                     return Fresh::Url(r.format.url, r.resolved_at);
                 }
                 Ok(r) => {
-                    return Fresh::Fail(DlError::Recoverable(format!(
+                    return Fresh::Fail(DlError::Recoverable(tf!(
                         "il nuovo URL ha un altro formato (itag {} invece di {itag})",
-                        r.format.itag
+                        r.format.itag; itag = itag
                     )));
                 }
                 Err(ResolveError::Unplayable(e)) => return Fresh::Fail(DlError::Unplayable(e)),
@@ -1525,7 +1526,7 @@ fn make_refresh(ex: Arc<Extractor>, ctl: Arc<SessionCtl>, q: AudioQuality, itag:
                     if waits >= 6 && online() {
                         return Fresh::Fail(DlError::Recoverable(e));
                     }
-                    ctl.set_note(NET_NOTE);
+                    ctl.set_note(tr(NET_NOTE));
                     if !ctl.sleep(Duration::from_secs(1 << waits.min(3))) {
                         return Fresh::Stop;
                     }
@@ -1576,16 +1577,16 @@ fn play_track(
     let id = ctl.video_id.as_str();
     let personal = crate::personal::is_personal(id);
     if !personal && !crate::extractor::is_video_id(id) {
-        return Some(Outcome::Unplayable("ID del brano non valido".into()));
+        return Some(Outcome::Unplayable(tr("ID del brano non valido").into()));
     }
     // Uno dei tuoi file: si legge dal suo percorso, con l'estensione come indizio del formato.
     let mine = if personal {
         let Some(p) = crate::personal::path_for(id) else {
-            return Some(Outcome::Unplayable("il file non è su questo PC (spostato, cancellato o solo sull'altro dispositivo)".into()));
+            return Some(Outcome::Unplayable(tr("il file non è su questo PC (spostato, cancellato o solo sull'altro dispositivo)").into()));
         };
         match std::fs::File::open(&p) {
             Ok(f) => Some((p, f)),
-            Err(e) => return Some(Outcome::Unplayable(format!("file non leggibile: {e}"))),
+            Err(e) => return Some(Outcome::Unplayable(tf!("file non leggibile: {e}"; e = e))),
         }
     } else {
         None
@@ -1604,7 +1605,7 @@ fn play_track(
         let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
         let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
         ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
-        (Box::new(f), None, false, len_ms, kbps, "file personale".into())
+        (Box::new(f), None, false, len_ms, kbps, tr("file personale").into())
     } else if let Some((l, f)) = local {
         let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
         let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
@@ -1612,7 +1613,7 @@ fn play_track(
         // senza, la barra resterebbe vuota e non si potrebbe spostare la posizione.
         let len_ms = if len_ms == 0 && l.opus { webm_head_duration(&l.path).unwrap_or(0) } else { len_ms };
         let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
-        (Box::new(f), None, l.opus, len_ms, kbps, if l.offline { "brano offline".into() } else { "cache su disco".into() })
+        (Box::new(f), None, l.opus, len_ms, kbps, if l.offline { tr("brano offline").into() } else { tr("cache su disco").into() })
     } else {
     // Un 403 sul primo blocco: il client viene penalizzato e si riprova una volta con un altro.
     let mut attempt = 0;
@@ -1622,7 +1623,7 @@ fn play_track(
         }
         let r = match ex.resolve(id, q) {
             Ok(r) => r,
-            Err(ResolveError::Unplayable(r)) => return Some(Outcome::Unplayable(format!("brano non disponibile: {r}"))),
+            Err(ResolveError::Unplayable(r)) => return Some(Outcome::Unplayable(tf!("brano non disponibile: {r}"; r = r))),
             Err(ResolveError::Network(e)) => return Some(if online() { Outcome::Recoverable(e) } else { Outcome::Offline(e) }),
             Err(e @ ResolveError::Failed(_)) => return Some(Outcome::Recoverable(e.to_string())),
         };
@@ -1641,7 +1642,7 @@ fn play_track(
                 attempt += 1;
             }
             Err(DlError::Unplayable(e)) => return Some(Outcome::Unplayable(e)),
-            Err(e) => return Some(Outcome::Recoverable(format!("URL audio rifiutato: {}", e.msg()))),
+            Err(e) => return Some(Outcome::Recoverable(tf!("URL audio rifiutato: {}", e.msg()))),
         }
     };
     let dl = src.sh.clone();
@@ -1654,12 +1655,12 @@ fn play_track(
     let mut format = match probed {
         Ok(f) => f,
         Err(_) if ctl.stopped() => return None,
-        Err(e) => return Some(Outcome::Recoverable(format!("contenitore non riconosciuto: {e}"))),
+        Err(e) => return Some(Outcome::Recoverable(tf!("contenitore non riconosciuto: {e}"; e = e))),
     };
-    let Some(track) = format.default_track(TrackType::Audio) else { return Some(Outcome::Unplayable("nessuna traccia audio".into())) };
+    let Some(track) = format.default_track(TrackType::Audio) else { return Some(Outcome::Unplayable(tr("nessuna traccia audio").into())) };
     let track_id = track.id;
     let Some(CodecParameters::Audio(params)) = track.codec_params.clone() else {
-        return Some(Outcome::Unplayable("parametri audio mancanti".into()));
+        return Some(Outcome::Unplayable(tr("parametri audio mancanti").into()));
     };
     let mut registry = CodecRegistry::new();
     symphonia::default::register_enabled_codecs(&mut registry);
@@ -1684,12 +1685,12 @@ fn play_track(
         let (prod, cons) = rtrb::RingBuffer::<f32>::new((rate as usize * channels as usize) / 2);
         match open_output(sh, ctl, cons, rate, channels, attempt > 0) {
             Ok(s) => break (prod, s),
-            Err(OutputError::NoDevice) => return Some(Outcome::Fatal("nessuna uscita audio".into())),
+            Err(OutputError::NoDevice) => return Some(Outcome::Fatal(tr("nessuna uscita audio").into())),
             Err(OutputError::Failed(e)) => {
                 attempt += 1;
                 diag::log(format!("{id}: uscita audio {rate} Hz / {channels} canali, tentativo {attempt}: {e}"));
                 if attempt >= OUTPUT_ATTEMPTS {
-                    return Some(Outcome::Recoverable(format!("uscita audio non disponibile: {e}")));
+                    return Some(Outcome::Recoverable(tf!("uscita audio non disponibile: {e}"; e = e)));
                 }
                 if !ctl.sleep(Duration::from_millis(300)) {
                     return None;
@@ -1770,7 +1771,7 @@ fn play_track(
                     return None;
                 }
                 let Some(dl) = &dl else {
-                    return Some(Outcome::Recoverable(format!("lettura del file su disco: {e}")));
+                    return Some(Outcome::Recoverable(tf!("lettura del file su disco: {e}"; e = e)));
                 };
                 let (got, total, err) = {
                     let s = dl.st.lock().unwrap();
@@ -1778,8 +1779,8 @@ fn play_track(
                 };
                 return Some(match err {
                     Some(DlError::Unplayable(r)) => Outcome::Unplayable(r),
-                    Some(d) => Outcome::Recoverable(format!("download fermo a {got}/{total} byte: {}", d.msg())),
-                    None => Outcome::Recoverable(format!("lettura interrotta a {got}/{total} byte: {e}")),
+                    Some(d) => Outcome::Recoverable(tf!("download fermo a {got}/{total} byte: {}", d.msg(); got = got, total = total)),
+                    None => Outcome::Recoverable(tf!("lettura interrotta a {got}/{total} byte: {e}"; got = got, total = total, e = e)),
                 });
             }
         };
@@ -1789,14 +1790,14 @@ fn play_track(
         match decoder.decode(&packet) {
             Ok(buf) => {
                 if buf.spec().rate() != rate || buf.spec().channels().count() != channels as usize {
-                    return Some(Outcome::Recoverable("il formato audio è cambiato a metà brano".into()));
+                    return Some(Outcome::Recoverable(tr("il formato audio è cambiato a metà brano").into()));
                 }
                 buf.copy_to_vec_interleaved(&mut samples);
             }
             Err(SymError::DecodeError(e)) => {
                 decode_errors += 1;
                 if decode_errors > 50 {
-                    return Some(Outcome::Recoverable(format!("troppi errori di decodifica: {e}")));
+                    return Some(Outcome::Recoverable(tf!("troppi errori di decodifica: {e}"; e = e)));
                 }
                 continue;
             }
@@ -1821,7 +1822,7 @@ fn play_track(
             let free = prod.slots().min(samples.len() - off);
             if free == 0 {
                 if ctl.output_lost.load(Ordering::Relaxed) {
-                    return Some(Outcome::Recoverable("uscita audio persa".into()));
+                    return Some(Outcome::Recoverable(tr("uscita audio persa").into()));
                 }
                 thread::sleep(Duration::from_millis(10));
                 continue;
@@ -1889,11 +1890,11 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
     // di sistema, che le notifiche di cpal possono lasciare in COM STA (RPC_E_CHANGED_MODE per
     // il resto del processo). Per id lo stesso endpoint si attiva in modo sincrono qui.
     if !by_id && hooks::output_fail() {
-        return Err(OutputError::Failed("finto rifiuto di prova".into()));
+        return Err(OutputError::Failed(tr("finto rifiuto di prova").into()));
     }
     let device = if by_id {
-        let id = default.id().map_err(|e| OutputError::Failed(format!("id del dispositivo: {e}")))?;
-        host.device_by_id(&id).ok_or_else(|| OutputError::Failed(format!("dispositivo {id} non trovato")))?
+        let id = default.id().map_err(|e| OutputError::Failed(tf!("id del dispositivo: {e}"; e = e)))?;
+        host.device_by_id(&id).ok_or_else(|| OutputError::Failed(tf!("dispositivo {id} non trovato"; id = id)))?
     } else {
         default
     };

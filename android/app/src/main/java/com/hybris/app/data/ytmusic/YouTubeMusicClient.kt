@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.put
 import java.io.IOException
+import com.hybris.app.i18n.tr
 
 // ------------------------------------------------------------------ Modelli
 
@@ -70,8 +71,11 @@ data class SearchAll(
     val isEmpty: Boolean get() = top == null && songs.isEmpty() && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
 }
 
-enum class SearchFilter(val label: String) {
-    ALL("Tutto"), SONGS("Brani"), ARTISTS("Artisti"), ALBUMS("Album"), PLAYLISTS("Playlist")
+enum class SearchFilter(private val labelIt: String) {
+    ALL("Tutto"), SONGS("Brani"), ARTISTS("Artisti"), ALBUMS("Album"), PLAYLISTS("Playlist");
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
 }
 
 data class ArtistPage(

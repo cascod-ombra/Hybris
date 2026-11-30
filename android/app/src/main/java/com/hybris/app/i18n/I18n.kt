@@ -16,6 +16,9 @@ import java.util.Locale
  * Un testo che manca nel catalogo resta in italiano.
  */
 object I18n {
+    /** Locale della lingua in uso, per date e numeri. */
+    val locale: Locale get() = Locale.forLanguageTag(lang)
+
     /** Lingue tra cui scegliere: codice e nome scritto nella lingua stessa. */
     val languages = listOf("it" to "Italiano", "en" to "English", "fr" to "Français", "es" to "Español")
 
@@ -33,7 +36,10 @@ object I18n {
     @Volatile private var catalog: Map<String, String> = emptyMap()
     private var assets: android.content.res.AssetManager? = null
 
+    private var app: Context? = null
+
     fun init(context: Context) {
+        app = context.applicationContext
         assets = context.applicationContext.assets
         choice = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
         apply()
@@ -47,9 +53,17 @@ object I18n {
         apply()
     }
 
-    /** Lingua del sistema se è una delle nostre, altrimenti inglese. */
-    fun systemLanguage(): String =
-        resolve(android.content.res.Resources.getSystem().configuration.locales.get(0)?.language ?: Locale.getDefault().language)
+    /**
+     * Lingua del sistema se è una delle nostre, altrimenti inglese. Da Android 13, quando l'app ha
+     * una lingua sua, Resources.getSystem() restituisce quella dell'app: lì si chiede a LocaleManager.
+     */
+    fun systemLanguage(): String {
+        val sys = if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app?.getSystemService(android.app.LocaleManager::class.java)?.systemLocales?.get(0)
+        } else null
+        val l = sys ?: android.content.res.Resources.getSystem().configuration.locales.get(0)
+        return resolve(l?.language ?: Locale.getDefault().language)
+    }
 
     internal fun resolve(system: String): String = if (languages.any { it.first == system }) system else "en"
 

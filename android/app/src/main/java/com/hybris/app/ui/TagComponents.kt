@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Rosso per i tag esclusi. */
 val ExcludeRed = Color(0xFFE5484D)
@@ -93,13 +95,13 @@ fun TagFilterBar(
             IconButton(onClick = { open = !open }) {
                 Icon(
                     if (lit) Icons.Outlined.LocalOffer else Icons.Outlined.LocalOffer,
-                    contentDescription = if (open) "Chiudi filtro per tag" else "Filtra per tag",
+                    contentDescription = if (open) tr("Chiudi filtro per tag") else tr("Filtra per tag"),
                     tint = if (lit) Accent else Color.White,
                     modifier = Modifier.size(22.dp)
                 )
             }
             if (filter.isActive) {
-                val count = if (showCount) "$shown di ${countLabel(total)}" else ""
+                val count = if (showCount) tr("{0} di {1}", shown, countLabel(total)) else ""
                 Text(
                     when {
                         open -> count
@@ -110,27 +112,27 @@ fun TagFilterBar(
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onChange(TagFilter()) }) {
-                    Text("Azzera", color = Color.White, fontSize = 13.sp)
+                    Text(tr("Azzera"), color = Color.White, fontSize = 13.sp)
                 }
             }
         }
         if (!open) return@Column
         if (available.isEmpty()) {
             Text(
-                "Nessun tag in questa lista. Aggiungili dal menu ⋮ di un brano (es. #corsa) per filtrare.",
+                tr("Nessun tag in questa lista. Aggiungili dal menu ⋮ di un brano (es. #corsa) per filtrare."),
                 color = TextSecondary, fontSize = 12.sp,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)
             )
             return@Column
         }
-        TagChipRow("Includi", available, filter.include, Accent, com.hybris.app.ui.theme.OnAccent, null) { onChange(filter.toggleInclude(it)) }
-        TagChipRow("Escludi", available, filter.exclude, ExcludeRed, Color.White, Icons.Outlined.Block) { onChange(filter.toggleExclude(it)) }
+        TagChipRow(tr("Includi"), available, filter.include, Accent, com.hybris.app.ui.theme.OnAccent, null) { onChange(filter.toggleInclude(it)) }
+        TagChipRow(tr("Escludi"), available, filter.exclude, ExcludeRed, Color.White, Icons.Outlined.Block) { onChange(filter.toggleExclude(it)) }
         if (filter.include.size >= 2) {
             TextButton(
                 onClick = { onChange(filter.copy(matchAll = !filter.matchAll)) },
                 modifier = Modifier.padding(start = 4.dp)
             ) {
-                Text(if (filter.matchAll) "Con tutti i tag" else "Con almeno un tag", color = Accent, fontSize = 13.sp)
+                Text(if (filter.matchAll) tr("Con tutti i tag") else tr("Con almeno un tag"), color = Accent, fontSize = 13.sp)
             }
         } else {
             Spacer(Modifier.height(4.dp))
@@ -210,13 +212,13 @@ fun TagEditorDialog(
     }
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Tag del brano", maxLines = 1) },
+        title = { Text(tr("Tag del brano"), maxLines = 1) },
         text = {
             Column {
-                Text(track.title, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 Spacer(Modifier.height(10.dp))
                 if (tags.isEmpty()) {
-                    Text("Ancora nessun tag.", color = TextSecondary, fontSize = 13.sp)
+                    Text(tr("Ancora nessun tag."), color = TextSecondary, fontSize = 13.sp)
                 } else {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         tags.sorted().forEach { tag ->
@@ -224,7 +226,7 @@ fun TagEditorDialog(
                                 selected = true,
                                 onClick = { onRemove(tag) },
                                 label = { Text(Tags.label(tag)) },
-                                trailingIcon = { Icon(Icons.Outlined.Close, "Togli ${Tags.label(tag)}", Modifier.size(16.dp)) },
+                                trailingIcon = { Icon(Icons.Outlined.Close, tr("Togli {0}", Tags.label(tag)), Modifier.size(16.dp)) },
                                 colors = InputChipDefaults.inputChipColors(
                                     selectedContainerColor = Accent,
                                     selectedLabelColor = com.hybris.app.ui.theme.OnAccent,
@@ -239,16 +241,16 @@ fun TagEditorDialog(
                     value = text,
                     onValueChange = { text = it },
                     singleLine = true,
-                    label = { Text("Nuovo tag") },
-                    placeholder = { Text("es. corsa chill", color = TextSecondary.copy(alpha = 0.6f)) },
+                    label = { Text(tr("Nuovo tag")) },
+                    placeholder = { Text(tr("es. corsa chill"), color = TextSecondary.copy(alpha = 0.6f)) },
                     isError = invalid,
                     supportingText = if (invalid) {
-                        { Text("Usa lettere, numeri, - o _", color = ExcludeRed) }
+                        { Text(tr("Usa lettere, numeri, - o _"), color = ExcludeRed) }
                     } else null,
                     trailingIcon = {
                         val canAdd = text.isNotBlank() && !invalid
                         IconButton(onClick = submit, enabled = canAdd) {
-                            Icon(Icons.Outlined.Add, "Aggiungi tag", tint = if (canAdd) Accent else TextSecondary)
+                            Icon(Icons.Outlined.Add, tr("Aggiungi tag"), tint = if (canAdd) Accent else TextSecondary)
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -258,7 +260,7 @@ fun TagEditorDialog(
                 val suggestions = allTags.filter { it !in tags }.take(12)
                 if (suggestions.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
-                    Text("Già usati", color = TextSecondary, fontSize = 12.sp)
+                    Text(tr("Già usati"), color = TextSecondary, fontSize = 12.sp)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         suggestions.forEach { tag ->
                             SuggestionChip(
@@ -274,7 +276,7 @@ fun TagEditorDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { submit(); onDismiss() }) { Text("Fatto", color = Accent) }
+            TextButton(onClick = { submit(); onDismiss() }) { Text(tr("Fatto"), color = Accent) }
         }
     )
 }

@@ -32,7 +32,7 @@ export global DialogState {
     in-out property <string> confirm;
     in-out property <bool> confirm-enabled: true;
     in-out property <bool> danger;
-    in-out property <string> cancel: "Annulla";
+    in-out property <string> cancel: @tr("ui" => "Annulla");
     in-out property <int> focus-serial;
     callback edited(string);
     callback accepted(string);
@@ -151,7 +151,7 @@ export component DialogOverlay inherits Rectangle {
                 padding-right: 16px;
                 IconBtn {
                     icon: Icons.back;
-                    label: "Chiudi";
+                    label: @tr("ui" => "Chiudi");
                     clicked => { DialogState.cancelled(); }
                 }
                 Text {
@@ -306,7 +306,7 @@ export component StoryOverlay inherits Rectangle {
         x: root.width - 56px;
         y: 24px;
         icon: Icons.close;
-        label: "Chiudi";
+        label: @tr("ui" => "Chiudi");
         tint: #FFFFFF;
         clicked => { StoryState.open = false; }
     }
@@ -398,31 +398,31 @@ export component StoryOverlay inherits Rectangle {
         alignment: center;
         spacing: 12px;
         Pill {
-            text: "Riproduci";
+            text: @tr("ui" => "Riproduci");
             icon: Icons.play;
             style: 0;
             clicked => { StoryState.action(0); }
         }
         Pill {
-            text: "Salva";
+            text: @tr("ui" => "Salva");
             icon: Icons.playlist-add;
             style: 2;
             clicked => { StoryState.action(1); }
         }
         Pill {
-            text: "Condividi";
+            text: @tr("ui" => "Condividi");
             icon: Icons.share;
             style: 2;
             clicked => { StoryState.action(2); }
         }
         Pill {
-            text: "Salva immagine";
+            text: @tr("ui" => "Salva immagine");
             icon: Icons.share;
             style: 2;
             clicked => { StoryState.action(3); }
         }
         Pill {
-            text: "Copia immagine";
+            text: @tr("ui" => "Copia immagine");
             icon: Icons.share;
             style: 2;
             clicked => { StoryState.action(4); }

@@ -29,6 +29,7 @@ use super::mdns::Advertiser;
 use super::proto::{self, ClientMsg, ServerMsg, Snapshot, State, WTrack};
 use super::spake2;
 use super::store::{self, Identity, Store};
+use crate::i18n::tr;
 
 pub const PORT: u16 = 47123;
 pub const PATH: &str = "/hybris";
@@ -539,16 +540,16 @@ fn read_text(ws: &mut Ws, deadline: Instant) -> Read1 {
             Ok(Message::Text(t)) => return Read1::Text(t.as_str().to_string()),
             Ok(Message::Ping(_)) | Ok(Message::Pong(_)) => {}
             Ok(Message::Close(_)) => return Read1::Closed,
-            Ok(_) => return Read1::Bad("messaggio binario"),
+            Ok(_) => return Read1::Bad(tr("messaggio binario")),
             Err(tungstenite::Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
                 let _ = ws.flush();
                 if Instant::now() >= deadline {
                     return Read1::Timeout;
                 }
             }
-            Err(tungstenite::Error::Capacity(_)) => return Read1::Bad("messaggio troppo grande"),
-            Err(tungstenite::Error::Protocol(_)) => return Read1::Bad("WebSocket non valido"),
-            Err(tungstenite::Error::Utf8(_)) => return Read1::Bad("testo non UTF-8"),
+            Err(tungstenite::Error::Capacity(_)) => return Read1::Bad(tr("messaggio troppo grande")),
+            Err(tungstenite::Error::Protocol(_)) => return Read1::Bad(tr("WebSocket non valido")),
+            Err(tungstenite::Error::Utf8(_)) => return Read1::Bad(tr("testo non UTF-8")),
             Err(_) => return Read1::Closed,
         }
     }
@@ -647,7 +648,7 @@ fn serve(sh: Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
             let ok = sh.store.lock().unwrap().check_token(&dev, &tok);
             // Il blocco conta prima della risposta: la connessione dopo lo trova già attivo.
             if !ok || sh.banned(ip) {
-                sh.fail(ip, "token sbagliato");
+                sh.fail(ip, tr("token sbagliato"));
                 send(&mut ws, &ServerMsg::Err { e: "auth".into() });
                 return close(ws);
             }
@@ -659,7 +660,7 @@ fn serve(sh: Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
             close(ws);
         }
         Ok(_) => {
-            sh.fail(ip, "primo messaggio non valido");
+            sh.fail(ip, tr("primo messaggio non valido"));
             close(ws);
         }
         Err(why) => {
@@ -672,7 +673,7 @@ fn serve(sh: Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
 
 fn pair(sh: &Arc<Shared>, ws: &mut Ws, ip: IpAddr, dev: &str, name: &str, a: &str) {
     let Some(t) = unhex(a).and_then(|b| spake2::parse_element(&b)) else {
-        sh.fail(ip, "elemento SPAKE2 non valido");
+        sh.fail(ip, tr("elemento SPAKE2 non valido"));
         return send_err(ws, "pair1");
     };
     let w = {
@@ -685,7 +686,7 @@ fn pair(sh: &Arc<Shared>, ws: &mut Ws, ip: IpAddr, dev: &str, name: &str, a: &st
             }
             _ => {
                 drop(p);
-                sh.fail(ip, "abbinamento non aperto");
+                sh.fail(ip, tr("abbinamento non aperto"));
                 return send_err(ws, "nopair");
             }
         }
@@ -743,7 +744,7 @@ fn pair(sh: &Arc<Shared>, ws: &mut Ws, ip: IpAddr, dev: &str, name: &str, a: &st
             }
             over
         };
-        sh.fail(ip, "PIN sbagliato");
+        sh.fail(ip, tr("PIN sbagliato"));
         send(ws, &ServerMsg::Err { e: "pin".into() });
         if over {
             crate::diag::log("Connect: 3 tentativi sbagliati, abbinamento annullato");
@@ -854,7 +855,7 @@ fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String, v: u8) {
         }
         count += 1;
         if count > MAX_RATE {
-            sh.fail(ip, "troppi messaggi");
+            sh.fail(ip, tr("troppi messaggi"));
             break;
         }
         let msg = match proto::parse(&text, v) {
@@ -886,7 +887,7 @@ fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String, v: u8) {
                 true
             }
             ClientMsg::Auth { .. } | ClientMsg::Pair1 { .. } | ClientMsg::Pair3 { .. } => {
-                sh.fail(ip, "messaggio fuori posto");
+                sh.fail(ip, tr("messaggio fuori posto"));
                 false
             }
             other => {

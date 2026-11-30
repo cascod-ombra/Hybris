@@ -20,6 +20,7 @@ import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import com.hybris.app.i18n.tr
 
 /** Quello che la pagina delle impostazioni mostra. */
 data class CloudUi(
@@ -128,7 +129,7 @@ class CloudManager(
 
     private suspend fun <T> op(label: String, block: suspend () -> T): T? {
         if (!ops.tryLock()) {
-            notify("Aspetta che finisca l'operazione in corso")
+            notify(tr("Aspetta che finisca l'operazione in corso"))
             return null
         }
         try {
@@ -169,19 +170,19 @@ class CloudManager(
     fun activate(code: String) = scope.launch {
         refresh(codeError = null)
         val key = code.trim()
-        val name = "Hybris Android ${store.state.deviceId.take(6)}"
-        op("Controllo del codice…") {
+        val name = tr("Hybris Android {0}", store.state.deviceId.take(6))
+        op(tr("Controllo del codice…")) {
             when (val r = License.activate(http, ids, key, name)) {
                 is LicResult.Ok -> {
                     val enc = store.seal(key)
                     if (enc.isEmpty()) {
-                        notify("Licenza non salvata: cifratura del telefono non disponibile")
+                        notify(tr("Licenza non salvata: cifratura del telefono non disponibile"))
                         return@op
                     }
                     val t = now()
                     store.update { it.copy(licenseEnc = enc, instanceId = r.value, activatedAt = t, validatedAt = t, lastError = "") }
                     log("OneDrive: licenza attivata su questo telefono")
-                    notify("Backup OneDrive attivato")
+                    notify(tr("Backup OneDrive attivato"))
                 }
                 is LicResult.Err -> {
                     log("OneDrive: attivazione non riuscita (${r.error})".replace(key, "…"))
@@ -194,7 +195,7 @@ class CloudManager(
     fun deactivate() = scope.launch {
         val key = store.licenseKey()
         val inst = store.state.instanceId
-        op("Disattivazione…") {
+        op(tr("Disattivazione…")) {
             if (key == null || inst.isEmpty()) {
                 store.update { it.copy(licenseEnc = "", instanceId = "", activatedAt = 0, validatedAt = 0) }
                 return@op
@@ -203,7 +204,7 @@ class CloudManager(
                 is LicResult.Ok -> {
                     store.update { it.copy(licenseEnc = "", instanceId = "", activatedAt = 0, validatedAt = 0) }
                     log("OneDrive: licenza disattivata su questo telefono")
-                    notify("Licenza disattivata: il posto è libero")
+                    notify(tr("Licenza disattivata: il posto è libero"))
                 }
                 is LicResult.Err -> {
                     log("OneDrive: disattivazione non riuscita (${r.error})")
@@ -215,7 +216,7 @@ class CloudManager(
 
     /** "Ricontrolla ora" (licenza da ricontrollare o scaduta): lo stesso controllo dell'avvio. */
     fun recheck() = scope.launch {
-        op("Controllo della licenza…") { validate(manual = true) }
+        op(tr("Controllo della licenza…")) { validate(manual = true) }
     }
 
     private suspend fun validate(manual: Boolean = false) {
@@ -224,21 +225,21 @@ class CloudManager(
         when (val r = License.validate(http, ids, key, inst)) {
             is LicResult.Ok -> {
                 store.update { it.copy(validatedAt = now()) }
-                if (manual) notify("Licenza controllata: attiva")
+                if (manual) notify(tr("Licenza controllata: attiva"))
             }
             is LicResult.Err -> if (r.error.transient || r.error == LicError.NotConfigured) {
                 log("OneDrive: licenza non ricontrollata (${r.error}), riprovo più tardi")
-                if (manual) notify("Controllo non riuscito: verifica la connessione e riprova")
+                if (manual) notify(tr("Controllo non riuscito: verifica la connessione e riprova"))
             } else {
                 log("OneDrive: licenza non più valida (${r.error})")
                 store.update {
                     it.copy(
                         licenseEnc = "", instanceId = "", activatedAt = 0, validatedAt = 0,
-                        lastError = "La licenza non è più valida (rimborsata, disattivata o di un altro prodotto). Il backup su OneDrive si è fermato.",
+                        lastError = tr("La licenza non è più valida (rimborsata, disattivata o di un altro prodotto). Il backup su OneDrive si è fermato."),
                         lastErrorAt = now()
                     )
                 }
-                notify("Backup OneDrive: licenza non più valida")
+                notify(tr("Backup OneDrive: licenza non più valida"))
             }
         }
         refresh()
@@ -252,7 +253,7 @@ class CloudManager(
         val pkce = OneDrive.Pkce.create()
         val st = OneDrive.Pkce.create().verifier.take(32)
         store.update { it.copy(pendingState = st, pendingVerifier = pkce.verifier, pendingAt = now()) }
-        refresh(busy = "Accesso a Microsoft nel browser…")
+        refresh(busy = tr("Accesso a Microsoft nel browser…"))
         return OneDrive.authUrl(ids.msClientId, OneDrive.REDIRECT, pkce.challenge, st)
     }
 
@@ -270,10 +271,10 @@ class CloudManager(
         store.update { it.copy(pendingState = "", pendingVerifier = "", pendingAt = 0) }
         if (parsed == null) {
             refresh(busy = null)
-            notify("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup › Backup OneDrive")
+            notify(tr("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup › Backup OneDrive"))
             return@launch
         }
-        op("Collegamento a OneDrive…") {
+        op(tr("Collegamento a OneDrive…")) {
             try {
                 val c = parsed.getOrThrow()
                 val t = OneDrive.exchangeCode(http, ids.msClientId, c, verifier, OneDrive.REDIRECT, now)
@@ -281,12 +282,12 @@ class CloudManager(
                 val first = session.list()
                 val enc = store.seal(session.tokens.refresh)
                 if (enc.isEmpty()) {
-                    notify("Accesso non salvato: cifratura del telefono non disponibile")
+                    notify(tr("Accesso non salvato: cifratura del telefono non disponibile"))
                     return@op
                 }
                 store.update { it.copy(refreshEnc = enc, linkedAt = now(), lastError = "", lastHash = "") }
                 log("OneDrive collegato")
-                notify("OneDrive collegato: ora puoi salvare o ripristinare")
+                notify(tr("OneDrive collegato: ora puoi salvare o ripristinare"))
                 if (!store.state.restoreOffered) {
                     store.update { it.copy(restoreOffered = true) }
                     firstRestore = latestCopies(first).filter { !it.own }.maxByOrNull { it.lastModified }
@@ -354,7 +355,7 @@ class CloudManager(
     private suspend fun backup(manual: Boolean) {
         val refreshToken = store.refreshToken() ?: return
         if (!store.lic(now()).usable) return
-        op("Salvataggio su OneDrive…") {
+        op(tr("Salvataggio su OneDrive…")) {
             val reduced = CloudFile.reduce(snapshot())
             val hash = CloudFile.contentHash(reduced)
             val day = today()
@@ -382,7 +383,7 @@ class CloudManager(
                 }
                 keepRotated(session)
                 log("OneDrive: backup salvato (${reduced.playlists.size} playlist, ${reduced.plays.size} ascolti${if (manual) "" else ", automatico"})")
-                if (manual) notify("Salvato su OneDrive: ${reduced.playlists.size} playlist, i preferiti e la cronologia")
+                if (manual) notify(tr("Salvato su OneDrive: {0} playlist, i preferiti e la cronologia", reduced.playlists.size))
             } catch (e: DriveException) {
                 keepRotated(session)
                 failed(e.error, manual)
@@ -424,7 +425,7 @@ class CloudManager(
     suspend fun listCopies(): List<CloudCopy>? {
         val refreshToken = store.refreshToken() ?: return null
         if (!store.lic(now()).usable) return null
-        return op("Lettura delle copie su OneDrive…") {
+        return op(tr("Lettura delle copie su OneDrive…")) {
             var session: OneDrive.Session? = null
             try {
                 session = OneDrive.Session.resume(http, ids.msClientId, refreshToken, now)
@@ -468,11 +469,11 @@ class CloudManager(
     fun restore(copy: CloudCopy? = null, parts: Set<Part> = Part.entries.toSet()) = scope.launch {
         val refreshToken = store.refreshToken() ?: return@launch
         if (!store.lic(now()).usable) {
-            notify("Il ripristino da OneDrive richiede una licenza attiva")
+            notify(tr("Il ripristino da OneDrive richiede una licenza attiva"))
             return@launch
         }
         if (parts.isEmpty()) return@launch
-        op("Ripristino da OneDrive…") {
+        op(tr("Ripristino da OneDrive…")) {
             var session: OneDrive.Session? = null
             try {
                 session = OneDrive.Session.resume(http, ids.msClientId, refreshToken, now)
@@ -481,7 +482,7 @@ class CloudManager(
                         .sortedByDescending { it.lastModifiedDateTime }.map { it.name to null }
                 if (items.isEmpty()) {
                     keepRotated(session)
-                    notify("Su OneDrive non c'è ancora nessun backup di Hybris")
+                    notify(tr("Su OneDrive non c'è ancora nessun backup di Hybris"))
                     return@op
                 }
                 val added = mutableListOf<String>()
@@ -509,7 +510,7 @@ class CloudManager(
                         if (st != null) {
                             settingsDone = true
                             try {
-                                if (applySettings(st.theme, st.audioQuality)) added += "impostazioni"
+                                if (applySettings(st.theme, st.audioQuality)) added += tr("impostazioni")
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
@@ -525,8 +526,8 @@ class CloudManager(
                 }
                 keepRotated(session)
                 store.update { it.copy(lastError = "") }
-                val tail = if (bad > 0) " ($bad file illeggibili saltati)" else ""
-                notify(if (added.isEmpty()) "Ripristino fatto: la libreria aveva già tutto$tail" else "Ripristinato da OneDrive: ${added.joinToString("; ")}$tail")
+                val tail = if (bad > 0) tr(" ({0} file illeggibili saltati)", bad) else ""
+                notify(if (added.isEmpty()) tr("Ripristino fatto: la libreria aveva già tutto{0}", tail) else tr("Ripristinato da OneDrive: {0}{1}", added.joinToString("; "), tail))
             } catch (e: DriveException) {
                 keepRotated(session)
                 failed(e.error, manual = true)

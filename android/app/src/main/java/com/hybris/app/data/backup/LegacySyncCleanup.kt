@@ -5,6 +5,7 @@ import android.content.Intent
 import com.hybris.app.player.PlaybackDiagnostics
 import java.io.File
 import java.security.KeyStore
+import com.hybris.app.i18n.tr
 
 /**
  * La 1.00(beta) aveva la sincronizzazione (cartella o WebDAV). Tolta nella 1.01(beta): qui si

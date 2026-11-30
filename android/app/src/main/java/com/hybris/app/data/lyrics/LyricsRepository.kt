@@ -19,6 +19,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import com.hybris.app.i18n.tr
 
 sealed interface LyricsResult {
     /**
@@ -127,7 +128,7 @@ class LyricsRepository(
         dao.put(entity)
         PlaybackDiagnostics.log(
             "Testo per ${track.id} (durata ${durationSec}s, versione ${entity.durationSec}s" +
-                (if (cached != null) ", ricontrollato" else "") + "): " + when {
+                (if (cached != null) tr(", ricontrollato") else "") + "): " + when {
                 entity.synced != null -> "sincronizzato"
                 other != null -> "solo testo, da un'altra versione"
                 entity.plain != null -> "solo testo"

@@ -10,6 +10,7 @@ use super::onedrive::{self, Item, Loopback, OdErr, Pkce, Session};
 use super::Http;
 use crate::backup::BackupSnapshot;
 use crate::timeutil::Date;
+use crate::i18n::tr;
 
 /// File più grandi di così non si scaricano (un backup vero resta molto sotto).
 const MAX_FILE: u64 = 32 * 1024 * 1024;
@@ -33,11 +34,11 @@ fn with_session<T>(http: &dyn Http, client_id: &str, refresh: &str, f: impl FnOn
 
 /// Login nel browser; restituisce il token di rinnovo. `open` apre l'indirizzo nel browser.
 pub fn link(http: &dyn Http, client_id: &str, open: impl FnOnce(&str) -> bool, cancel: &AtomicBool) -> Result<String, OdErr> {
-    let lb = Loopback::open().map_err(|e| OdErr::Network(format!("porta locale: {e}")))?;
+    let lb = Loopback::open().map_err(|e| OdErr::Network(tf!("porta locale: {e}"; e = e)))?;
     let pkce = Pkce::new();
     let state = crate::connect::crypto::hex(&crate::connect::crypto::random::<16>());
     if !open(&onedrive::auth_url(client_id, &lb.redirect, &pkce.challenge, &state)) {
-        return Err(OdErr::Service("browser non avviato".into()));
+        return Err(OdErr::Service(tr("browser non avviato").into()));
     }
     let code = lb.wait_code(&state, Duration::from_secs(300), cancel)?;
     let t = onedrive::exchange_code(http, client_id, &code, &pkce.verifier, &lb.redirect)?;

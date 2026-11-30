@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use crate::diag;
+use crate::i18n::tr;
 
 pub const PREFIX: &str = "local-";
 /// Copertina incorporata di un file personale, come "indirizzo" per il caricatore delle
@@ -344,7 +345,7 @@ fn read(f: &Found, source: &str) -> Entry {
         size: f.size,
         modified: f.modified,
         title: if title.trim().is_empty() { title_from_name(&f.name) } else { title.trim().to_string() },
-        artist: if artist.trim().is_empty() { "File personale".into() } else { artist.trim().to_string() },
+        artist: if artist.trim().is_empty() { tr("File personale").into() } else { artist.trim().to_string() },
         duration_sec: dur,
         art,
         source: source.to_string(),

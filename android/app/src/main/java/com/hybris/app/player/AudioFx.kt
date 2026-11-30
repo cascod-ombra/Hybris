@@ -13,6 +13,7 @@ import kotlin.math.pow
 import kotlin.math.log10
 import kotlin.math.sin
 import kotlin.math.sqrt
+import com.hybris.app.i18n.tr
 
 /**
  * Catena del suono, uguale a quella di Windows (windows/src/dsp.rs): normalizzazione del volume,
@@ -29,7 +30,10 @@ object AudioFx {
     const val LIMIT = 0.966
     private const val Q = 1.41
 
-    data class Preset(val key: String, val name: String, val gains: List<Float>)
+    data class Preset(val key: String, private val nameIt: String, val gains: List<Float>) {
+        // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+        val name: String get() = tr(nameIt)
+    }
 
     /** Uguali su Windows e Android. */
     val PRESETS = listOf(

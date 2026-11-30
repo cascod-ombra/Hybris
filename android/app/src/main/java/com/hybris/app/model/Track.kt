@@ -1,13 +1,18 @@
 package com.hybris.app.model
+import com.hybris.app.i18n.tr
 
 /**
  * Due livelli (1.09(beta)), sempre Opus quando YouTube lo dà:
  * - [DATA_SAVER]: Opus più vicino a 70 kbps; senza Opus, AAC più vicino a 64 kbps.
  * - [HIGH]: il flusso più alto disponibile senza Premium, Opus (~130–160 kbps) o, senza Opus, AAC.
  */
-enum class AudioQuality(val label: String, val shortLabel: String, val targetBitrateKbps: Int, val aacTargetKbps: Int) {
+enum class AudioQuality(private val labelIt: String, private val shortLabelIt: String, val targetBitrateKbps: Int, val aacTargetKbps: Int) {
     DATA_SAVER("Risparmio dati (~70 kbps)", "70 kbps", 70, 64),
     HIGH("Alta qualità (massima disponibile)", "Max", Int.MAX_VALUE, Int.MAX_VALUE);
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
+    val shortLabel: String get() = tr(shortLabelIt)
 
     companion object {
         /** Nome salvato → livello; "BALANCED" delle versioni fino alla 1.08 diventa Alta qualità. */
@@ -82,7 +87,7 @@ data class SkippedImport(val label: String, val reason: String, val count: Int =
 
 /** "1 brano non importato", "7 brani non importati", "Brani non importati" se il numero non è noto. */
 fun skippedTitle(items: List<SkippedImport>): String {
-    if (items.any { it.count <= 0 }) return "Brani non importati"
+    if (items.any { it.count <= 0 }) return tr("Brani non importati")
     val n = items.sumOf { it.count }
-    return if (n == 1) "1 brano non importato" else "$n brani non importati"
+    return if (n == 1) tr("1 brano non importato") else tr("{0} brani non importati", n)
 }

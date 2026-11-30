@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import com.hybris.app.data.connect.ConnectLink
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /**
  * "Dove ascolti", dal mini player e dal player: questo telefono o un PC abbinato, con lo stato di
@@ -63,15 +65,15 @@ internal fun DevicePicker(
     val output by connect.output.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text("Dove ascolti", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Dove ascolti"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         DeviceRow(
             icon = Icons.Outlined.Smartphone,
-            title = "Questo dispositivo",
+            title = tr("Questo dispositivo"),
             subtitle = when {
-                output != null -> "Tocca per ascoltare qui"
-                phonePlaying != null -> "In riproduzione: $phonePlaying"
-                else -> "Stai ascoltando qui"
+                output != null -> tr("Tocca per ascoltare qui")
+                phonePlaying != null -> tr("In riproduzione: {0}", phonePlaying)
+                else -> tr("Stai ascoltando qui")
             },
             selected = output == null,
             busy = false,
@@ -83,12 +85,12 @@ internal fun DevicePicker(
             val connecting = l is ConnectLink.Connecting && l.name == p.name
             val st = remote?.st?.takeIf { online }
             val sub = when {
-                online && st != null && st.playing -> "In riproduzione: ${st.title.ifBlank { "brano" }}"
-                online -> if (output == p.pc) "Collegato · la musica che avvii suona qui" else "Collegato · in pausa"
-                connecting -> "Collegamento…"
-                p.pc in found -> "In rete · tocca per collegarti"
-                l is ConnectLink.Failed && l.name == p.name -> "Non collegato: ${l.reason}"
-                else -> "Non trovato: apri Hybris sul PC nella stessa Wi-Fi"
+                online && st != null && st.playing -> tr("In riproduzione: {0}", st.title.ifBlank { tr("brano") })
+                online -> if (output == p.pc) tr("Collegato · la musica che avvii suona qui") else tr("Collegato · in pausa")
+                connecting -> tr("Collegamento…")
+                p.pc in found -> tr("In rete · tocca per collegarti")
+                l is ConnectLink.Failed && l.name == p.name -> tr("Non collegato: {0}", l.reason)
+                else -> tr("Non trovato: apri Hybris sul PC nella stessa Wi-Fi")
             }
             DeviceRow(
                 icon = Icons.Outlined.Computer,
@@ -100,12 +102,12 @@ internal fun DevicePicker(
             )
         }
         if (paired.isEmpty()) {
-            Text("Nessun PC abbinato. Abbinane uno dalle impostazioni di Connect.", color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+            Text(tr("Nessun PC abbinato. Abbinane uno dalle impostazioni di Connect."), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
         }
         DeviceRow(
             icon = Icons.Outlined.Settings,
-            title = "Impostazioni Connect",
-            subtitle = "Abbina o rimuovi PC",
+            title = tr("Impostazioni Connect"),
+            subtitle = tr("Abbina o rimuovi PC"),
             selected = false,
             busy = false,
             onClick = onSettings
@@ -129,12 +131,12 @@ private fun DeviceRow(icon: ImageVector, title: String, subtitle: String, select
         Icon(icon, contentDescription = null, tint = if (selected) Accent else Color.White)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (selected) Accent else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (selected) Accent else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         when {
             busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-            selected -> Icon(Icons.Filled.Check, contentDescription = "Scelto", tint = Accent)
+            selected -> Icon(Icons.Filled.Check, contentDescription = tr("Scelto"), tint = Accent)
         }
     }
 }

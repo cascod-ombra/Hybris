@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.hybris.app.i18n.tr
 
 /**
  * La libreria vista dall'auto: legge Room e costruisce i MediaItem da sfogliare e da suonare.
@@ -28,16 +29,16 @@ class CarLibrary(private val app: MusicApp) {
     suspend fun children(parentId: String): List<MediaItem>? = withContext(Dispatchers.IO) {
         when (parentId) {
             LibraryIds.ROOT -> listOf(
-                folder(LibraryIds.PLAYLISTS, "Playlist", MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
-                folder(LibraryIds.FAVORITES, "Preferiti", MediaMetadata.MEDIA_TYPE_PLAYLIST),
-                folder(LibraryIds.RECENT, "Ascoltati di recente", MediaMetadata.MEDIA_TYPE_PLAYLIST)
+                folder(LibraryIds.PLAYLISTS, tr("Playlist"), MediaMetadata.MEDIA_TYPE_FOLDER_PLAYLISTS),
+                folder(LibraryIds.FAVORITES, tr("Preferiti"), MediaMetadata.MEDIA_TYPE_PLAYLIST),
+                folder(LibraryIds.RECENT, tr("Ascoltati di recente"), MediaMetadata.MEDIA_TYPE_PLAYLIST)
             )
             LibraryIds.PLAYLISTS -> dao.observePlaylists().first().map { p ->
                 folder(
                     LibraryIds.playlist(p.playlist.id),
                     p.playlist.name,
                     MediaMetadata.MEDIA_TYPE_PLAYLIST,
-                    subtitle = if (p.trackCount == 1) "1 brano" else "${p.trackCount} brani",
+                    subtitle = if (p.trackCount == 1) tr("1 brano") else tr("{0} brani", p.trackCount),
                     artwork = p.coverUrl
                 )
             }
@@ -95,12 +96,12 @@ class CarLibrary(private val app: MusicApp) {
                     .sortedWith(compareByDescending<TrackEntity> { it.isFavorite }.thenByDescending { it.lastPlayedAt })
             }
         }
-        if (found.isNotEmpty()) return found.take(MAX_SEARCH_RESULTS).map { playable(it, quality, "Ricerca vocale") } to 0
+        if (found.isNotEmpty()) return found.take(MAX_SEARCH_RESULTS).map { playable(it, quality, tr("Ricerca vocale")) } to 0
         if (words.isEmpty()) return null
         val online = runCatching { app.youTubeMusic.searchSongs(query, MAX_ONLINE_RESULTS) }.getOrDefault(emptyList())
         if (online.isEmpty()) return null
         return online.map {
-            playable(it.id, it.title, it.artist, it.durationSec, it.lowResThumbUrl, it.localFilePath, quality, "Ricerca vocale")
+            playable(it.id, it.title, it.artist, it.durationSec, it.lowResThumbUrl, it.localFilePath, quality, tr("Ricerca vocale"))
         } to 0
     }
 
@@ -111,9 +112,9 @@ class CarLibrary(private val app: MusicApp) {
     }
 
     private suspend fun label(list: TrackList): String = when (list) {
-        TrackList.Favorites -> "Preferiti"
-        TrackList.Recent -> "Ascoltati di recente"
-        is TrackList.Playlist -> withContext(Dispatchers.IO) { dao.playlistById(list.playlistId)?.name } ?: "Playlist"
+        TrackList.Favorites -> tr("Preferiti")
+        TrackList.Recent -> tr("Ascoltati di recente")
+        is TrackList.Playlist -> withContext(Dispatchers.IO) { dao.playlistById(list.playlistId)?.name } ?: tr("Playlist")
     }
 
     private fun folder(

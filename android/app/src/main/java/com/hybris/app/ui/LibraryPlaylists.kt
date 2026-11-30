@@ -57,6 +57,7 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
 import kotlin.math.abs
+import com.hybris.app.i18n.tr
 
 /** Larghezza della maniglia a destra di ogni riga: lì il trascinamento parte subito. */
 private val HandleWidth = 52.dp
@@ -255,8 +256,8 @@ internal fun ReorderablePlaylists(
                     .clickable(enabled = draggingId == null) { onOpen(id) }
                     .semantics {
                         customActions = listOf(
-                            CustomAccessibilityAction("Sposta su") { move(id, -1); true },
-                            CustomAccessibilityAction("Sposta giù") { move(id, 1); true }
+                            CustomAccessibilityAction(tr("Sposta su")) { move(id, -1); true },
+                            CustomAccessibilityAction(tr("Sposta giù")) { move(id, 1); true }
                         )
                     }
                     .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -275,7 +276,7 @@ internal fun ReorderablePlaylists(
                     )
                 }
                 Box(Modifier.size(HandleWidth), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.DragHandle, contentDescription = "Trascina per spostare", tint = TextSecondary)
+                    Icon(Icons.Outlined.DragHandle, contentDescription = tr("Trascina per spostare"), tint = TextSecondary)
                 }
             }
         }

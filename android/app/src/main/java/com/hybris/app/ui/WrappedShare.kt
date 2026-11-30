@@ -19,6 +19,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
+import com.hybris.app.i18n.tr
 
 /** Condivisione del Wrapped come immagine: file in cache (FileProvider) e foglio di sistema. */
 internal object WrappedShare {
@@ -41,7 +42,7 @@ internal object WrappedShare {
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, "hybris-wrapped.png")
         file.outputStream().use { out ->
-            check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { "PNG non scritto" }
+            check(bmp.compress(Bitmap.CompressFormat.PNG, 100, out)) { tr("PNG non scritto") }
         }
         return file
     }
@@ -72,7 +73,7 @@ internal object WrappedShare {
             clipData = ClipData.newRawUri("Wrapped", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(send, "Condividi il tuo Wrapped").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(send, tr("Condividi il tuo Wrapped")).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         if (context !is android.app.Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(chooser)
     }

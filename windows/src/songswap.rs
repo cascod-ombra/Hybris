@@ -298,7 +298,7 @@ impl SongSwap {
                     Some(t)
                 }
                 None => {
-                    let seen: Vec<String> = first.iter().take(3).map(|t| format!("\"{}\" di {} ({})", t.title, t.artists, t.duration)).collect();
+                    let seen: Vec<String> = first.iter().take(3).map(|t| tf!("\"{}\" di {} ({})", t.title, t.artists, t.duration)).collect();
                     diag::log(format!(
                         "{video_id} è un video ({}, {} s) ma tra i brani non c'è \"{}\" di {}: tengo il video (primi brani: {})",
                         info.kind,

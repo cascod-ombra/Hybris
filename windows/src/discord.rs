@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::queue::Track;
+use crate::i18n::tr;
 
 /// Logo di Hybris per i brani senza copertina (e piccolo, sopra la copertina).
 pub const LOGO_URL: &str = "https://raw.githubusercontent.com/cascod-ombra/Hybris/main/windows/assets/logo_chroma_256.png";
@@ -100,7 +101,7 @@ fn is_video_id(id: &str) -> bool {
 
 /// L'attività "Sta ascoltando" (tipo 2) come la vuole SET_ACTIVITY.
 pub fn activity_json(p: &Presence) -> Value {
-    let title = text(&p.title, "Brano");
+    let title = text(&p.title, tr("Brano"));
     let cover_ok = p.cover.starts_with("https://") && p.cover.len() <= 256;
     let mut assets = json!({
         "large_image": if cover_ok { p.cover.as_str() } else { LOGO_URL },
@@ -151,7 +152,7 @@ fn read_frame(r: &mut impl Read) -> io::Result<(u32, Value)> {
     let op = u32::from_le_bytes(head[..4].try_into().unwrap());
     let len = u32::from_le_bytes(head[4..].try_into().unwrap()) as usize;
     if len > 1 << 20 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "messaggio di Discord troppo grande"));
+        return Err(io::Error::new(io::ErrorKind::InvalidData, tr("messaggio di Discord troppo grande")));
     }
     let mut body = vec![0u8; len];
     r.read_exact(&mut body)?;
@@ -169,9 +170,9 @@ fn handshake(c: &mut dyn Conn, id: &str) -> io::Result<()> {
     if op == OP_FRAME && v["evt"] == "READY" {
         return Ok(());
     }
-    let why = v["message"].as_str().unwrap_or("risposta inattesa").to_string();
+    let why = v["message"].as_str().unwrap_or(tr("risposta inattesa")).to_string();
     let kind = if op == OP_CLOSE { io::ErrorKind::InvalidInput } else { io::ErrorKind::InvalidData };
-    Err(io::Error::new(kind, format!("Discord ha rifiutato il collegamento: {why}")))
+    Err(io::Error::new(kind, tf!("Discord ha rifiutato il collegamento: {why}"; why = why)))
 }
 
 /// Imposta (o toglie, con None) l'attività. Un ERROR di Discord torna come testo, non come guasto
@@ -184,7 +185,7 @@ fn set_activity(c: &mut dyn Conn, p: Option<&Presence>, nonce: u64) -> io::Resul
     loop {
         let (op, v) = read_frame(&mut ConnIo(c))?;
         if op == OP_CLOSE {
-            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, "Discord ha chiuso il collegamento"));
+            return Err(io::Error::new(io::ErrorKind::ConnectionAborted, tr("Discord ha chiuso il collegamento")));
         }
         if v["nonce"] == n.as_str() {
             return Ok((v["evt"] == "ERROR").then(|| v["data"]["message"].as_str().unwrap_or("errore").to_string()));
@@ -210,7 +211,7 @@ impl Write for ConnIo<'_> {
 
 /// Pipe dell'app Discord (la prima libera tra discord-ipc-0 e -9).
 fn connect_pipe() -> io::Result<Box<dyn Conn>> {
-    let mut last = io::Error::new(io::ErrorKind::NotFound, "Discord non è aperto");
+    let mut last = io::Error::new(io::ErrorKind::NotFound, tr("Discord non è aperto"));
     for i in 0..10 {
         match std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{i}")) {
             Ok(f) => return Ok(Box::new(f)),

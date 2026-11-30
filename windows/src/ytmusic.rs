@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::innertube::{InnerTube, ItError};
 use crate::queue::{Track, format_duration, parse_duration};
+use crate::i18n::tr;
 
 const PAGE_ARTIST: &str = "MUSIC_PAGE_TYPE_ARTIST";
 const PAGE_ALBUM: &str = "MUSIC_PAGE_TYPE_ALBUM";
@@ -84,11 +85,11 @@ impl SearchFilter {
 
     pub fn label(self) -> &'static str {
         match self {
-            SearchFilter::All => "Tutto",
-            SearchFilter::Songs => "Brani",
-            SearchFilter::Artists => "Artisti",
-            SearchFilter::Albums => "Album",
-            SearchFilter::Playlists => "Playlist",
+            SearchFilter::All => tr("Tutto"),
+            SearchFilter::Songs => tr("Brani"),
+            SearchFilter::Artists => tr("Artisti"),
+            SearchFilter::Albums => tr("Album"),
+            SearchFilter::Playlists => tr("Playlist"),
         }
     }
 
@@ -469,7 +470,7 @@ fn dedup_by<T, K: PartialEq>(v: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
 fn list_item_label(r: &Value) -> String {
     let cols: Vec<String> = flex_columns(r).into_iter().map(|c| runs_text(c).trim().to_string()).filter(|s| !s.is_empty()).collect();
     match cols.len() {
-        0 => "Video senza titolo".into(),
+        0 => tr("Video senza titolo").into(),
         1 => cols[0].clone(),
         _ => format!("{} – {}", cols[1], cols[0]),
     }
@@ -565,7 +566,7 @@ impl YtMusic<'_> {
     pub fn playlist_thumb(&self, browse_id: &str) -> R<String> {
         let id = if browse_id.starts_with("VL") { browse_id.to_string() } else { format!("VL{browse_id}") };
         let v = self.it.music("browse", json!({"browseId": id}))?;
-        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Playlist non disponibile"))?;
+        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing(tr("Playlist non disponibile")))?;
         Ok(best_thumb(playlist_header(two).and_then(|h| h.get("thumbnail")), 544))
     }
 
@@ -580,13 +581,13 @@ impl YtMusic<'_> {
         if v.pointer("/contents/twoColumnBrowseResultsRenderer").is_none() && params.is_some() {
             v = self.it.music("browse", json!({"browseId": id}))?;
         }
-        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Playlist non disponibile"))?;
+        let two = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing(tr("Playlist non disponibile")))?;
         let visitor = v.pointer("/responseContext/visitorData").and_then(Value::as_str).map(str::to_string);
         let header = playlist_header(two);
         let thumb = best_thumb(header.and_then(|h| h.get("thumbnail")), 544);
         let mut title = runs_text(header.and_then(|h| h.get("title")));
         if title.trim().is_empty() {
-            title = "Playlist".into();
+            title = tr("Playlist").into();
         }
         let first_items: Vec<Value> = arr(two.pointer("/secondaryContents/sectionListRenderer/contents"))
             .iter()
@@ -608,14 +609,14 @@ impl YtMusic<'_> {
                             if !first_page {
                                 continue;
                             }
-                            skipped.push(Skipped { label: format!("{} – {}", t.artists, t.title), reason: "doppione nella playlist".into(), count: 1 });
+                            skipped.push(Skipped { label: format!("{} – {}", t.artists, t.title), reason: tr("doppione nella playlist").into(), count: 1 });
                         } else {
                             collected.push(t);
                             fresh += 1;
                         }
                     }
                     _ => {
-                        skipped.push(Skipped { label: list_item_label(r), reason: "video non disponibile su YouTube".into(), count: 1 });
+                        skipped.push(Skipped { label: list_item_label(r), reason: tr("video non disponibile su YouTube").into(), count: 1 });
                         fresh += 1;
                     }
                 }
@@ -663,8 +664,8 @@ impl YtMusic<'_> {
                 let hidden = declared as i64 - collected.len() as i64 - skipped.len() as i64;
                 if hidden > 0 {
                     skipped.push(Skipped {
-                        label: if hidden == 1 { "1 video".into() } else { format!("{hidden} video") },
-                        reason: "eliminati o privati: YouTube li nasconde e non dice quali".into(),
+                        label: if hidden == 1 { tr("1 video").into() } else { format!("{hidden} video") },
+                        reason: tr("eliminati o privati: YouTube li nasconde e non dice quali").into(),
                         count: hidden as u32,
                     });
                 }
@@ -935,11 +936,11 @@ fn parse_artist(v: &Value, browse_id: &str) -> R<ArtistPage> {
     let header = v
         .get("header")
         .and_then(|h| h.get("musicImmersiveHeaderRenderer").or_else(|| h.get("musicVisualHeaderRenderer")))
-        .ok_or(YtError::Missing("Pagina artista non disponibile"))?;
+        .ok_or(YtError::Missing(tr("Pagina artista non disponibile")))?;
     let mut p = ArtistPage { id: browse_id.into(), ..Default::default() };
     p.name = runs_text(header.get("title"));
     if p.name.trim().is_empty() {
-        p.name = "Artista".into();
+        p.name = tr("Artista").into();
     }
     p.monthly_listeners = runs_text(header.get("monthlyListenerCount"));
     p.image = best_thumb(header.get("thumbnail"), 1080);
@@ -996,10 +997,10 @@ fn parse_artist(v: &Value, browse_id: &str) -> R<ArtistPage> {
 }
 
 fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
-    let tab = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing("Album non disponibile"))?;
+    let tab = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing(tr("Album non disponibile")))?;
     let header = tab
         .pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer")
-        .ok_or(YtError::Missing("Album non disponibile"))?;
+        .ok_or(YtError::Missing(tr("Album non disponibile")))?;
     let strap = header.get("straplineTextOne");
     let mut artist = runs_text(strap);
     if artist.trim().is_empty() {

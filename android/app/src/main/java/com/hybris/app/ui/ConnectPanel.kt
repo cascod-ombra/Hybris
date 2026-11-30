@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
 import com.hybris.app.ui.components.TextButton
@@ -72,9 +73,11 @@ import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.hybris.app.i18n.tr
+import com.hybris.app.i18n.I18n
 
 /** Dove abbinare un telefono: lo si spiega una volta sola, uguale ovunque. */
-private const val PAIR_HINT = "Sul PC: Impostazioni › Connect › Abbina un telefono. Il PIN vale 60 secondi."
+private val PAIR_HINT: String get() = tr("Sul PC: Impostazioni › Connect › Abbina un telefono. Il PIN vale 60 secondi.")
 
 /**
  * Connect & Sync: comandi del player del PC, PC trovati in rete, abbinamento con il PIN,
@@ -98,7 +101,7 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
         if (showTitle) Text("Connect", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text("Comanda Hybris sul PC e tieni allineate playlist e preferiti, solo sulla rete di casa.", color = TextSecondary, fontSize = 13.sp)
+        Text(tr("Comanda Hybris sul PC e tieni allineate playlist e preferiti, solo sulla rete di casa."), color = TextSecondary, fontSize = 13.sp)
         Spacer(Modifier.height(12.dp))
         LinkRow(link, onDisconnect = { connect.disconnect() }, onRetry = { pc -> connect.connect(pc) }, paired = paired)
         note?.let {
@@ -109,9 +112,9 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
             Spacer(Modifier.height(8.dp))
             var failed by remember { mutableStateOf(false) }
             Button(onClick = { failed = !onHandoff() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
-                Text("Continua sul PC quello che sto ascoltando")
+                Text(tr("Continua sul PC quello che sto ascoltando"))
             }
-            if (failed) Text("Niente da passare al PC (i file del telefono non si passano).", color = TextSecondary, fontSize = 12.sp)
+            if (failed) Text(tr("Niente da passare al PC (i file del telefono non si passano)."), color = TextSecondary, fontSize = 12.sp)
         }
         val r = remote
         if (link is ConnectLink.Online && r != null) {
@@ -122,10 +125,10 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
         val pairedIds = paired.map { it.pc }.toSet()
         val others = found.values.filter { it.pc !in pairedIds }.sortedByDescending { it.pairingName != null }
         Spacer(Modifier.height(16.dp))
-        ConnectTitle("PC in rete")
+        ConnectTitle(tr("PC in rete"))
         if (others.isEmpty()) {
             Text(
-                if (found.isEmpty()) "Nessun PC trovato. Apri Hybris sul PC nella stessa Wi-Fi, oppure scrivi l'indirizzo qui sotto." else "Nessun PC nuovo da abbinare.",
+                if (found.isEmpty()) tr("Nessun PC trovato. Apri Hybris sul PC nella stessa Wi-Fi, oppure scrivi l'indirizzo qui sotto.") else tr("Nessun PC nuovo da abbinare."),
                 color = TextSecondary, fontSize = 13.sp
             )
         }
@@ -136,7 +139,7 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
 
         if (paired.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            ConnectTitle("PC abbinati")
+            ConnectTitle(tr("PC abbinati"))
             paired.forEach { p ->
                 PairedRow(
                     p,
@@ -171,18 +174,18 @@ private fun LinkRow(link: ConnectLink, onDisconnect: () -> Unit, onRetry: (Strin
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             val (title, sub) = when (link) {
-                is ConnectLink.Online -> "Collegato a ${link.name}" to "Comandi e sincronizzazione attivi"
-                is ConnectLink.Connecting -> "Collegamento a ${link.name}…" to "Connessione cifrata con il certificato abbinato"
-                is ConnectLink.Failed -> "Non collegato a ${link.name}" to link.reason
-                ConnectLink.Idle -> "Non collegato" to if (paired.isEmpty()) "Nessun PC abbinato" else "Si collega da solo quando vede il PC"
+                is ConnectLink.Online -> tr("Collegato a {0}", link.name) to tr("Comandi e sincronizzazione attivi")
+                is ConnectLink.Connecting -> tr("Collegamento a {0}…", link.name) to tr("Connessione cifrata con il certificato abbinato")
+                is ConnectLink.Failed -> tr("Non collegato a {0}", link.name) to link.reason
+                ConnectLink.Idle -> tr("Non collegato") to if (paired.isEmpty()) tr("Nessun PC abbinato") else tr("Si collega da solo quando vede il PC")
             }
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(sub, color = TextSecondary, fontSize = 12.sp)
         }
         when (link) {
-            is ConnectLink.Online -> TextButton(onClick = onDisconnect) { Text("Scollega", color = Accent) }
+            is ConnectLink.Online -> TextButton(onClick = onDisconnect) { Text(tr("Scollega"), color = Accent) }
             is ConnectLink.Connecting -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Accent)
-            is ConnectLink.Failed -> paired.firstOrNull { it.name == link.name }?.let { p -> TextButton(onClick = { onRetry(p.pc) }) { Text("Riprova", color = Accent) } }
+            is ConnectLink.Failed -> paired.firstOrNull { it.name == link.name }?.let { p -> TextButton(onClick = { onRetry(p.pc) }) { Text(tr("Riprova"), color = Accent) } }
             ConnectLink.Idle -> {}
         }
     }
@@ -215,9 +218,9 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (st.id.isEmpty()) "Niente in riproduzione sul PC" else st.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (st.artists.isNotEmpty()) Text(st.artists, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (st.loading) Text("Caricamento sul PC…", color = TextSecondary, fontSize = 12.sp)
+                Text(if (st.id.isEmpty()) tr("Niente in riproduzione sul PC") else st.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (st.artists.isNotEmpty()) Text(st.artists, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
+                if (st.loading) Text(tr("Caricamento sul PC…"), color = TextSecondary, fontSize = 12.sp)
             }
         }
         if (st.dur > 0) {
@@ -239,28 +242,28 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { connect.shuffle(!st.shuffle) }) {
-                Icon(com.hybris.app.ui.components.ShuffleGlyph, if (st.shuffle) "Casuale attivo sul PC" else "Casuale disattivato sul PC", tint = if (st.shuffle) Accent else Color.White)
+                Icon(com.hybris.app.ui.components.ShuffleGlyph, if (st.shuffle) tr("Casuale attivo sul PC") else tr("Casuale disattivato sul PC"), tint = if (st.shuffle) Accent else Color.White)
             }
-            IconButton(onClick = connect::previous) { Icon(Icons.Filled.SkipPrevious, "Precedente sul PC", tint = Color.White, modifier = Modifier.size(34.dp)) }
+            IconButton(onClick = connect::previous) { Icon(Icons.Filled.SkipPrevious, tr("Precedente sul PC"), tint = Color.White, modifier = Modifier.size(34.dp)) }
             Box(
                 Modifier.size(56.dp).clip(RoundedCornerShape(50)).background(Color.White).clickable(onClick = connect::toggle),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (st.playing) "Pausa sul PC" else "Riproduci sul PC", tint = Color.Black, modifier = Modifier.size(32.dp))
+                Icon(if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (st.playing) tr("Pausa sul PC") else tr("Riproduci sul PC"), tint = Color.Black, modifier = Modifier.size(32.dp))
             }
-            IconButton(onClick = connect::next) { Icon(Icons.Filled.SkipNext, "Successivo sul PC", tint = Color.White, modifier = Modifier.size(34.dp)) }
+            IconButton(onClick = connect::next) { Icon(Icons.Filled.SkipNext, tr("Successivo sul PC"), tint = Color.White, modifier = Modifier.size(34.dp)) }
             IconButton(onClick = {
                 connect.repeat(when (st.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" })
             }) {
                 Icon(
                     if (st.repeat == "one") Icons.Filled.RepeatOne else Icons.Filled.Repeat,
-                    when (st.repeat) { "one" -> "Ripeti il brano sul PC"; "all" -> "Ripeti la coda sul PC"; else -> "Ripeti disattivato sul PC" },
+                    when (st.repeat) { "one" -> tr("Ripeti il brano sul PC"); "all" -> tr("Ripeti la coda sul PC"); else -> tr("Ripeti disattivato sul PC") },
                     tint = if (st.repeat == "off") Color.White else Accent
                 )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = "Volume del PC", tint = TextSecondary)
+            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = tr("Volume del PC"), tint = TextSecondary)
             Slider(
                 value = vol ?: st.vol,
                 onValueChange = {
@@ -281,7 +284,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
         }
         if (st.queue.isNotEmpty()) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.08f))
-            Text("Coda sul PC (${st.qlen})", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(tr("Coda sul PC ({0})", st.qlen), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Spacer(Modifier.height(4.dp))
             st.queue.forEachIndexed { i, t ->
                 val abs = st.qoff + i
@@ -296,13 +299,13 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t.title.ifEmpty { t.id }, color = if (current) Accent else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
-                        if (t.artists.isNotEmpty()) Text(t.artists, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                        Text(t.title.ifEmpty { t.id }, color = if (current) Accent else Color.White, maxLines = 1, modifier = Modifier.scrollIfLong(), fontSize = 14.sp)
+                        if (t.artists.isNotEmpty()) Text(t.artists, color = TextSecondary, maxLines = 1, modifier = Modifier.scrollIfLong(), fontSize = 12.sp)
                     }
                 }
             }
             if (st.qoff + st.queue.size < st.qlen) {
-                Text("e altri ${st.qlen - st.qoff - st.queue.size} brani", color = TextSecondary, fontSize = 12.sp)
+                Text(tr("e altri {0} brani", st.qlen - st.qoff - st.queue.size), color = TextSecondary, fontSize = 12.sp)
             }
         }
     }
@@ -314,10 +317,10 @@ private fun FoundRow(f: FoundPc, onPair: () -> Unit) {
         Icon(Icons.Outlined.Computer, contentDescription = null, tint = if (f.pairingName != null) Accent else TextSecondary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(f.pairingName ?: "PC con Hybris", color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(if (f.pairingName != null) "Aspetta il PIN" else "Per abbinarlo apri il PIN sul PC", color = TextSecondary, fontSize = 12.sp)
+            Text(f.pairingName ?: tr("PC con Hybris"), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (f.pairingName != null) tr("Aspetta il PIN") else tr("Per abbinarlo apri il PIN sul PC"), color = TextSecondary, fontSize = 12.sp)
         }
-        Button(onClick = onPair, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text("Abbina") }
+        Button(onClick = onPair, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text(tr("Abbina")) }
     }
 }
 
@@ -326,20 +329,20 @@ private fun PairedRow(p: PairedPc, online: Boolean, visible: Boolean, onConnect:
     var confirm by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(p.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val sync = if (p.lastSync > 0) "allineato " + DateUtils.getRelativeTimeSpanString(p.lastSync).toString().lowercase() else "mai allineato"
-            Text((if (online) "collegato · " else if (visible) "in rete · " else "") + sync, color = TextSecondary, fontSize = 12.sp)
+            Text(p.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+            val sync = if (p.lastSync > 0) tr("allineato {0}", DateUtils.getRelativeTimeSpanString(p.lastSync).toString().lowercase()) else tr("mai allineato")
+            Text((if (online) tr("collegato · ") else if (visible) tr("in rete · ") else "") + sync, color = TextSecondary, fontSize = 12.sp)
         }
-        if (!online) TextButton(onClick = onConnect) { Text("Collega", color = Accent) }
-        TextButton(onClick = { confirm = true }) { Text("Rimuovi", color = TextSecondary) }
+        if (!online) TextButton(onClick = onConnect) { Text(tr("Collega"), color = Accent) }
+        TextButton(onClick = { confirm = true }) { Text(tr("Rimuovi"), color = TextSecondary) }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Rimuovere ${p.name}?") },
-            text = { Text("Il telefono dimentica il PC e il suo token. Per ricollegarlo servirà un nuovo PIN. Toglilo anche dal PC (Impostazioni › Connect).") },
-            confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text("Rimuovi") } },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Annulla") } }
+            title = { Text(tr("Rimuovere {0}?", p.name)) },
+            text = { Text(tr("Il telefono dimentica il PC e il suo token. Per ricollegarlo servirà un nuovo PIN. Toglilo anche dal PC (Impostazioni › Connect).")) },
+            confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text(tr("Rimuovi")) } },
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Annulla")) } }
         )
     }
 }
@@ -360,21 +363,21 @@ private fun ManualAddress(paired: List<PairedPc>, onPair: (String, Int) -> Unit,
     var open by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     if (!open) {
-        TextButton(onClick = { open = true }) { Text("Scrivi l'indirizzo del PC", color = Accent) }
+        TextButton(onClick = { open = true }) { Text(tr("Scrivi l'indirizzo del PC"), color = Accent) }
         return
     }
     val addr = parseAddress(text)
     OutlinedTextField(
         value = text, onValueChange = { text = it.take(80) }, singleLine = true,
-        label = { Text("Indirizzo del PC (es. 192.168.1.20)") },
-        supportingText = { Text("Lo trovi sul PC in Impostazioni › Connect. Porta 47123 se non la scrivi.") },
+        label = { Text(tr("Indirizzo del PC (es. 192.168.1.20)")) },
+        supportingText = { Text(tr("Lo trovi sul PC in Impostazioni › Connect. Porta 47123 se non la scrivi.")) },
         isError = text.isNotBlank() && addr == null,
         modifier = Modifier.fillMaxWidth()
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text("Abbina") }
+        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text(tr("Abbina")) }
         paired.forEach { p ->
-            OutlinedButton(onClick = { addr?.let { onConnect(p.pc, it.first, it.second) } }, enabled = addr != null) { Text("Collega a ${p.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            OutlinedButton(onClick = { addr?.let { onConnect(p.pc, it.first, it.second) } }, enabled = addr != null) { Text(tr("Collega a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
 }
@@ -387,7 +390,7 @@ private fun PinDialog(connect: ConnectManager, host: String, port: Int, onDone: 
     var error by remember { mutableStateOf<String?>(null) }
     AlertDialog(
         onDismissRequest = { if (!busy) onDone() },
-        title = { Text("PIN del PC") },
+        title = { Text(tr("PIN del PC")) },
         text = {
             Column {
                 Text(PAIR_HINT, color = TextSecondary, fontSize = 13.sp)
@@ -396,7 +399,7 @@ private fun PinDialog(connect: ConnectManager, host: String, port: Int, onDone: 
                     value = pin,
                     onValueChange = { v -> pin = v.filter(Char::isDigit).take(6); error = null },
                     singleLine = true, enabled = !busy,
-                    label = { Text("6 cifre") },
+                    label = { Text(tr("6 cifre")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     isError = error != null,
                     supportingText = error?.let { e -> { Text(e) } }
@@ -414,13 +417,13 @@ private fun PinDialog(connect: ConnectManager, host: String, port: Int, onDone: 
                     } catch (e: ConnectManager.PairError) {
                         error = e.message
                     } catch (e: Exception) {
-                        error = "Abbinamento non riuscito"
+                        error = tr("Abbinamento non riuscito")
                     } finally {
                         busy = false
                     }
                 }
-            }) { Text("Abbina") }
+            }) { Text(tr("Abbina")) }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text("Annulla") } }
+        dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text(tr("Annulla")) } }
     )
 }

@@ -113,7 +113,7 @@ impl Real {
 
 impl Http for Real {
     fn send(&self, url: &str, method: Method<'_>, bearer: Option<&str>) -> Result<Resp, NetErr> {
-        let auth = bearer.map(|t| format!("Bearer {t}"));
+        let auth = bearer.map(|t| format!("Bearer {t}", t = t));
         let r = match method {
             Method::Get => {
                 let mut q = self.agent.get(url).header("Accept", "application/json");

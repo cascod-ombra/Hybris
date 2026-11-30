@@ -13,6 +13,7 @@ use crate::backup::{self, BFollow, BLyrics, BPlay, BPlaylist, BTag, BTrack, Back
 use crate::queue::{Track, format_duration, parse_duration};
 use crate::sort::{SortKey, SortState, TrackExtra};
 use crate::timeutil::now_ms;
+use crate::i18n::tr;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SkippedRow {
@@ -80,22 +81,22 @@ pub struct PlaylistSummary {
 
 pub fn source_name(source: &str) -> &'static str {
     match source {
-        "spotify" => "Da Spotify",
-        "youtube" => "Da YouTube",
-        _ => "Playlist",
+        "spotify" => tr("Da Spotify"),
+        "youtube" => tr("Da YouTube"),
+        _ => tr("Playlist"),
     }
 }
 
 pub fn count_label(n: usize) -> String {
-    if n == 1 { "1 brano".into() } else { format!("{n} brani") }
+    if n == 1 { tr("1 brano").into() } else { tf!("{n} brani"; n = n) }
 }
 
 pub fn skipped_title(rows: &[SkippedRow]) -> String {
     let n: u32 = rows.iter().map(|r| r.count).sum();
     match n {
-        0 => "Brani non importati".into(),
-        1 => "1 brano non importato".into(),
-        _ => format!("{n} brani non importati"),
+        0 => tr("Brani non importati").into(),
+        1 => tr("1 brano non importato").into(),
+        _ => tf!("{n} brani non importati"; n = n),
     }
 }
 
@@ -151,7 +152,7 @@ impl Library {
         })();
         if let Err(e) = res {
             crate::diag::log(format!("Libreria non salvata: {e}"));
-            self.save_error = Some(format!("Libreria non salvata: {e}"));
+            self.save_error = Some(tf!("Libreria non salvata: {e}"; e = e));
         }
     }
 
@@ -683,7 +684,7 @@ impl Library {
             let name = p::clean(b.name.trim(), 200);
             playlists.push(SPlaylist {
                 uid: b.uid.clone(),
-                name: if name.trim().is_empty() { "Playlist".into() } else { name },
+                name: if name.trim().is_empty() { tr("Playlist").into() } else { name },
                 src: if matches!(b.source.as_str(), "local" | "youtube" | "spotify") { b.source.clone() } else { "local".into() },
                 url: p::safe_url(b.source_url.as_deref().unwrap_or("")),
                 ids,

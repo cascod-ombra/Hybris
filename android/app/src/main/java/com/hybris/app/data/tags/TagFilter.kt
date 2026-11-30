@@ -1,4 +1,5 @@
 package com.hybris.app.data.tags
+import com.hybris.app.i18n.tr
 
 /**
  * Tag "post-it" dei brani e filtro includi/escludi delle liste.
@@ -54,7 +55,7 @@ data class TagFilter(
     fun describe(): String {
         val inc = include.sorted().joinToString(if (matchAll) " + " else " o ") { Tags.label(it) }
         val exc = exclude.sorted().joinToString(", ") { Tags.label(it) }
-        return listOf(inc, if (exc.isEmpty()) "" else "senza $exc").filter { it.isNotEmpty() }.joinToString(" · ")
+        return listOf(inc, if (exc.isEmpty()) "" else tr("senza {0}", exc)).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
     /** Per rememberSaveable. */

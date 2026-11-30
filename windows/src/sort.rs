@@ -4,6 +4,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::queue::Track;
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SortKey {
@@ -20,12 +21,12 @@ impl SortKey {
 
     pub fn label(self) -> &'static str {
         match self {
-            SortKey::Added => "Data di aggiunta",
-            SortKey::Title => "Titolo",
-            SortKey::Artist => "Artista",
-            SortKey::Album => "Album",
-            SortKey::Release => "Data di uscita",
-            SortKey::Tag => "Tag",
+            SortKey::Added => tr("Data di aggiunta"),
+            SortKey::Title => tr("Titolo"),
+            SortKey::Artist => tr("Artista"),
+            SortKey::Album => tr("Album"),
+            SortKey::Release => tr("Data di uscita"),
+            SortKey::Tag => tr("Tag"),
         }
     }
 
@@ -154,9 +155,9 @@ pub fn group_label(t: &Track, key: SortKey, extras: &HashMap<String, TrackExtra>
         SortKey::Added => None,
         SortKey::Title => Some(initial(&t.title)),
         SortKey::Artist => Some(initial(artist_of(t))),
-        SortKey::Album => Some(extras.get(&t.id).and_then(|e| e.album.clone()).filter(|a| !a.trim().is_empty()).unwrap_or_else(|| "Senza album".into())),
-        SortKey::Release => Some(extras.get(&t.id).and_then(|e| e.year).map(|y| y.to_string()).unwrap_or_else(|| "Senza data".into())),
-        SortKey::Tag => Some(first_tag(tags, &t.id).map(|t| format!("#{t}")).unwrap_or_else(|| "Senza tag".into())),
+        SortKey::Album => Some(extras.get(&t.id).and_then(|e| e.album.clone()).filter(|a| !a.trim().is_empty()).unwrap_or_else(|| tr("Senza album").into())),
+        SortKey::Release => Some(extras.get(&t.id).and_then(|e| e.year).map(|y| y.to_string()).unwrap_or_else(|| tr("Senza data").into())),
+        SortKey::Tag => Some(first_tag(tags, &t.id).map(|t| format!("#{t}")).unwrap_or_else(|| tr("Senza tag").into())),
     }
 }
 

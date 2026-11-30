@@ -4,6 +4,7 @@
 
 use crate::backup::BLyrics;
 use crate::queue::Track;
+use crate::i18n::tr;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LrcLine {
@@ -256,7 +257,7 @@ fn fetch(http: &ureq::Agent, url: &str) -> Result<Option<String>, String> {
         return Ok(None);
     }
     if !(200..300).contains(&code) {
-        return Err(format!("LRCLIB HTTP {code}"));
+        return Err(format!("LRCLIB HTTP {code}", code = code));
     }
     r.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map(Some).map_err(|e| format!("LRCLIB: {e}"))
 }
@@ -275,7 +276,7 @@ fn api_url(path: &str, title: &str, artist: &str, duration: Option<i64>) -> Stri
 
 fn get_exact(http: &ureq::Agent, title: &str, artist: &str, duration_sec: i64) -> Result<Option<Candidate>, String> {
     let Some(body) = fetch(http, &api_url("api/get", title, artist, Some(duration_sec)))? else { return Ok(None) };
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| tr("LRCLIB: risposta non valida").to_string())?;
     Ok(candidate(&v).filter(|c| c.instrumental || c.synced.is_some() || c.plain.is_some()))
 }
 
@@ -284,13 +285,13 @@ fn search_free(http: &ureq::Agent, q: &str) -> Result<Vec<Candidate>, String> {
     let mut u = url::Url::parse(BASE).expect("url").join("api/search").expect("url");
     u.query_pairs_mut().append_pair("q", q);
     let Some(body) = fetch(http, u.as_str())? else { return Ok(Vec::new()) };
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| tr("LRCLIB: risposta non valida").to_string())?;
     Ok(v.as_array().map(|a| a.iter().filter_map(candidate).collect()).unwrap_or_default())
 }
 
 fn search(http: &ureq::Agent, title: &str, artist: &str) -> Result<Vec<Candidate>, String> {
     let Some(body) = fetch(http, &api_url("api/search", title, artist, None))? else { return Ok(Vec::new()) };
-    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "LRCLIB: risposta non valida".to_string())?;
+    let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| tr("LRCLIB: risposta non valida").to_string())?;
     Ok(v.as_array().map(|a| a.iter().filter_map(candidate).collect()).unwrap_or_default())
 }
 

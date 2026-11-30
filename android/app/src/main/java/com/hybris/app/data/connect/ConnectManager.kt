@@ -24,6 +24,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import com.hybris.app.i18n.tr
 
 /** Stato del player del PC con il momento in cui è arrivato (per far avanzare la barra). */
 data class RemoteState(val st: State, val at: Long) {
@@ -194,10 +195,10 @@ class ConnectManager(
     }
 
     private fun pairError(e: String) = when (e) {
-        "nopair" -> "Sul PC non c'è un PIN attivo: aprilo da Impostazioni › Connect"
-        "pin" -> "PIN sbagliato"
-        "full" -> "Il PC ha già 8 telefoni abbinati"
-        else -> "Il PC ha rifiutato ($e)"
+        "nopair" -> tr("Sul PC non c'è un PIN attivo: aprilo da Impostazioni › Connect")
+        "pin" -> tr("PIN sbagliato")
+        "full" -> tr("Il PC ha già 8 telefoni abbinati")
+        else -> tr("Il PC ha rifiutato ({0})", e)
     }
 
     fun unpair(pc: String) {
@@ -260,11 +261,11 @@ class ConnectManager(
     }
 
     private fun friendly(e: Exception): String = when {
-        e is javax.net.ssl.SSLException && e.message.orEmpty().contains("certificato") -> "Il PC ha un certificato diverso: riabbinalo"
-        e.cause is java.security.cert.CertificateException -> "Il PC ha un certificato diverso: riabbinalo"
-        e is ConnectSocket.Rejected -> e.message ?: "Rifiutato"
-        e is java.net.ConnectException || e is java.net.SocketTimeoutException -> "PC non raggiungibile"
-        else -> e.message ?: "Collegamento perso"
+        e is javax.net.ssl.SSLException && e.message.orEmpty().contains("certificato") -> tr("Il PC ha un certificato diverso: riabbinalo")
+        e.cause is java.security.cert.CertificateException -> tr("Il PC ha un certificato diverso: riabbinalo")
+        e is ConnectSocket.Rejected -> e.message ?: tr("Rifiutato")
+        e is java.net.ConnectException || e is java.net.SocketTimeoutException -> tr("PC non raggiungibile")
+        else -> e.message ?: tr("Collegamento perso")
     }
 
     /** Versione di Connect della sessione: 2 (anche i tuoi file) solo se il PC la annuncia. */
@@ -301,7 +302,7 @@ class ConnectManager(
             requestSync()
             while (true) {
                 val text = s.readText() ?: break
-                when (val m = ConnectProtocol.parse(text, v) ?: throw ConnectSocket.Rejected("messaggio non valido dal PC")) {
+                when (val m = ConnectProtocol.parse(text, v) ?: throw ConnectSocket.Rejected(tr("messaggio non valido dal PC"))) {
                     is ServerMsg.StateMsg -> _remote.value = RemoteState(m.st, SystemClock.elapsedRealtime())
                     is ServerMsg.Synced -> onSynced(p.pc, m)
                     is ServerMsg.Changed -> if (m.gen != store.pc(p.pc)?.gen) requestSync()
@@ -309,7 +310,7 @@ class ConnectManager(
                         Log.i(TAG, "Connect: il PC segnala ${m.e}")
                         if (m.e == "sync" || m.e == "limiti") {
                             inFlight = false
-                            _syncNote.value = "Sincronizzazione non riuscita (${m.e})"
+                            _syncNote.value = tr("Sincronizzazione non riuscita ({0})", m.e)
                         }
                     }
                     is ServerMsg.Handoff -> {
@@ -360,7 +361,7 @@ class ConnectManager(
                 lastSynced = if (changed) library.snapshot(v) else now
                 store.update(pc) { it.copy(bid = m.bid, gen = m.gen, lastSync = System.currentTimeMillis()) }
                 _paired.value = store.pcs()
-                _syncNote.value = if (changed) "Libreria aggiornata dal PC" else "Libreria allineata"
+                _syncNote.value = if (changed) tr("Libreria aggiornata dal PC") else tr("Libreria allineata")
                 resend = again
             } else {
                 // Cambiata nel frattempo: si rimanda con la base vecchia (il PC la tiene).
@@ -442,7 +443,7 @@ class ConnectManager(
         private const val TAG = "HybrisConnect"
         fun defaultDeviceName(): String {
             val n = listOf(Build.MANUFACTURER.orEmpty().replaceFirstChar { it.uppercase() }, Build.MODEL.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(" ")
-            return ConnectProtocol.clean(n, 60).ifBlank { "Telefono" }
+            return ConnectProtocol.clean(n, 60).ifBlank { tr("Telefono") }
         }
     }
 }

@@ -3,6 +3,7 @@ package com.hybris.app.data.cloud
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.json.Json
+import com.hybris.app.i18n.tr
 
 /**
  * Licenza del backup OneDrive: License API di Lemon Squeezy (come cloud/license.rs su Windows).
@@ -69,7 +70,7 @@ object License {
         }
         if (r.status == 429 || r.status >= 500) throw Fail(LicError.Service("HTTP ${r.status}"))
         return runCatching { json.decodeFromString(Answer.serializer(), r.body.toString(Charsets.UTF_8)) }
-            .getOrElse { throw Fail(LicError.Service("risposta non leggibile (HTTP ${r.status})")) }
+            .getOrElse { throw Fail(LicError.Service(tr("risposta non leggibile (HTTP {0})", r.status))) }
     }
 
     private fun matches(ids: CloudIds, m: Meta?): Boolean =
@@ -102,7 +103,7 @@ object License {
                 throw Fail(LicError.WrongProduct)
             }
             if (!usable(a)) throw Fail(LicError.Invalid("stato"))
-            if (id.isEmpty()) throw Fail(LicError.Service("istanza mancante"))
+            if (id.isEmpty()) throw Fail(LicError.Service(tr("istanza mancante")))
             id
         }
     }

@@ -15,6 +15,7 @@ use super::actions::Dialog;
 use super::{App, DialogState, spawn, with_app};
 use crate::diag;
 use crate::update::{self, Update};
+use crate::i18n::tr;
 
 const FIRST_CHECK: Duration = Duration::from_secs(5);
 const EVERY: Duration = Duration::from_secs(6 * 3600);
@@ -83,26 +84,26 @@ impl App {
     /// Titolo, testo, pulsante di conferma e annulla della finestra.
     pub(crate) fn update_dialog_parts(&self) -> (String, String, &'static str, &'static str) {
         let Some(u) = &self.upd.avail else {
-            return ("Hai già l'ultima versione".into(), format!("Hybris {}", crate::APP_VERSION), "", "Chiudi");
+            return (tr("Hai già l'ultima versione").into(), format!("Hybris {}", crate::APP_VERSION), "", tr("Chiudi"));
         };
-        let title = format!("Nuova versione: Hybris {}", u.version);
-        let mut body = format!("Ora hai la {}.", crate::APP_VERSION);
+        let title = tf!("Nuova versione: Hybris {}", u.version);
+        let mut body = tf!("Ora hai la {}.", crate::APP_VERSION);
         if u.important {
-            body.push_str(" È un aggiornamento importante.");
+            body.push_str(tr(" È un aggiornamento importante."));
         }
         if !u.notes.is_empty() {
             body.push_str("\n\n");
             body.push_str(&u.notes);
         }
         if u.exe.is_none() {
-            body.push_str("\n\nQuesta versione non si installa dall'app: si apre la pagina della release.");
+            body.push_str(tr("\n\nQuesta versione non si installa dall'app: si apre la pagina della release."));
         }
         let confirm = match (&self.upd.downloading, &u.exe) {
             (Some(_), _) => "",
-            (None, Some(_)) => "Installa e riavvia",
-            (None, None) => "Apri la pagina",
+            (None, Some(_)) => tr("Installa e riavvia"),
+            (None, None) => tr("Apri la pagina"),
         };
-        (title, body, confirm, if self.upd.downloading.is_some() { "Annulla" } else { "Più tardi" })
+        (title, body, confirm, if self.upd.downloading.is_some() { tr("Annulla") } else { tr("Più tardi") })
     }
 
     /// Stato del download nella finestra (avanzamento o errore).
@@ -111,7 +112,7 @@ impl App {
         match &self.upd.downloading {
             Some((pct, _)) => {
                 ds.set_busy(true);
-                ds.set_progress(format!("Scarico la nuova versione… {pct} %").into());
+                ds.set_progress(tf!("Scarico la nuova versione… {pct} %"; pct = pct).into());
             }
             None => {
                 ds.set_busy(false);
@@ -202,12 +203,12 @@ impl App {
     /// Apre le licenze (Hybris e componenti) nell'editor di testo di Windows.
     pub(crate) fn open_licenses(&mut self) {
         let path = std::env::temp_dir().join("Hybris - licenze.txt");
-        let text = format!("{THIRD_PARTY}\n\n{}\nLicenza di Hybris (GNU GPL v3)\n{}\n\n{LICENSE}", "=".repeat(72), "=".repeat(72));
+        let text = tf!("{THIRD_PARTY}\n\n{}\nLicenza di Hybris (GNU GPL v3)\n{}\n\n{LICENSE}", "=".repeat(72), "=".repeat(72); THIRD_PARTY = THIRD_PARTY, LICENSE = LICENSE);
         match std::fs::write(&path, text.replace('\n', "\r\n")) {
             Ok(()) => {
                 let _ = std::process::Command::new("notepad.exe").arg(&path).spawn();
             }
-            Err(e) => self.toast(format!("Non riesco ad aprire le licenze: {e}")),
+            Err(e) => self.toast(tf!("Non riesco ad aprire le licenze: {e}"; e = e)),
         }
     }
 }

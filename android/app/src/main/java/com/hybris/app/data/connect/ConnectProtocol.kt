@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import com.hybris.app.i18n.tr
 
 /**
  * Messaggi di Connect, uguali a proto.rs sul PC. Lettura rigida: campi sconosciuti, tipi
@@ -79,18 +80,18 @@ object ConnectProtocol {
         isSyncId(t.id, v) && cleanText(t.title, MAX_TEXT) && cleanText(t.artists, MAX_TEXT) && t.dur in 0..24 * 3600 && cleanUrl(t.thumb)
 
     fun checkSnapshot(s: Snapshot, v: Int = VERSION): String? {
-        if (s.tracks.size > MAX_TRACKS || s.favs.size > MAX_TRACKS || s.playlists.size > MAX_PLAYLISTS) return "troppi elementi"
+        if (s.tracks.size > MAX_TRACKS || s.favs.size > MAX_TRACKS || s.playlists.size > MAX_PLAYLISTS) return tr("troppi elementi")
         if (!s.tracks.all { checkTrack(it, v) }) return "brano"
         if (!s.favs.all { isSyncId(it, v) }) return "preferito"
         val uids = HashSet<String>()
         var total = 0
         for (p in s.playlists) {
-            if (!Hex.isHex(p.uid, 32) || !uids.add(p.uid)) return "uid playlist"
-            if (p.name.isBlank() || !cleanText(p.name, 200)) return "nome playlist"
-            if (p.src !in setOf("local", "youtube", "spotify") || !cleanUrl(p.url)) return "origine playlist"
-            if (p.upd !in 0..MAX_TIME_MS) return "data playlist"
+            if (!Hex.isHex(p.uid, 32) || !uids.add(p.uid)) return tr("uid playlist")
+            if (p.name.isBlank() || !cleanText(p.name, 200)) return tr("nome playlist")
+            if (p.src !in setOf("local", "youtube", "spotify") || !cleanUrl(p.url)) return tr("origine playlist")
+            if (p.upd !in 0..MAX_TIME_MS) return tr("data playlist")
             total += p.ids.size
-            if (p.ids.size > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.all { isSyncId(it, v) }) return "brani playlist"
+            if (p.ids.size > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.all { isSyncId(it, v) }) return tr("brani playlist")
         }
         return null
     }

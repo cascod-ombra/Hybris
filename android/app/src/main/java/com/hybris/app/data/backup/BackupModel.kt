@@ -1,6 +1,7 @@
 package com.hybris.app.data.backup
 
 import kotlinx.serialization.Serializable
+import com.hybris.app.i18n.tr
 
 /**
  * Backup della libreria: brani (senza i file scaricati), cuori, playlist, tag, ascolti e testi.
@@ -54,7 +55,7 @@ data class BPlaylist(
     /** Stessa playlist anche se creata su un altro telefono: stesso link d'origine, o se locale lo stesso nome. */
     val matchKey: String
         get() = sourceUrl?.takeIf { it.isNotBlank() }?.let { "url:${it.trim()}" }
-            ?: "name:${source}:${name.trim().lowercase()}"
+            ?: "name:$source:${name.trim().lowercase()}"
 }
 
 @Serializable
@@ -113,15 +114,15 @@ data class ImportPlan(
         fun n(count: Int, one: String, many: String) = "$count ${if (count == 1) one else many}"
         val added = appends.values.sumOf { it.size }
         val parts = buildList {
-            if (newPlaylists.isNotEmpty()) add(n(newPlaylists.size, "playlist nuova", "playlist nuove"))
-            if (added > 0) add(n(added, "brano aggiunto", "brani aggiunti") + " a " + n(appends.size, "playlist", "playlist"))
-            if (hearts.isNotEmpty()) add(n(hearts.size, "cuore", "cuori"))
-            if (tags.isNotEmpty()) add("${tags.size} tag")
-            if (plays.isNotEmpty()) add(n(plays.size, "ascolto", "ascolti"))
-            if (lyrics.isNotEmpty()) add(n(lyrics.size, "testo", "testi"))
-            if (follows.isNotEmpty()) add(n(follows.size, "artista seguito", "artisti seguiti"))
+            if (newPlaylists.isNotEmpty()) add(n(newPlaylists.size, tr("playlist nuova"), tr("playlist nuove")))
+            if (added > 0) add(n(added, tr("brano aggiunto"), tr("brani aggiunti")) + " a " + n(appends.size, "playlist", "playlist"))
+            if (hearts.isNotEmpty()) add(n(hearts.size, tr("cuore"), tr("cuori")))
+            if (tags.isNotEmpty()) add(tr("{0} tag", tags.size))
+            if (plays.isNotEmpty()) add(n(plays.size, tr("ascolto"), tr("ascolti")))
+            if (lyrics.isNotEmpty()) add(n(lyrics.size, tr("testo"), tr("testi")))
+            if (follows.isNotEmpty()) add(n(follows.size, tr("artista seguito"), tr("artisti seguiti")))
         }
-        return if (parts.isEmpty()) "nessuna novità" else parts.joinToString(", ")
+        return if (parts.isEmpty()) tr("nessuna novità") else parts.joinToString(", ")
     }
 }
 

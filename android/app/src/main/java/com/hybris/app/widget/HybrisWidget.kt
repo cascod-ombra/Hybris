@@ -51,6 +51,7 @@ import com.hybris.app.R
 import com.hybris.app.player.PlaybackStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.hybris.app.i18n.tr
 
 /**
  * Widget "In ascolto" della schermata home: copertina, titolo, artista e i tre tasti.
@@ -109,13 +110,13 @@ class HybrisWidget : GlanceAppWidget() {
                     modifier = GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp)
                 ) {
                     Text(
-                        text = track?.title?.ifBlank { null } ?: "Niente in riproduzione",
+                        text = track?.title?.ifBlank { null } ?: tr("Niente in riproduzione"),
                         maxLines = 1,
                         style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     )
                     Text(
                         text = when {
-                            track == null -> "Tocca per aprire Hybris"
+                            track == null -> tr("Tocca per aprire Hybris")
                             track.artist.isNotBlank() -> track.artist
                             else -> "Hybris"
                         },
@@ -126,14 +127,14 @@ class HybrisWidget : GlanceAppWidget() {
                 val live = track?.live == true
                 ControlButton(
                     icon = R.drawable.widget_previous,
-                    label = "Precedente",
+                    label = tr("Precedente"),
                     action = if (live && track?.hasPrevious == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PREVIOUS)) else null
                 )
                 Spacer(GlanceModifier.width(2.dp))
                 val playing = track?.isPlaying == true
                 ControlButton(
                     icon = if (playing) R.drawable.widget_pause else R.drawable.widget_play,
-                    label = if (playing) "Pausa" else "Riproduci",
+                    label = if (playing) tr("Pausa") else tr("Riproduci"),
                     large = true,
                     action = when {
                         track == null -> openApp // niente da riprendere: si sceglie un brano nell'app
@@ -144,7 +145,7 @@ class HybrisWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(2.dp))
                 ControlButton(
                     icon = R.drawable.widget_next,
-                    label = "Successivo",
+                    label = tr("Successivo"),
                     action = if (live && track?.hasNext == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_NEXT)) else null
                 )
             }

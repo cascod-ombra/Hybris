@@ -12,6 +12,7 @@ use super::BlockKind as K;
 use super::pages::Act;
 use super::{spawn, with_app, App, Net, Page};
 use crate::queue::Track;
+use crate::i18n::tr;
 
 const SEEDS: usize = 3;
 const MAX: usize = 20;
@@ -70,7 +71,7 @@ pub fn add_row(t: &Track, added: bool) -> B {
         cover: t.thumbnail.clone(),
         icon: if added { Ic::CheckCircle } else { Ic::AddCircle },
         favorite: added,
-        extra: if added { format!("Togli {}", t.title) } else { format!("Aggiungi {}", t.title) },
+        extra: if added { tf!("Togli {}", t.title) } else { tf!("Aggiungi {}", t.title) },
         // Copertina 48 come le righe di Android.
         value: 48.0,
         ..Default::default()
@@ -162,9 +163,9 @@ impl App {
         let rows: &[Track] = if short(query) {
             let s = a.suggest.as_deref().unwrap_or(&[]);
             if s.is_empty() {
-                blocks.push(note("Cerca un brano e tocca + per aggiungerlo."));
+                blocks.push(note(tr("Cerca un brano e tocca + per aggiungerlo.")));
             } else {
-                blocks.push(B { kind: K::Text, title: "Consigliati".into(), value: 17.0, ..Default::default() });
+                blocks.push(B { kind: K::Text, title: tr("Consigliati").into(), value: 17.0, ..Default::default() });
             }
             acts.push(Act::None);
             s
@@ -176,7 +177,7 @@ impl App {
                 blocks.push(note(e));
                 acts.push(Act::None);
             } else if a.results.is_empty() {
-                blocks.push(note("Nessun brano trovato."));
+                blocks.push(note(tr("Nessun brano trovato.")));
                 acts.push(Act::None);
             }
             &a.results
@@ -185,7 +186,7 @@ impl App {
             blocks.push(add_row(t, self.has_track(&a.uid, &t.id)));
             acts.push(Act::Add(Rc::new(t.clone())));
         }
-        format!("Aggiungi a \"{}\"", a.name)
+        tf!("Aggiungi a \"{}\"", a.name)
     }
 
     /// Testo cambiato nella finestra: si cerca dopo una pausa.
@@ -218,7 +219,7 @@ impl App {
                 Ok(list) => a.results = list,
                 Err(e) => {
                     crate::diag::log(format!("UI: ricerca per la playlist non riuscita: {e}"));
-                    a.error = Some("Ricerca non riuscita: controlla la connessione".into());
+                    a.error = Some(tr("Ricerca non riuscita: controlla la connessione").into());
                 }
             }
             app.show_dialog();

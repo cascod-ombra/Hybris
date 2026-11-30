@@ -20,6 +20,7 @@ import com.hybris.app.data.stats.StatsRepository
 import com.hybris.app.data.stats.StatsPeriod
 import com.hybris.app.data.stats.StatsSummary
 import com.hybris.app.data.stats.fixedLabel
+import com.hybris.app.i18n.tr
 
 /**
  * Immagine del Wrapped da condividere: PNG verticale 1080×1920 (formato delle storie) con i dati
@@ -54,10 +55,10 @@ internal fun wrappedImageData(s: StatsSummary): WrappedImageData {
         return WrappedImageData("", s.range.fixedLabel(), "", "", "", "", null, emptyList(), emptyList(), empty = true)
     }
     val title = when (s.range.period) {
-        StatsPeriod.WEEK -> "Wrapped della settimana"
-        StatsPeriod.MONTH -> "Wrapped del mese"
+        StatsPeriod.WEEK -> tr("Wrapped della settimana")
+        StatsPeriod.MONTH -> tr("Wrapped del mese")
         StatsPeriod.YEAR -> "Wrapped ${s.range.label}"
-        StatsPeriod.ALL -> "Il tuo Wrapped di sempre"
+        StatsPeriod.ALL -> tr("Il tuo Wrapped di sempre")
     }
     return WrappedImageData(
         title = title,
@@ -156,17 +157,17 @@ internal object WrappedImageRenderer {
         }
         c.drawText("Hybris", MARGIN + 112f + 20f, 170f, paint(56f, true))
         val foot = paint(28f, false, 153)
-        val footText = "Il mio Wrapped, fatto con Hybris"
+        val footText = tr("Il mio Wrapped, fatto con Hybris")
         c.drawText(footText, (w - foot.measureText(footText)) / 2f, h - 84f, foot)
 
         if (data.empty) {
             val mid = h / 2f
             val big = paint(72f, true)
-            val lines = wrapText(big, "Ancora niente da raccontare", inner, 3)
+            val lines = wrapText(big, tr("Ancora niente da raccontare"), inner, 3)
             if (data.period.isNotBlank()) c.drawText(fitText(paint(34f, true, 190), data.period, inner), MARGIN, mid - 110f, paint(34f, true, 190))
             lines.forEachIndexed { i, l -> c.drawText(l, MARGIN, mid + i * 88f, big) }
             val sub = paint(36f, false, 204)
-            c.drawText(fitText(sub, "Ascolta un po' di musica e torna qui.", inner), MARGIN, mid + lines.size * 88f + 20f, sub)
+            c.drawText(fitText(sub, tr("Ascolta un po' di musica e torna qui."), inner), MARGIN, mid + lines.size * 88f + 20f, sub)
             return bmp
         }
 
@@ -190,11 +191,11 @@ internal object WrappedImageRenderer {
         y += 40f
         c.drawText(minutesText, MARGIN - 4f, y + 120f, minutesP)
         y += 150f
-        c.drawText("di musica", MARGIN, y + 34f, paint(36f, false, 204))
+        c.drawText(tr("di musica"), MARGIN, y + 34f, paint(36f, false, 204))
         y += 50f
 
         val colW = inner / 3f
-        listOf(data.plays to "ascolti", data.tracks to "brani", data.artists to "artisti").forEachIndexed { i, (v, l) ->
+        listOf(data.plays to tr("ascolti"), data.tracks to tr("brani"), data.artists to tr("artisti")).forEachIndexed { i, (v, l) ->
             val x = MARGIN + colW * i
             val vp = paint(60f, true)
             c.drawText(fitText(vp, v, colW - 12f), x, y + 66f, vp)
@@ -231,8 +232,8 @@ internal object WrappedImageRenderer {
             }
             y += 28f
         }
-        list("I tuoi artisti top", data.artistRows, true)
-        list("Le tue canzoni top", data.trackRows, false)
+        list(tr("I tuoi artisti top"), data.artistRows, true)
+        list(tr("Le tue canzoni top"), data.trackRows, false)
         return bmp
     }
 

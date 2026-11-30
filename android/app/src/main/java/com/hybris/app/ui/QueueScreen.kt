@@ -50,6 +50,7 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /**
  * Coda: il brano in riproduzione e i prossimi, nell'ordine in cui suoneranno.
@@ -110,19 +111,19 @@ fun QueueScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Chiudi coda", tint = Color.White)
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi coda"), tint = Color.White)
             }
-            Text("Coda", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(tr("Coda"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             queue.current?.let { now ->
-                item(key = "now_title") { Header("In riproduzione") }
+                item(key = "now_title") { Header(tr("In riproduzione")) }
                 item(key = "now") {
                     QueueRow(now, coverFor(now), highlighted = true, trailing = {})
                 }
             }
             item(key = "next_title") {
-                Header(if (items.isEmpty()) "Nessun brano dopo questo" else "Prossimi · ${countLabel(items.size)}")
+                Header(if (items.isEmpty()) tr("Nessun brano dopo questo") else tr("Prossimi · {0}", countLabel(items.size)))
             }
             itemsIndexed(items, key = { _, e -> e.key }) { _, entry ->
                 val dragging = entry.key == draggingKey
@@ -148,7 +149,7 @@ fun QueueScreen(
                         .clickable(enabled = draggingKey == null) { onPlay(entry) },
                     trailing = {
                         IconButton(onClick = { onRemove(entry) }, enabled = draggingKey == null) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Togli dalla coda", tint = TextSecondary)
+                            Icon(Icons.Rounded.Close, contentDescription = tr("Togli dalla coda"), tint = TextSecondary)
                         }
                         Box(
                             Modifier
@@ -163,7 +164,7 @@ fun QueueScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.DragHandle, contentDescription = "Sposta", tint = Color.White)
+                            Icon(Icons.Rounded.DragHandle, contentDescription = tr("Sposta"), tint = Color.White)
                         }
                     }
                 )
@@ -200,7 +201,7 @@ private fun QueueRow(
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Text(
-                if (track.recommended) "${track.artist} · consigliato" else track.artist,
+                if (track.recommended) tr("{0} · consigliato", track.artist) else track.artist,
                 color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }

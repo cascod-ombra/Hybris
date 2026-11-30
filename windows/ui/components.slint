@@ -103,7 +103,7 @@ export component PlayPause inherits Rectangle {
     border-radius: root.size / 2;
     background: root.filled ? (ta.has-hover ? Theme.accent-light : Theme.accent) : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
-    accessible-label: root.playing ? "Pausa" : "Riproduci";
+    accessible-label: root.playing ? @tr("ui" => "Pausa") : @tr("ui" => "Riproduci");
     accessible-action-default => { root.clicked(); }
     if root.loading: Spinner {
         x: (root.size - self.width) / 2;
@@ -478,7 +478,7 @@ export component Field inherits Rectangle {
             alignment: center;
             IconBtn {
                 icon: Icons.close;
-                label: "Cancella";
+                label: @tr("ui" => "Cancella");
                 tint: root.light ? root.ink : Theme.text-secondary;
                 clicked => {
                     root.text = "";
@@ -589,6 +589,58 @@ export component CategoryRow inherits Rectangle {
                 commands: Icons.chevron-right;
                 fill: Theme.text-secondary;
             }
+        }
+    }
+}
+
+// Testo su una riga che, se non ci sta, scorre dopo una pausa così si legge tutto
+// (come il basicMarquee di Android). Se ci sta, o se `active` è falso, è un Text
+// normale con i puntini: non legge animation-tick() e quindi non chiede fotogrammi.
+export component ScrollText {
+    in property <string> text;
+    in property <color> color;
+    in property <length> font-size;
+    in property <int> font-weight: 400;
+    in property <length> letter-spacing: 0px;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    // Falso nelle righe delle liste finché il mouse non ci passa sopra.
+    in property <bool> active: true;
+    // Velocità in px al secondo e pause (ms) prima di partire e alla fine.
+    property <float> speed: 30;
+    property <float> lead-ms: 1500;
+    property <float> rest-ms: 2000;
+    property <length> over: t.preferred-width - root.width;
+    property <bool> runs: root.active && root.over > 1px;
+    property <duration> start;
+    property <float> travel-ms: root.over / 1px / root.speed * 1000;
+    property <float> elapsed: Math.mod((animation-tick() - root.start) / 1ms, root.lead-ms + root.travel-ms + root.rest-ms);
+    property <length> offset: Math.clamp(root.elapsed - root.lead-ms, 0, root.travel-ms) * root.speed / 1000 * 1px;
+    changed text => { root.start = animation-tick(); }
+    changed runs => { root.start = animation-tick(); }
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    min-height: t.preferred-height;
+    preferred-height: t.preferred-height;
+    max-height: t.preferred-height;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Rectangle {
+        clip: true;
+        t := Text {
+            x: root.runs ? -root.offset : 0px;
+            y: 0px;
+            width: root.runs ? self.preferred-width : root.width;
+            height: root.height;
+            text: root.text;
+            color: root.color;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            letter-spacing: root.letter-spacing;
+            horizontal-alignment: root.runs ? left : root.horizontal-alignment;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: none;
         }
     }
 }

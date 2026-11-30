@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use crate::i18n::tr;
 
 pub const FORMAT: &str = "hybris-backup";
 pub const OLD_FORMAT: &str = "hybris-sync";
@@ -165,12 +166,12 @@ pub struct BLyrics {
 
 /// Legge un file di backup; l'errore è già la frase da mostrare.
 pub fn parse(text: &str) -> Result<BackupSnapshot, String> {
-    let s: BackupSnapshot = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| "Il file non è un backup di Hybris.".to_string())?;
+    let s: BackupSnapshot = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| tr("Il file non è un backup di Hybris.").to_string())?;
     if s.format != FORMAT && s.format != OLD_FORMAT {
-        return Err("Il file non è un backup di Hybris.".into());
+        return Err(tr("Il file non è un backup di Hybris.").into());
     }
     if s.version > VERSION {
-        return Err("Backup fatto con una versione più nuova di Hybris: aggiorna l'app.".into());
+        return Err(tr("Backup fatto con una versione più nuova di Hybris: aggiorna l'app.").into());
     }
     Ok(s)
 }
@@ -209,10 +210,10 @@ impl ImportPlan {
         let added: usize = self.appends.iter().map(|(_, v)| v.len()).sum();
         let mut parts = Vec::new();
         if !self.new_playlists.is_empty() {
-            parts.push(n(self.new_playlists.len(), "playlist nuova", "playlist nuove"));
+            parts.push(n(self.new_playlists.len(), tr("playlist nuova"), tr("playlist nuove")));
         }
         if added > 0 {
-            parts.push(format!("{} a {}", n(added, "brano aggiunto", "brani aggiunti"), n(self.appends.len(), "playlist", "playlist")));
+            parts.push(format!("{} a {}", n(added, tr("brano aggiunto"), tr("brani aggiunti")), n(self.appends.len(), "playlist", "playlist")));
         }
         if !self.hearts.is_empty() {
             parts.push(n(self.hearts.len(), "cuore", "cuori"));
@@ -227,9 +228,9 @@ impl ImportPlan {
             parts.push(n(self.lyrics.len(), "testo", "testi"));
         }
         if !self.follows.is_empty() {
-            parts.push(n(self.follows.len(), "artista seguito", "artisti seguiti"));
+            parts.push(n(self.follows.len(), tr("artista seguito"), tr("artisti seguiti")));
         }
-        if parts.is_empty() { "nessuna novità".into() } else { parts.join(", ") }
+        if parts.is_empty() { tr("nessuna novità").into() } else { parts.join(", ") }
     }
 }
 

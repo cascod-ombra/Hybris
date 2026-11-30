@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.hybris.app.i18n.tr
 
 @OptIn(UnstableApi::class)
 class MusicPlaybackService : MediaLibraryService() {
@@ -668,7 +669,7 @@ class MusicPlaybackService : MediaLibraryService() {
 
         // File personale spostato o cancellato: niente rete da riprovare, si passa al successivo.
         if (mediaId != null && com.hybris.app.data.personal.PersonalFiles.isPersonal(mediaId)) {
-            PlaybackEventBus.emit("\"$title\" non si apre più: il file è stato spostato o cancellato.")
+            PlaybackEventBus.emit(tr("\"{0}\" non si apre più: il file è stato spostato o cancellato.", title))
             if (player.hasNextMediaItem()) {
                 player.seekToNextMediaItem()
                 player.prepare()
@@ -704,7 +705,7 @@ class MusicPlaybackService : MediaLibraryService() {
             player.playWhenReady = false
             resumeWhenOnline = true
             waitForNetwork()
-            PlaybackEventBus.emit("Connessione persa: riprendo \"$title\" appena torna la rete.")
+            PlaybackEventBus.emit(tr("Connessione persa: riprendo \"{0}\" appena torna la rete.", title))
             return
         }
 
@@ -736,7 +737,7 @@ class MusicPlaybackService : MediaLibraryService() {
         }
 
         consecutiveErrors++
-        PlaybackEventBus.emit("Impossibile riprodurre \"$title\": ${error.cause?.message ?: error.errorCodeName}")
+        PlaybackEventBus.emit(tr("Impossibile riprodurre \"{0}\": {1}", title, error.cause?.message ?: error.errorCodeName))
 
         // Evita di scorrere tutta la coda se ogni brano fallisce (es. YouTube cambia formato).
         if (consecutiveErrors >= MAX_CONSECUTIVE_ERRORS) {
@@ -882,18 +883,18 @@ class MusicPlaybackService : MediaLibraryService() {
 
         override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
             if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
-                stopWatchingInterruption(if (playWhenReady) null else "pausa ($reason)")
+                stopWatchingInterruption(if (playWhenReady) null else tr("pausa ({0})", reason))
             } else {
                 watchInterruption()
             }
             val why = when (reason) {
                 Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST -> "comando"
-                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> "FOCUS AUDIO PERSO (altra app)"
-                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> "cuffie scollegate"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS -> tr("FOCUS AUDIO PERSO (altra app)")
+                Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY -> tr("cuffie scollegate")
                 Player.PLAY_WHEN_READY_CHANGE_REASON_REMOTE -> "remoto"
-                Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> "fine brano"
-                Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> "sospeso troppo a lungo"
-                else -> "motivo $reason"
+                Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM -> tr("fine brano")
+                Player.PLAY_WHEN_READY_CHANGE_REASON_SUPPRESSED_TOO_LONG -> tr("sospeso troppo a lungo")
+                else -> tr("motivo {0}", reason)
             }
             PlaybackDiagnostics.log("playWhenReady=$playWhenReady ($why) pos=${player.currentPosition}")
         }
@@ -901,9 +902,9 @@ class MusicPlaybackService : MediaLibraryService() {
         override fun onPlaybackSuppressionReasonChanged(eventTime: AnalyticsListener.EventTime, playbackSuppressionReason: Int) {
             val why = when (playbackSuppressionReason) {
                 Player.PLAYBACK_SUPPRESSION_REASON_NONE -> "nessuna"
-                Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS -> "focus audio temporaneo (notifica/chiamata)"
-                Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT -> "uscita audio non adatta"
-                else -> "motivo $playbackSuppressionReason"
+                Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS -> tr("focus audio temporaneo (notifica/chiamata)")
+                Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT -> tr("uscita audio non adatta")
+                else -> tr("motivo {0}", playbackSuppressionReason)
             }
             PlaybackDiagnostics.log("sospensione: $why")
         }

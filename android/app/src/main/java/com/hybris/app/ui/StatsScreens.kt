@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
 import android.content.Intent
@@ -98,32 +99,34 @@ import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import java.time.format.TextStyle
 import java.util.Locale
+import com.hybris.app.i18n.tr
+import com.hybris.app.i18n.I18n
 
-private val IT = Locale.ITALIAN
+private val IT: Locale get() = I18n.locale
 
 internal fun num(n: Int): String = String.format(IT, "%,d", n)
 
 /** "95 min", "3 h 10 min", "1.204 h". */
 internal fun minutesLabel(minutes: Int): String = when {
     minutes < 120 -> "${num(minutes)} min"
-    minutes < 6000 -> "${minutes / 60} h ${minutes % 60} min"
+    minutes < 6000 -> tr("{0} h {1} min", minutes / 60, minutes % 60)
     else -> "${num(minutes / 60)} h"
 }
 
 private fun comparisonLabel(s: StatsSummary): String? {
     val prev = s.previousMinutes ?: return null
     val what = when (s.range.period) {
-        StatsPeriod.WEEK -> "alla settimana prima"
-        StatsPeriod.MONTH -> "al mese prima"
-        StatsPeriod.YEAR -> "all'anno prima"
+        StatsPeriod.WEEK -> tr("alla settimana prima")
+        StatsPeriod.MONTH -> tr("al mese prima")
+        StatsPeriod.YEAR -> tr("all'anno prima")
         StatsPeriod.ALL -> return null
     }
-    if (prev == 0) return if (s.minutes > 0) "Prima non avevi ascolti: si parte!" else null
+    if (prev == 0) return if (s.minutes > 0) tr("Prima non avevi ascolti: si parte!") else null
     val pct = ((s.minutes - prev) * 100.0 / prev).toInt()
     return when {
-        pct > 0 -> "+$pct% rispetto $what"
-        pct < 0 -> "$pct% rispetto $what"
-        else -> "Come $what"
+        pct > 0 -> tr("+{0}% rispetto {1}", pct, what)
+        pct < 0 -> tr("{0}% rispetto {1}", pct, what)
+        else -> tr("Come {0}", what)
     }
 }
 
@@ -131,17 +134,17 @@ private fun comparisonLabel(s: StatsSummary): String? {
 private fun comparisonShort(s: StatsSummary): Pair<String, Int>? {
     val prev = s.previousMinutes ?: return null
     val what = when (s.range.period) {
-        StatsPeriod.WEEK -> "sett. prima"
-        StatsPeriod.MONTH -> "mese prima"
-        StatsPeriod.YEAR -> "anno prima"
+        StatsPeriod.WEEK -> tr("sett. prima")
+        StatsPeriod.MONTH -> tr("mese prima")
+        StatsPeriod.YEAR -> tr("anno prima")
         StatsPeriod.ALL -> return null
     }
-    if (prev == 0) return if (s.minutes > 0) "prima: nessun ascolto" to 0 else null
+    if (prev == 0) return if (s.minutes > 0) tr("prima: nessun ascolto") to 0 else null
     val pct = ((s.minutes - prev) * 100.0 / prev).toInt()
     return when {
-        pct > 0 -> "+$pct% vs $what" to 1
-        pct < 0 -> "$pct% vs $what" to -1
-        else -> "come $what" to 0
+        pct > 0 -> tr("+{0}% vs {1}", pct, what) to 1
+        pct < 0 -> tr("{0}% vs {1}", pct, what) to -1
+        else -> tr("come {0}", what) to 0
     }
 }
 
@@ -164,9 +167,9 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = nav.back) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Indietro", tint = Color.White)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White)
                 }
-                Text("Le tue statistiche", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Le tue statistiche"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             }
         }
         item {
@@ -188,7 +191,7 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (period != StatsPeriod.ALL) {
                     IconButton(onClick = { offset-- }) {
-                        Icon(Icons.Outlined.KeyboardArrowLeft, "Periodo precedente", tint = Color.White)
+                        Icon(Icons.Outlined.KeyboardArrowLeft, tr("Periodo precedente"), tint = Color.White)
                     }
                 }
                 Text(
@@ -199,7 +202,7 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                 if (period != StatsPeriod.ALL) {
                     IconButton(onClick = { offset++ }, enabled = offset < 0) {
                         Icon(
-                            Icons.Outlined.KeyboardArrowRight, "Periodo successivo",
+                            Icons.Outlined.KeyboardArrowRight, tr("Periodo successivo"),
                             tint = if (offset < 0) Color.White else ElevatedSurface
                         )
                     }
@@ -215,11 +218,10 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
             }
             s.isEmpty -> item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Nessun ascolto in questo periodo", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(tr("Nessun ascolto in questo periodo"), color = Color.White, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Come su Spotify conta un brano ascoltato per almeno 30 secondi. " +
-                            "I dati restano solo sul telefono.",
+                        tr("Come su Spotify conta un brano ascoltato per almeno 30 secondi. I dati restano solo sul telefono."),
                         color = TextSecondary, fontSize = 13.sp, textAlign = TextAlign.Center
                     )
                 }
@@ -230,7 +232,7 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                 item { ListeningChart(s) }
                 item { HourChart(s) }
                 if (s.topTracks.isNotEmpty()) {
-                    item { SectionTitle("Brani più ascoltati") }
+                    item { SectionTitle(tr("Brani più ascoltati")) }
                     itemsIndexed(s.topTracks, key = { _, t -> "t" + t.trackId }) { index, row ->
                         TopTrackLine(index + 1, row) {
                             viewModel.playTracks(viewModel.topTracksOf(s), index, viewModel.wrappedPlaylistName(s))
@@ -247,18 +249,18 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                             ) {
                                 Icon(Icons.Filled.PlayArrow, null)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Riproduci", fontWeight = FontWeight.Bold)
+                                Text(tr("Riproduci"), fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(onClick = { viewModel.saveWrapped(s) }) {
                                 Icon(Icons.Outlined.LibraryAdd, null, tint = Color.White)
                                 Spacer(Modifier.width(6.dp))
-                                Text("Salva playlist", color = Color.White)
+                                Text(tr("Salva playlist"), color = Color.White)
                             }
                         }
                     }
                 }
                 if (s.topArtists.isNotEmpty()) {
-                    item { SectionTitle("Artisti più ascoltati") }
+                    item { SectionTitle(tr("Artisti più ascoltati")) }
                     itemsIndexed(s.topArtists, key = { _, a -> "a" + a.name }) { index, row ->
                         TopArtistLine(index + 1, row)
                     }
@@ -276,22 +278,22 @@ private fun KpiGrid(s: StatsSummary) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cmp = comparisonShort(s)
             Kpi(
-                "Tempo di ascolto", minutesLabel(s.minutes), cmp?.first, Modifier.weight(1f),
+                tr("Tempo di ascolto"), minutesLabel(s.minutes), cmp?.first, Modifier.weight(1f),
                 noteColor = if ((cmp?.second ?: 1) < 0) TextSecondary else Accent
             )
-            Kpi("Ascolti", num(s.plays), "brani da 30 s in su", Modifier.weight(1f))
+            Kpi(tr("Ascolti"), num(s.plays), tr("brani da 30 s in su"), Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Kpi("Brani diversi", num(s.distinctTracks), null, Modifier.weight(1f))
+            Kpi(tr("Brani diversi"), num(s.distinctTracks), null, Modifier.weight(1f))
             val newNote = when {
-                s.newArtists == 1 -> "1 nuovo"
-                s.newArtists > 1 -> "${num(s.newArtists)} nuovi"
+                s.newArtists == 1 -> tr("1 nuovo")
+                s.newArtists > 1 -> tr("{0} nuovi", num(s.newArtists))
                 else -> null
             }
-            Kpi("Artisti", num(s.distinctArtists), newNote, Modifier.weight(1f))
+            Kpi(tr("Artisti"), num(s.distinctArtists), newNote, Modifier.weight(1f))
         }
         if (s.bestStreakDays > 1) {
-            Kpi("Serie migliore", "${s.bestStreakDays} giorni di fila", "almeno un minuto al giorno", Modifier.fillMaxWidth())
+            Kpi(tr("Serie migliore"), tr("{0} giorni di fila", s.bestStreakDays), tr("almeno un minuto al giorno"), Modifier.fillMaxWidth())
         }
     }
 }
@@ -310,10 +312,10 @@ private fun Kpi(label: String, value: String, note: String?, modifier: Modifier,
 @Composable
 private fun WrappedCta(s: StatsSummary, onClick: () -> Unit) {
     val title = when (s.range.period) {
-        StatsPeriod.WEEK -> "Wrapped della settimana"
-        StatsPeriod.MONTH -> "Wrapped del mese"
+        StatsPeriod.WEEK -> tr("Wrapped della settimana")
+        StatsPeriod.MONTH -> tr("Wrapped del mese")
         StatsPeriod.YEAR -> "Wrapped ${s.range.label}"
-        StatsPeriod.ALL -> "Il tuo Wrapped di sempre"
+        StatsPeriod.ALL -> tr("Il tuo Wrapped di sempre")
     }
     Row(
         Modifier
@@ -329,7 +331,7 @@ private fun WrappedCta(s: StatsSummary, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = CtaInk, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text("Guarda la storia dei tuoi ascolti", color = CtaInk.copy(alpha = 0.75f), fontSize = 13.sp)
+            Text(tr("Guarda la storia dei tuoi ascolti"), color = CtaInk.copy(alpha = 0.75f), fontSize = 13.sp)
         }
         Icon(Icons.Outlined.KeyboardArrowRight, null, tint = CtaInk)
     }
@@ -352,18 +354,18 @@ private fun ListeningChart(s: StatsSummary) {
         }
     }
     if (bars.isEmpty()) return
-    SectionTitle("Minuti di ascolto")
+    SectionTitle(tr("Minuti di ascolto"))
     BarChart(bars, highlight = bars.indices.maxByOrNull { bars[it].second })
 }
 
 @Composable
 private fun HourChart(s: StatsSummary) {
     val (type, line) = StatsRepository.listenerType(s.peakHour)
-    SectionTitle("Quando ascolti")
+    SectionTitle(tr("Quando ascolti"))
     Text(
         buildString {
             append(type)
-            s.peakHour?.let { append(" · picco alle ${it}:00") }
+            s.peakHour?.let { append(tr(" · picco alle {0}:00", it)) }
         },
         color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp,
         modifier = Modifier.padding(horizontal = 16.dp)
@@ -414,8 +416,8 @@ private fun TopTrackLine(rank: Int, row: TopTrackRow, onClick: () -> Unit) {
         CoverImage(row.thumbUrl, Modifier.size(48.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(row.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(row.title, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(row.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
         Text("${row.plays}×", color = TextSecondary, fontSize = 13.sp)
     }
@@ -431,9 +433,9 @@ private fun TopArtistLine(rank: Int, row: TopArtistRow) {
         CoverImage(row.thumbUrl, Modifier.size(48.dp).clip(CircleShape), cornerRadius = 24.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(row.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(row.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(
-                "${minutesLabel((row.listenedMs / 60_000L).toInt())} · ${row.tracks} brani",
+                tr("{0} · {1} brani", minutesLabel((row.listenedMs / 60_000L).toInt()), row.tracks),
                 color = TextSecondary, fontSize = 13.sp
             )
         }
@@ -462,14 +464,14 @@ fun WrappedBanners(viewModel: MainViewModel) {
     }
     yearly?.let { y ->
         WrappedBannerCard(
-            "Il tuo Wrapped ${y.range.label}",
-            "${minutesLabel(y.minutes)} di musica nel ${y.range.label}",
+            tr("Il tuo Wrapped {0}", y.range.label),
+            tr("{0} di musica nel {1}", minutesLabel(y.minutes), y.range.label),
             listOf(Color(0xFFFF4632), Color(0xFFFFC864))
         ) { open = y }
     }
     weekly?.let { w ->
         WrappedBannerCard(
-            if (w.range.offset == 0) "La tua settimana finora" else "Il tuo Wrapped settimanale",
+            if (w.range.offset == 0) tr("La tua settimana finora") else tr("Il tuo Wrapped settimanale"),
             "${w.range.label} · ${minutesLabel(w.minutes)}",
             CtaColors,
             ink = CtaInk
@@ -517,19 +519,19 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
         val f = pendingImage
         if (uri != null && f != null) scope.launch {
             val ok = runCatching { WrappedShare.saveTo(context, f, uri) }.isSuccess
-            Toast.makeText(context, if (ok) "Immagine salvata" else "Immagine non salvata, riprova", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, if (ok) tr("Immagine salvata") else tr("Immagine non salvata, riprova"), Toast.LENGTH_SHORT).show()
         }
     }
     // Disegna l'immagine (scarica le copertine) e poi la condivide o la salva.
     fun withImage(then: (java.io.File) -> Unit) {
         if (imageBusy) return
         imageBusy = true
-        Toast.makeText(context, "Preparo l'immagine…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, tr("Preparo l'immagine…"), Toast.LENGTH_SHORT).show()
         scope.launch {
             try {
                 then(WrappedShare.createFile(context, s))
             } catch (e: Exception) {
-                Toast.makeText(context, "Immagine non creata, riprova", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, tr("Immagine non creata, riprova"), Toast.LENGTH_SHORT).show()
             } finally {
                 imageBusy = false
             }
@@ -608,11 +610,11 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                 }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Hybris Wrapped · ${s.range.label}",
+                        tr("Hybris Wrapped · {0}", s.range.label),
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Chiudi", tint = Color.White) }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, tr("Chiudi"), tint = Color.White) }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                     card.content()
@@ -625,28 +627,28 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                         Button(
                             onClick = { viewModel.playWrapped(s); onDismiss() },
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                        ) { Text("Riproduci", fontWeight = FontWeight.Bold) }
-                        OutlinedButton(onClick = { viewModel.saveWrapped(s) }) { Text("Salva", color = Color.White) }
+                        ) { Text(tr("Riproduci"), fontWeight = FontWeight.Bold) }
+                        OutlinedButton(onClick = { viewModel.saveWrapped(s) }) { Text(tr("Salva"), color = Color.White) }
                         Box {
                             OutlinedButton(onClick = { shareMenu = true }) {
-                                Icon(Icons.Outlined.Share, "Condividi", tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Outlined.Share, tr("Condividi"), tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                             DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
-                                DropdownMenuItem(text = { Text("Condividi come immagine") }, onClick = {
+                                DropdownMenuItem(text = { Text(tr("Condividi come immagine")) }, onClick = {
                                     shareMenu = false
                                     withImage { WrappedShare.share(context, it) }
                                 })
-                                DropdownMenuItem(text = { Text("Salva l'immagine") }, onClick = {
+                                DropdownMenuItem(text = { Text(tr("Salva l'immagine")) }, onClick = {
                                     shareMenu = false
                                     withImage { pendingImage = it; saveImage.launch("hybris-wrapped.png") }
                                 })
-                                DropdownMenuItem(text = { Text("Condividi come testo") }, onClick = {
+                                DropdownMenuItem(text = { Text(tr("Condividi come testo")) }, onClick = {
                                     shareMenu = false
                                     val send = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(Intent.EXTRA_TEXT, shareText(s))
                                     }
-                                    context.startActivity(Intent.createChooser(send, "Condividi il tuo Wrapped"))
+                                    context.startActivity(Intent.createChooser(send, tr("Condividi il tuo Wrapped")))
                                 })
                             }
                         }
@@ -669,24 +671,24 @@ private val DARK = listOf(Color(0xFF000000), Color(0xFF282828))
 private fun buildCards(s: StatsSummary): List<WrappedCard> {
     if (s.isEmpty) {
         return listOf(WrappedCard(DARK) {
-            BigText("Ancora niente da raccontare", "Ascolta qualche brano: il Wrapped si crea dai tuoi ascolti, solo sul telefono.")
+            BigText(tr("Ancora niente da raccontare"), tr("Ascolta qualche brano: il Wrapped si crea dai tuoi ascolti, solo sul telefono."))
         })
     }
     val cards = ArrayList<WrappedCard>()
     val periodWord = when (s.range.period) {
-        StatsPeriod.WEEK -> "questa settimana"
-        StatsPeriod.MONTH -> "questo mese"
+        StatsPeriod.WEEK -> tr("questa settimana")
+        StatsPeriod.MONTH -> tr("questo mese")
         StatsPeriod.YEAR -> "quest'anno"
-        StatsPeriod.ALL -> "finora"
+        StatsPeriod.ALL -> tr("finora")
     }
     cards += WrappedCard(PURPLE) {
-        BigText("Il tuo Wrapped", "${s.range.label}. Ecco com'è andata, tocca per andare avanti.")
+        BigText(tr("Il tuo Wrapped"), tr("{0}. Ecco com'è andata, tocca per andare avanti.", s.range.label))
     }
     cards += WrappedCard(THEMED) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Hai ascoltato", color = Color.White, fontSize = 20.sp)
+            Text(tr("Hai ascoltato"), color = Color.White, fontSize = 20.sp)
             Text(num(s.minutes), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Black)
-            Text("minuti di musica $periodWord", color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
+            Text(tr("minuti di musica {0}", periodWord), color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
             comparisonLabel(s)?.let {
                 Spacer(Modifier.height(16.dp))
                 Text(it, color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp, textAlign = TextAlign.Center)
@@ -696,13 +698,13 @@ private fun buildCards(s: StatsSummary): List<WrappedCard> {
     s.topArtists.firstOrNull()?.let { a ->
         cards += WrappedCard(PINK) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Il tuo artista n. 1", color = Color.White, fontSize = 20.sp)
+                Text(tr("Il tuo artista n. 1"), color = Color.White, fontSize = 20.sp)
                 Spacer(Modifier.height(16.dp))
                 CoverImage(a.thumbUrl, Modifier.size(180.dp).clip(CircleShape), cornerRadius = 90.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(a.name, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
                 Text(
-                    "${minutesLabel((a.listenedMs / 60_000L).toInt())} · ${a.plays} ascolti",
+                    tr("{0} · {1} ascolti", minutesLabel((a.listenedMs / 60_000L).toInt()), a.plays),
                     color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp
                 )
             }
@@ -710,43 +712,43 @@ private fun buildCards(s: StatsSummary): List<WrappedCard> {
     }
     if (s.topArtists.size >= 3) {
         cards += WrappedCard(ORANGE) {
-            RankList("I tuoi artisti top", s.topArtists.take(5).map { Triple(it.thumbUrl, it.name, minutesLabel((it.listenedMs / 60_000L).toInt())) }, round = true)
+            RankList(tr("I tuoi artisti top"), s.topArtists.take(5).map { Triple(it.thumbUrl, it.name, minutesLabel((it.listenedMs / 60_000L).toInt())) }, round = true)
         }
     }
     s.topTracks.firstOrNull()?.let { t ->
         cards += WrappedCard(BLUE) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("La tua canzone", color = Color.White, fontSize = 20.sp)
+                Text(tr("La tua canzone"), color = Color.White, fontSize = 20.sp)
                 Spacer(Modifier.height(16.dp))
                 CoverImage(t.thumbUrl, Modifier.size(200.dp), cornerRadius = 22.dp)
                 Spacer(Modifier.height(16.dp))
                 Text(t.title, color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(t.artist, color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(8.dp))
-                Text("L'hai ascoltata ${t.plays} volte", color = Color.White, fontSize = 15.sp)
+                Text(tr("L'hai ascoltata {0} volte", t.plays), color = Color.White, fontSize = 15.sp)
             }
         }
     }
     if (s.topTracks.size >= 3) {
         cards += WrappedCard(PURPLE) {
-            RankList("Le tue canzoni top", s.topTracks.take(5).map { Triple(it.thumbUrl, it.title, it.artist) }, round = false)
+            RankList(tr("Le tue canzoni top"), s.topTracks.take(5).map { Triple(it.thumbUrl, it.title, it.artist) }, round = false)
         }
     }
     cards += WrappedCard(DARK) {
         val (type, line) = StatsRepository.listenerType(s.peakHour)
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Che ascoltatore sei?", color = Color.White, fontSize = 20.sp)
+            Text(tr("Che ascoltatore sei?"), color = Color.White, fontSize = 20.sp)
             Spacer(Modifier.height(12.dp))
             Text(type, color = Accent, fontSize = 44.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
             Text(line, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center)
             s.peakHour?.let {
                 Spacer(Modifier.height(12.dp))
-                Text("Il tuo picco: alle $it:00", color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
+                Text(tr("Il tuo picco: alle {0}:00", it), color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp)
             }
             s.busiestDay?.let { d ->
                 val day = d.date.dayOfWeek.getDisplayName(TextStyle.FULL, IT)
                 Text(
-                    "Il giorno più intenso: $day ${d.date.dayOfMonth} (${minutesLabel(d.minutes)})",
+                    tr("Il giorno più intenso: {0} {1} ({2})", day, d.date.dayOfMonth, minutesLabel(d.minutes)),
                     color = Color.White.copy(alpha = 0.8f), fontSize = 15.sp, textAlign = TextAlign.Center
                 )
             }
@@ -754,12 +756,12 @@ private fun buildCards(s: StatsSummary): List<WrappedCard> {
     }
     cards += WrappedCard(THEMED) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Esploratore", color = Color.White, fontSize = 20.sp)
+            Text(tr("Esploratore"), color = Color.White, fontSize = 20.sp)
             Spacer(Modifier.height(12.dp))
-            StatLine(num(s.distinctTracks), "brani diversi")
-            StatLine(num(s.distinctArtists), "artisti")
-            if (s.newArtists > 0) StatLine(num(s.newArtists), "artisti scoperti per la prima volta")
-            if (s.bestStreakDays > 1) StatLine("${s.bestStreakDays}", "giorni di fila con la musica")
+            StatLine(num(s.distinctTracks), tr("brani diversi"))
+            StatLine(num(s.distinctArtists), tr("artisti"))
+            if (s.newArtists > 0) StatLine(num(s.newArtists), tr("artisti scoperti per la prima volta"))
+            if (s.bestStreakDays > 1) StatLine("${s.bestStreakDays}", tr("giorni di fila con la musica"))
         }
     }
     cards += WrappedCard(PINK) { SummaryCard(s) }
@@ -809,18 +811,18 @@ private fun SummaryCard(s: StatsSummary) {
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Color.Black.copy(alpha = 0.35f)).padding(16.dp)
     ) {
-        Text("Il tuo Wrapped", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
+        Text(tr("Il tuo Wrapped"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Black)
         Spacer(Modifier.height(12.dp))
         Row {
             Column(Modifier.weight(1f)) {
-                Text("Artisti top", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                Text(tr("Artisti top"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 s.topArtists.take(5).forEachIndexed { i, a ->
                     Text("${i + 1} ${a.name}", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
-                Text("Canzoni top", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                Text(tr("Canzoni top"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 s.topTracks.take(5).forEachIndexed { i, t ->
                     Text("${i + 1} ${t.title}", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -829,11 +831,11 @@ private fun SummaryCard(s: StatsSummary) {
         Spacer(Modifier.height(12.dp))
         Row {
             Column(Modifier.weight(1f)) {
-                Text("Minuti", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                Text(tr("Minuti"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 Text(num(s.minutes), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black)
             }
             Column(Modifier.weight(1f)) {
-                Text("Ascoltatore", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
+                Text(tr("Ascoltatore"), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
                 Text(StatsRepository.listenerType(s.peakHour).first, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Black)
             }
         }
@@ -841,14 +843,14 @@ private fun SummaryCard(s: StatsSummary) {
 }
 
 private fun shareText(s: StatsSummary): String = buildString {
-    append("Il mio Hybris Wrapped · ${s.range.fixedLabel()}\n")
-    append("${num(s.minutes)} minuti di musica\n")
+    append(tr("Il mio Hybris Wrapped · {0}\n", s.range.fixedLabel()))
+    append(tr("{0} minuti di musica\n", num(s.minutes)))
     if (s.topArtists.isNotEmpty()) {
-        append("\nArtisti top:\n")
+        append(tr("\nArtisti top:\n"))
         s.topArtists.take(5).forEachIndexed { i, a -> append("${i + 1}. ${a.name}\n") }
     }
     if (s.topTracks.isNotEmpty()) {
-        append("\nCanzoni top:\n")
+        append(tr("\nCanzoni top:\n"))
         s.topTracks.take(5).forEachIndexed { i, t -> append("${i + 1}. ${t.title} – ${t.artist}\n") }
     }
     append("\nAscoltatore: ${StatsRepository.listenerType(s.peakHour).first}")

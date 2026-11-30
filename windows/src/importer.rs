@@ -13,6 +13,7 @@ use crate::innertube::{InnerTube, ItError};
 use crate::library::SkippedRow;
 use crate::queue::Track;
 use crate::ytmusic::{YtError, YtMusic};
+use crate::i18n::tr;
 
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
 const SPOTIFY_PAGE: usize = 100;
@@ -169,32 +170,32 @@ pub fn import(it: &InnerTube, url: &str, cancel: &AtomicBool, mut progress: impl
     } else if is_youtube_playlist(url) {
         import_youtube(it, url, &mut progress)
     } else {
-        Err("Link non riconosciuto. Inserisci un URL playlist di YouTube o Spotify.".into())
+        Err(tr("Link non riconosciuto. Inserisci un URL playlist di YouTube o Spotify.").into())
     }
 }
 
 fn yt_err(e: YtError) -> String {
     match e {
-        YtError::Net(ItError::BotCheck) => "YouTube chiede una verifica anti-bot: riprova tra qualche minuto.".into(),
-        YtError::Net(ItError::Network(_)) => "Connessione assente o instabile.".into(),
-        YtError::Net(e) => format!("YouTube non ha risposto ({e})."),
+        YtError::Net(ItError::BotCheck) => tr("YouTube chiede una verifica anti-bot: riprova tra qualche minuto.").into(),
+        YtError::Net(ItError::Network(_)) => tr("Connessione assente o instabile.").into(),
+        YtError::Net(e) => tf!("YouTube non ha risposto ({e})."; e = e),
         YtError::Missing(m) => m.into(),
     }
 }
 
 fn import_youtube(it: &InnerTube, url: &str, progress: &mut impl FnMut(Progress)) -> Result<ImportResult, String> {
-    let list = youtube_list_id(url).ok_or("Link non riconosciuto. Inserisci un URL playlist di YouTube o Spotify.")?;
+    let list = youtube_list_id(url).ok_or(tr("Link non riconosciuto. Inserisci un URL playlist di YouTube o Spotify."))?;
     if list.starts_with("RD") && !list.starts_with("RDCLAK") {
-        return Err("I Mix automatici di YouTube non si possono importare: usa una playlist normale.".into());
+        return Err(tr("I Mix automatici di YouTube non si possono importare: usa una playlist normale.").into());
     }
-    progress(Progress { source: "YouTube", title: "Lettura playlist…".into(), ..Default::default() });
+    progress(Progress { source: "YouTube", title: tr("Lettura playlist…").into(), ..Default::default() });
     let page = YtMusic { it }
         .playlist(&list, None, usize::MAX, |name, n| {
-            progress(Progress { source: "YouTube", title: name.into(), processed: n, total: 0, matched: n, label: format!("Pagine lette: {n} brani") })
+            progress(Progress { source: "YouTube", title: name.into(), processed: n, total: 0, matched: n, label: tf!("Pagine lette: {n} brani"; n = n) })
         })
         .map_err(yt_err)?;
     if page.tracks.is_empty() {
-        return Err("La playlist è vuota o non è pubblica.".into());
+        return Err(tr("La playlist è vuota o non è pubblica.").into());
     }
     let skipped = page.skipped.into_iter().map(|s| SkippedRow { label: s.label, reason: s.reason, count: s.count }).collect();
     Ok(ImportResult { name: page.title, source: "youtube", url: url.into(), tracks: page.tracks, skipped })
@@ -203,20 +204,20 @@ fn import_youtube(it: &InnerTube, url: &str, progress: &mut impl FnMut(Progress)
 fn http_text(http: &ureq::Agent, url: &str, token: Option<&str>) -> Result<(u16, String), String> {
     let mut req = http.get(url).header("User-Agent", BROWSER_UA).header("Accept-Language", "it-IT,it;q=0.9,en;q=0.8");
     if let Some(t) = token {
-        req = req.header("Authorization", &format!("Bearer {t}")).header("Accept", "application/json");
+        req = req.header("Authorization", &format!("Bearer {t}", t = t)).header("Accept", "application/json");
     }
-    let mut r = req.call().map_err(|_| "Connessione assente o instabile.".to_string())?;
+    let mut r = req.call().map_err(|_| tr("Connessione assente o instabile.").to_string())?;
     let code = r.status().as_u16();
-    let body = r.body_mut().with_config().limit(32 * 1024 * 1024).read_to_string().map_err(|_| "Risposta Spotify non leggibile".to_string())?;
+    let body = r.body_mut().with_config().limit(32 * 1024 * 1024).read_to_string().map_err(|_| tr("Risposta Spotify non leggibile").to_string())?;
     Ok((code, body))
 }
 
 fn spotify_json(http: &ureq::Agent, url: &str, token: &str) -> Result<Value, String> {
     let (code, body) = http_text(http, url, Some(token))?;
     if !(200..300).contains(&code) {
-        return Err(format!("Spotify ha risposto HTTP {code}"));
+        return Err(tf!("Spotify ha risposto HTTP {code}"; code = code));
     }
-    serde_json::from_str(&body).map_err(|_| "Risposta Spotify non leggibile".into())
+    serde_json::from_str(&body).map_err(|_| tr("Risposta Spotify non leggibile").into())
 }
 
 fn find_with_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
@@ -236,23 +237,23 @@ fn find_with_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
 pub const SPOTIFY_NOT_PUBLIC: &str = "Spotify non mostra questa playlist senza il tuo account: è privata o creata solo per te. In Spotify aprila, tocca ⋯ e scegli \"Rendi pubblica\" (o copiala in una tua playlist pubblica), poi riprova.";
 
 fn parse_next_data(json: &str) -> Result<Parsed, String> {
-    let root: Value = serde_json::from_str(json).map_err(|_| "Formato della pagina Spotify cambiato: dati non trovati")?;
+    let root: Value = serde_json::from_str(json).map_err(|_| tr("Formato della pagina Spotify cambiato: dati non trovati"))?;
     // Playlist privata o creata solo per l'account (Daily Mix, Discover Weekly): la pagina
     // risponde 200 ma con status 404 dentro, e non ha l'elenco dei brani.
     if root.pointer("/props/pageProps/status").and_then(Value::as_i64) == Some(404) {
-        return Err(SPOTIFY_NOT_PUBLIC.into());
+        return Err(tr(SPOTIFY_NOT_PUBLIC).into());
     }
     let entity = root
         .pointer("/props/pageProps/state/data/entity")
         .or_else(|| find_with_key(&root, "trackList"))
-        .ok_or("Formato della pagina Spotify cambiato: elenco brani assente")?;
+        .ok_or(tr("Formato della pagina Spotify cambiato: elenco brani assente"))?;
     let s = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let mut name = s(entity, "name");
     if name.trim().is_empty() {
         name = s(entity, "title");
     }
     if name.trim().is_empty() {
-        name = "Playlist Spotify".into();
+        name = tr("Playlist Spotify").into();
     }
     let token = root.pointer("/props/pageProps/state/settings/session/accessToken").and_then(Value::as_str).filter(|t| !t.trim().is_empty()).map(str::to_string);
     let tracks = entity
@@ -282,13 +283,13 @@ fn parse_next_data(json: &str) -> Result<Parsed, String> {
 fn fetch_embed(http: &ureq::Agent, id: &str) -> Result<Parsed, String> {
     let (code, html) = http_text(http, &format!("https://open.spotify.com/embed/playlist/{id}"), None)?;
     if code == 404 {
-        return Err("Playlist Spotify inesistente o privata".into());
+        return Err(tr("Playlist Spotify inesistente o privata").into());
     }
     if !(200..300).contains(&code) {
-        return Err(format!("Spotify ha risposto HTTP {code}"));
+        return Err(tf!("Spotify ha risposto HTTP {code}"; code = code));
     }
     let re = regex_lite::Regex::new(r#"(?s)<script id="__NEXT_DATA__" type="application/json">(.*?)</script>"#).map_err(|e| e.to_string())?;
-    let json = re.captures(&html).and_then(|c| c.get(1)).ok_or("Formato della pagina Spotify cambiato: dati non trovati")?;
+    let json = re.captures(&html).and_then(|c| c.get(1)).ok_or(tr("Formato della pagina Spotify cambiato: dati non trovati"))?;
     parse_next_data(json.as_str())
 }
 
@@ -298,12 +299,12 @@ fn non_track_skip(uri: &str) -> SkippedRow {
         let artist = parts.first().cloned().unwrap_or_default();
         let title = parts.get(2).cloned().unwrap_or_default();
         let label = [artist, title].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" – ");
-        return skip(if label.is_empty() { "File locale".into() } else { label }, "file locale di Spotify");
+        return skip(if label.is_empty() { tr("File locale").into() } else { label }, tr("file locale di Spotify"));
     }
     if uri.starts_with("spotify:episode:") {
-        return skip(format!("Episodio {}", uri.rsplit(':').next().unwrap_or("")), "episodio di podcast");
+        return skip(tf!("Episodio {}", uri.rsplit(':').next().unwrap_or("")), tr("episodio di podcast"));
     }
-    skip(uri, "voce non supportata")
+    skip(uri, tr("voce non supportata"))
 }
 
 fn fetch_track(http: &ureq::Agent, uri: &str, token: &str) -> Option<Seed> {
@@ -328,7 +329,7 @@ fn fetch_track(http: &ureq::Agent, uri: &str, token: &str) -> Option<Seed> {
 }
 
 fn fetch_all(http: &ureq::Agent, id: &str, embed: &Parsed, progress: &mut impl FnMut(usize, usize)) -> Result<(Vec<Seed>, Vec<SkippedRow>), String> {
-    let token = embed.token.as_deref().ok_or("Token Spotify assente")?;
+    let token = embed.token.as_deref().ok_or(tr("Token Spotify assente"))?;
     let mut uris: Vec<String> = Vec::new();
     let mut total = usize::MAX;
     while uris.len() < total {
@@ -368,7 +369,7 @@ fn fetch_all(http: &ureq::Agent, id: &str, embed: &Parsed, progress: &mut impl F
     for u in &track_uris {
         match known.get(u.as_str()).map(|s| (*s).clone()).or_else(|| fetched.get(u.as_str()).cloned()) {
             Some(s) => seeds.push(s),
-            None => unread.push(skip(format!("Brano Spotify {}", u.rsplit(':').next().unwrap_or("")), "dati del brano non letti da Spotify")),
+            None => unread.push(skip(tf!("Brano Spotify {}", u.rsplit(':').next().unwrap_or("")), tr("dati del brano non letti da Spotify"))),
         }
     }
     Ok((seeds, not_tracks.into_iter().chain(unread).collect()))
@@ -394,20 +395,20 @@ fn search_with_backoff(yt: &YtMusic, query: &str, cancel: &AtomicBool) -> Option
 }
 
 fn import_spotify(it: &InnerTube, url: &str, id: &str, cancel: &AtomicBool, progress: &mut impl FnMut(Progress)) -> Result<ImportResult, String> {
-    progress(Progress { source: "Spotify", title: "Lettura playlist…".into(), ..Default::default() });
+    progress(Progress { source: "Spotify", title: tr("Lettura playlist…").into(), ..Default::default() });
     let embed = fetch_embed(&it.http, id)?;
     if embed.tracks.is_empty() {
-        return Err("La playlist Spotify è vuota o non pubblica".into());
+        return Err(tr("La playlist Spotify è vuota o non pubblica").into());
     }
     let name = embed.name.clone();
     let (seeds, dropped) = match fetch_all(&it.http, id, &embed, &mut |done, total| {
-        progress(Progress { source: "Spotify", title: name.clone(), processed: 0, total, matched: 0, label: format!("Lettura brani: {done} di {total}") })
+        progress(Progress { source: "Spotify", title: name.clone(), processed: 0, total, matched: 0, label: tf!("Lettura brani: {done} di {total}"; done = done, total = total) })
     }) {
         Ok(x) => x,
         Err(e) => {
             crate::diag::log(format!("Elenco completo Spotify non letto: {e}"));
             let dropped = if embed.tracks.len() >= SPOTIFY_PAGE {
-                vec![SkippedRow { label: format!("Brani dopo il {SPOTIFY_PAGE}°"), reason: "elenco completo Spotify non letto: riprova più tardi".into(), count: 0 }]
+                vec![SkippedRow { label: tf!("Brani dopo il {SPOTIFY_PAGE}°"; SPOTIFY_PAGE = SPOTIFY_PAGE), reason: tr("elenco completo Spotify non letto: riprova più tardi").into(), count: 0 }]
             } else {
                 Vec::new()
             };
@@ -420,16 +421,16 @@ fn import_spotify(it: &InnerTube, url: &str, id: &str, cancel: &AtomicBool, prog
     let mut label_by_id: HashMap<String, String> = HashMap::new();
     for (i, seed) in seeds.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
-            return Err("Importazione annullata".into());
+            return Err(tr("Importazione annullata").into());
         }
         let label = format!("{} – {}", seed.display_artist, seed.title);
         progress(Progress { source: "Spotify", title: name.clone(), processed: i, total: seeds.len(), matched: matched.len(), label: label.clone() });
         let query = format!("{} {}", seed.artist, strip_feat(&seed.title)).trim().to_string();
         let m = search_with_backoff(&yt, &query, cancel).and_then(|c| best_match(c, seed));
         match m {
-            None => skipped.push(skip(&label, "non trovato su YouTube")),
+            None => skipped.push(skip(&label, tr("non trovato su YouTube"))),
             Some(t) => match label_by_id.get(&t.id) {
-                Some(same) => skipped.push(skip(&label, if *same == label { "doppione nella playlist".to_string() } else { format!("abbinato allo stesso video di «{same}»") })),
+                Some(same) => skipped.push(skip(&label, if *same == label { tr("doppione nella playlist").to_string() } else { tf!("abbinato allo stesso video di «{same}»"; same = same) })),
                 None => {
                     label_by_id.insert(t.id.clone(), label);
                     // Titolo e artista puliti di Spotify, non quelli del video.
@@ -445,13 +446,13 @@ fn import_spotify(it: &InnerTube, url: &str, id: &str, cancel: &AtomicBool, prog
             },
         }
         if !sleep_cancellable(350 + fastrand::u64(0..300), cancel) {
-            return Err("Importazione annullata".into());
+            return Err(tr("Importazione annullata").into());
         }
     }
     if matched.is_empty() {
-        return Err("Nessun brano trovato su YouTube".into());
+        return Err(tr("Nessun brano trovato su YouTube").into());
     }
-    progress(Progress { source: "Spotify", title: name.clone(), processed: seeds.len(), total: seeds.len(), matched: matched.len(), label: "Completato".into() });
+    progress(Progress { source: "Spotify", title: name.clone(), processed: seeds.len(), total: seeds.len(), matched: matched.len(), label: tr("Completato").into() });
     Ok(ImportResult { name, source: "spotify", url: url.into(), tracks: matched, skipped })
 }
 

@@ -101,6 +101,7 @@ import com.hybris.app.ui.PlayerUiState
 import com.hybris.app.ui.ShuffleMode
 import com.hybris.app.ui.theme.Accent
 import kotlinx.coroutines.delay
+import com.hybris.app.i18n.tr
 
 /** Testo secondario sopra lo sfondo colorato del player: bianco attenuato, leggibile su ogni tinta. */
 private val OnTintMuted = Color.White.copy(alpha = 0.72f)
@@ -193,7 +194,7 @@ fun FullPlayer(
                 }
                 item(key = "queue") { UpNextCard(upNext, onPlayUpNext, onOpenQueue) }
                 item(key = "links") {
-                    if (linksContent != null) PlayerCard("Artisti e album") { linksContent(track) }
+                    if (linksContent != null) PlayerCard(tr("Artisti e album")) { linksContent(track) }
                     else LinksCard(track, coverUrl) { onShowLinks(track) }
                 }
                 item(key = "tags") { TagsCard(track) { onEditTags(track) } }
@@ -256,10 +257,10 @@ private fun PlayerHero(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onCollapse) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Chiudi player", tint = Color.White)
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi player"), tint = Color.White)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("In riproduzione da", color = OnTintMuted, style = type.labelSmall)
+                Text(tr("In riproduzione da"), color = OnTintMuted, style = type.labelSmall)
                 Text(
                     state.sourceLabel, color = Color.White, style = type.labelLarge,
                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -288,21 +289,21 @@ private fun PlayerHero(
             Column(Modifier.weight(1f)) {
                 Text(
                     track.title, color = Color.White, style = type.headlineSmall,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                    maxLines = 1, modifier = Modifier.scrollIfLong(forever = true)
                 )
                 // Tocco sugli artisti: pannello con artisti e album del brano.
                 Text(
                     track.artist, color = OnTintMuted, style = type.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { onShowLinks(track) }.padding(vertical = 2.dp)
+                    maxLines = 1,
+                    modifier = Modifier.clickable { onShowLinks(track) }.padding(vertical = 2.dp).scrollIfLong(forever = true)
                 )
                 if (track.recommended) {
-                    Text("Consigliato dallo shuffle intelligente", color = Accent, style = type.labelMedium, maxLines = 1)
+                    Text(tr("Consigliato dallo shuffle intelligente"), color = Accent, style = type.labelMedium, maxLines = 1)
                 }
             }
             // Aggiungi a una playlist con un tocco, come il ⊕ del player di Apple Music.
             IconButton(onClick = { onAddToPlaylist(track) }) {
-                Icon(AddCircleGlyph, contentDescription = "Aggiungi a una playlist", tint = Color.White)
+                Icon(AddCircleGlyph, contentDescription = tr("Aggiungi a una playlist"), tint = Color.White)
             }
             // Download accanto al cuore: un tocco scarica; se è già offline chiede prima di eliminarlo.
             var confirmDelete by remember { mutableStateOf(false) }
@@ -312,27 +313,27 @@ private fun PlayerHero(
             ) {
                 when {
                     isDownloading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Accent)
-                    track.isOffline -> Icon(Icons.Rounded.DownloadDone, contentDescription = "Scaricato: elimina download", tint = Accent)
-                    else -> Icon(Icons.Rounded.Download, contentDescription = "Scarica offline", tint = Color.White)
+                    track.isOffline -> Icon(Icons.Rounded.DownloadDone, contentDescription = tr("Scaricato: elimina download"), tint = Accent)
+                    else -> Icon(Icons.Rounded.Download, contentDescription = tr("Scarica offline"), tint = Color.White)
                 }
             }
             if (confirmDelete) {
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { confirmDelete = false },
-                    title = { Text("Eliminare il download?") },
-                    text = { Text("\"${track.title}\" non sarà più disponibile offline.") },
+                    title = { Text(tr("Eliminare il download?")) },
+                    text = { Text(tr("\"{0}\" non sarà più disponibile offline.", track.title)) },
                     confirmButton = {
-                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false; onDownload(track) }) { Text("Elimina") }
+                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false; onDownload(track) }) { Text(tr("Elimina")) }
                     },
                     dismissButton = {
-                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false }) { Text("Annulla") }
+                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false }) { Text(tr("Annulla")) }
                     }
                 )
             }
             IconButton(onClick = { onFavorite(track) }) {
                 Icon(
                     if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    contentDescription = if (track.isFavorite) "Togli dai preferiti" else "Aggiungi ai preferiti",
+                    contentDescription = if (track.isFavorite) tr("Togli dai preferiti") else tr("Aggiungi ai preferiti"),
                     tint = if (track.isFavorite) Accent else Color.White
                 )
             }
@@ -349,20 +350,20 @@ private fun PlayerHero(
                 Icon(
                     if (state.shuffleMode == ShuffleMode.SMART) Icons.Rounded.AutoAwesome else ShuffleGlyph,
                     contentDescription = when (state.shuffleMode) {
-                        ShuffleMode.OFF -> "Casuale disattivato"
-                        ShuffleMode.ON -> "Casuale attivo"
-                        ShuffleMode.SMART -> "Shuffle intelligente attivo"
+                        ShuffleMode.OFF -> tr("Casuale disattivato")
+                        ShuffleMode.ON -> tr("Casuale attivo")
+                        ShuffleMode.SMART -> tr("Shuffle intelligente attivo")
                     },
                     tint = if (state.shuffleEnabled) Accent else Color.White
                 )
             }
             IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, "Precedente", tint = Color.White, modifier = Modifier.size(40.dp))
+                Icon(Icons.Rounded.SkipPrevious, tr("Precedente"), tint = Color.White, modifier = Modifier.size(40.dp))
             }
             ExpressivePlayButton(state, onPlayPause, size = 72.dp)
             IconButton(onClick = onNext, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
                 Icon(
-                    Icons.Rounded.SkipNext, "Successivo",
+                    Icons.Rounded.SkipNext, tr("Successivo"),
                     tint = if (state.hasNext) Color.White else OnTintMuted.copy(alpha = 0.4f),
                     modifier = Modifier.size(40.dp)
                 )
@@ -371,9 +372,9 @@ private fun PlayerHero(
                 Icon(
                     if (state.repeatMode == RepeatModeUi.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                     contentDescription = when (state.repeatMode) {
-                        RepeatModeUi.OFF -> "Ripeti disattivato"
-                        RepeatModeUi.ONE -> "Ripeti il brano"
-                        else -> "Ripeti la coda"
+                        RepeatModeUi.OFF -> tr("Ripeti disattivato")
+                        RepeatModeUi.ONE -> tr("Ripeti il brano")
+                        else -> tr("Ripeti la coda")
                     },
                     tint = if (state.repeatMode == RepeatModeUi.OFF) Color.White else Accent
                 )
@@ -401,21 +402,21 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onShowConnect) {
             val on = connected is com.hybris.app.data.connect.ConnectLink.Online
-            Icon(Icons.Rounded.Devices, contentDescription = if (on) "Connect: collegato al PC" else "Connect: dispositivi", tint = if (on) Accent else OnTintMuted)
+            Icon(Icons.Rounded.Devices, contentDescription = if (on) tr("Connect: collegato al PC") else tr("Connect: dispositivi"), tint = if (on) Accent else OnTintMuted)
         }
-        IconButton(onClick = onShowLyrics) { Icon(Icons.Rounded.Lyrics, contentDescription = "Testo a schermo intero", tint = OnTintMuted) }
+        IconButton(onClick = onShowLyrics) { Icon(Icons.Rounded.Lyrics, contentDescription = tr("Testo a schermo intero"), tint = OnTintMuted) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val active = timer !is SleepTimer.State.Off
             val label = when (val t = timer) {
                 is SleepTimer.State.At -> SleepTimer.label(SleepTimer.remainingMs(t, now) ?: 0L)
-                SleepTimer.State.EndOfTrack -> "Fine brano"
+                SleepTimer.State.EndOfTrack -> tr("Fine brano")
                 SleepTimer.State.Off -> null
             }
             Row(
                 Modifier
                     .clip(RoundedCornerShape(50))
                     .clickable(onClick = onShowTimer)
-                    .semantics { contentDescription = if (label != null) "Timer di spegnimento: $label" else "Timer di spegnimento" }
+                    .semantics { contentDescription = if (label != null) tr("Timer di spegnimento: {0}", label) else tr("Timer di spegnimento") }
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -429,9 +430,9 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
         IconButton(onClick = {
             val text = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-            context.startActivity(Intent.createChooser(send, "Condividi brano"))
-        }) { Icon(Icons.Rounded.Share, contentDescription = "Condividi brano", tint = OnTintMuted) }
-        IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Coda", tint = OnTintMuted) }
+            context.startActivity(Intent.createChooser(send, tr("Condividi brano")))
+        }) { Icon(Icons.Rounded.Share, contentDescription = tr("Condividi brano"), tint = OnTintMuted) }
+        IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = tr("Coda"), tint = OnTintMuted) }
     }
 }
 
@@ -447,15 +448,15 @@ private fun PlayerMenu(
 ) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = "Altre azioni", tint = Color.White) }
+        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Altre azioni"), tint = Color.White) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = {
                     Text(
                         when {
-                            isDownloading -> "Download in corso…"
-                            track.isOffline -> "Elimina download"
-                            else -> "Scarica offline"
+                            isDownloading -> tr("Download in corso…")
+                            track.isOffline -> tr("Elimina download")
+                            else -> tr("Scarica offline")
                         }
                     )
                 },
@@ -470,17 +471,17 @@ private fun PlayerMenu(
                 onClick = { open = false; onDownload(track) }
             )
             DropdownMenuItem(
-                text = { Text("Aggiungi a playlist") },
+                text = { Text(tr("Aggiungi a playlist")) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
                 onClick = { open = false; onAddToPlaylist(track) }
             )
             DropdownMenuItem(
-                text = { Text("Modifica tag") },
+                text = { Text(tr("Modifica tag")) },
                 leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) },
                 onClick = { open = false; onEditTags(track) }
             )
             DropdownMenuItem(
-                text = { Text("Vai all'artista o all'album") },
+                text = { Text(tr("Vai all'artista o all'album")) },
                 leadingIcon = { Icon(Icons.Rounded.Album, null) },
                 onClick = { open = false; onShowLinks(track) }
             )
@@ -508,7 +509,7 @@ private fun ExpressivePlayButton(state: PlayerUiState, onClick: () -> Unit, size
         } else {
             Icon(
                 if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                contentDescription = if (state.isPlaying) "Pausa" else "Riproduci",
+                contentDescription = if (state.isPlaying) tr("Pausa") else tr("Riproduci"),
                 tint = Color.Black,
                 // Un po' più grande (1.22): le icone Material hanno margine interno e a 0.5 sembravano piccole.
                 modifier = Modifier.size(size * 0.6f)
@@ -553,17 +554,17 @@ private fun SeekBar(state: PlayerUiState, positionMs: Long, onSeek: (Long) -> Un
 private fun StickyBar(track: Track, state: PlayerUiState, positionMs: Long, tint: Color, onPlayPause: () -> Unit, onCollapse: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(lerp(tint, Color.Black, 0.35f))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onCollapse) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Chiudi player", tint = Color.White) }
+            IconButton(onClick = onCollapse) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi player"), tint = Color.White) }
             CoverImage(track.lowResThumbUrl, Modifier.size(40.dp), cornerRadius = 8.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(track.title, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = OnTintMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, color = Color.White, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
+                Text(track.artist, color = OnTintMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
             }
             IconButton(onClick = onPlayPause) {
                 Icon(
                     if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (state.isPlaying) "Pausa" else "Riproduci", tint = Color.White
+                    contentDescription = if (state.isPlaying) tr("Pausa") else tr("Riproduci"), tint = Color.White
                 )
             }
         }
@@ -596,7 +597,7 @@ private fun PlayerCard(title: String, background: Color = CardVeil, onClick: (()
 private fun LyricsPreviewCard(lyrics: LyricsUi, positionMs: Long, tint: Color, onOpen: () -> Unit, onRetry: () -> Unit) {
     val preview = lyricsPreview(lyrics, positionMs)
     PlayerCard(
-        "Testo",
+        tr("Testo"),
         background = lerp(tint, Color.White, 0.06f),
         onClick = when (lyrics) {
             is LyricsUi.Failed -> onRetry
@@ -606,10 +607,10 @@ private fun LyricsPreviewCard(lyrics: LyricsUi, positionMs: Long, tint: Color, o
     ) {
         when {
             lyrics is LyricsUi.Loading || lyrics is LyricsUi.Hidden ->
-                Text("Cerco il testo…", color = OnTintMuted, style = MaterialTheme.typography.bodyLarge)
-            lyrics is LyricsUi.Failed -> Text("Testo non caricato. Tocca per riprovare.", color = OnTintMuted, style = MaterialTheme.typography.bodyLarge)
+                Text(tr("Cerco il testo…"), color = OnTintMuted, style = MaterialTheme.typography.bodyLarge)
+            lyrics is LyricsUi.Failed -> Text(tr("Testo non caricato. Tocca per riprovare."), color = OnTintMuted, style = MaterialTheme.typography.bodyLarge)
             preview.isEmpty() -> Text(
-                if ((lyrics as? LyricsUi.Ready)?.result == LyricsResult.Instrumental) "Brano strumentale" else "Testo non disponibile per questo brano",
+                if ((lyrics as? LyricsUi.Ready)?.result == LyricsResult.Instrumental) tr("Brano strumentale") else tr("Testo non disponibile per questo brano"),
                 color = OnTintMuted, style = MaterialTheme.typography.bodyLarge
             )
             else -> {
@@ -623,7 +624,7 @@ private fun LyricsPreviewCard(lyrics: LyricsUi, positionMs: Long, tint: Color, o
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "Testo a schermo intero", color = Color.Black, style = MaterialTheme.typography.labelLarge,
+                    tr("Testo a schermo intero"), color = Color.Black, style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Color.White).padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
@@ -649,9 +650,9 @@ internal fun lyricsPreview(lyrics: LyricsUi, positionMs: Long): List<String> {
 
 @Composable
 private fun UpNextCard(upNext: List<Track>, onPlay: (Int) -> Unit, onOpenQueue: () -> Unit) {
-    PlayerCard("In coda", onClick = onOpenQueue) {
+    PlayerCard(tr("In coda"), onClick = onOpenQueue) {
         if (upNext.isEmpty()) {
-            Text("Nessun brano dopo questo", color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
+            Text(tr("Nessun brano dopo questo"), color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
         } else {
             upNext.take(3).forEachIndexed { i, t ->
                 Row(
@@ -661,13 +662,13 @@ private fun UpNextCard(upNext: List<Track>, onPlay: (Int) -> Unit, onOpenQueue: 
                     CoverImage(t.lowResThumbUrl, Modifier.size(44.dp), cornerRadius = 8.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t.title, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(t.artist, color = OnTintMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(t.title, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 1, modifier = Modifier.scrollIfLong())
+                        Text(t.artist, color = OnTintMuted, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.scrollIfLong())
                     }
                 }
             }
             if (upNext.size > 3) {
-                Text("Mostra tutta la coda (${upNext.size})", color = Accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+                Text(tr("Mostra tutta la coda ({0})", upNext.size), color = Accent, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
             }
         }
     }
@@ -675,13 +676,13 @@ private fun UpNextCard(upNext: List<Track>, onPlay: (Int) -> Unit, onOpenQueue: 
 
 @Composable
 private fun LinksCard(track: Track, coverUrl: String?, onClick: () -> Unit) {
-    PlayerCard("Artisti e album", onClick = onClick) {
+    PlayerCard(tr("Artisti e album"), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             CoverImage(coverUrl ?: track.lowResThumbUrl, Modifier.size(56.dp), cornerRadius = 10.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(track.artist, color = Color.White, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("Apri la pagina dell'artista o dell'album", color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
+                Text(tr("Apri la pagina dell'artista o dell'album"), color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -690,8 +691,8 @@ private fun LinksCard(track: Track, coverUrl: String?, onClick: () -> Unit) {
 @Composable
 private fun TagsCard(track: Track, onEdit: () -> Unit) {
     val tags = LocalTrackTags.current[track.id].orEmpty()
-    PlayerCard("Tag", onClick = onEdit) {
-        if (tags.isEmpty()) Text("+ Aggiungi tag", color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
+    PlayerCard(tr("Tag"), onClick = onEdit) {
+        if (tags.isEmpty()) Text(tr("+ Aggiungi tag"), color = OnTintMuted, style = MaterialTheme.typography.bodyMedium)
         else com.hybris.app.ui.TagLine(tags, fontSize = 14)
     }
 }
@@ -701,16 +702,16 @@ private fun TagsCard(track: Track, onEdit: () -> Unit) {
 private fun SleepTimerSheet(onDone: () -> Unit) {
     val timer by SleepTimer.state.collectAsState()
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-        Text("Timer di spegnimento", style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Text(tr("Timer di spegnimento"), style = MaterialTheme.typography.titleLarge, color = Color.White)
         Spacer(Modifier.height(4.dp))
-        Text("La musica va in pausa allo scadere, anche con l'app chiusa.", style = MaterialTheme.typography.bodyMedium, color = OnTintMuted)
+        Text(tr("La musica va in pausa allo scadere, anche con l'app chiusa."), style = MaterialTheme.typography.bodyMedium, color = OnTintMuted)
         Spacer(Modifier.height(12.dp))
         SleepTimer.PRESETS.forEach { m ->
             TimerOption(SleepTimer.presetLabel(m)) { SleepTimer.startMinutes(m); onDone() }
         }
-        TimerOption("Fine del brano") { SleepTimer.endOfTrack(); onDone() }
+        TimerOption(tr("Fine del brano")) { SleepTimer.endOfTrack(); onDone() }
         if (timer !is SleepTimer.State.Off) {
-            TimerOption("Disattiva timer", color = Accent) { SleepTimer.cancel(); onDone() }
+            TimerOption(tr("Disattiva timer"), color = Accent) { SleepTimer.cancel(); onDone() }
         }
     }
 }
@@ -738,10 +739,10 @@ private fun FullScreenLyrics(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Chiudi testo", tint = Color.White) }
+            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi testo"), tint = Color.White) }
             Column(Modifier.weight(1f)) {
-                Text(track.title, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = OnTintMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.title, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
+                Text(track.artist, color = OnTintMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
             }
         }
         Spacer(Modifier.height(12.dp))

@@ -21,6 +21,7 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import com.hybris.app.i18n.tr
 
 /**
  * Aggiornamento dall'app: controlla GitHub 5 s dopo l'avvio e poi ogni 6 ore finché il processo
@@ -120,10 +121,10 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
             val file = result.getOrNull()
             when {
                 result.exceptionOrNull() is CancellationException || !isActive -> {}
-                file == null -> fail("Download non riuscito: ${result.exceptionOrNull()?.message}")
+                file == null -> fail(tr("Download non riuscito: {0}", result.exceptionOrNull()?.message))
                 else -> runCatching { commit(file) }
                     .onSuccess { _state.update { it.copy(progress = null, installing = true) } }
-                    .onFailure { fail("Installazione non riuscita: ${it.message}") }
+                    .onFailure { fail(tr("Installazione non riuscita: {0}", it.message)) }
             }
             file?.delete()
         }
@@ -138,8 +139,8 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
     internal fun onInstallResult(status: Int, message: String?) {
         when (status) {
             PackageInstaller.STATUS_SUCCESS -> _state.update { it.copy(installing = false, dialog = false) }
-            PackageInstaller.STATUS_FAILURE_ABORTED -> _state.update { it.copy(installing = false, error = "Installazione annullata.") }
-            else -> fail(message ?: "errore $status")
+            PackageInstaller.STATUS_FAILURE_ABORTED -> _state.update { it.copy(installing = false, error = tr("Installazione annullata.")) }
+            else -> fail(message ?: tr("errore {0}", status))
         }
     }
 

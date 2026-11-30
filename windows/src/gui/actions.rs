@@ -30,6 +30,7 @@ use crate::tags::{self, TagFilter};
 use crate::theme;
 use crate::timeutil::{self, now_ms};
 use crate::ytmusic::{Filtered, SearchFilter, SongLinks, TopResult};
+use crate::i18n::tr;
 
 pub struct MenuItem {
     pub label: String,
@@ -142,31 +143,31 @@ impl App {
         let act = self.list_act(list, block).inner();
         let items = match (kind, act) {
             ("track", Act::Track(t)) => {
-                let tr = t.track().clone();
+                let trk = t.track().clone();
                 let mut v = vec![
-                    MenuItem { label: "Riproduci dopo".into(), action: MenuAction::PlayNext(tr.clone()) },
-                    MenuItem { label: "Aggiungi in coda".into(), action: MenuAction::Enqueue(tr.clone()) },
-                    MenuItem { label: "Vai all'artista o all'album".into(), action: MenuAction::Links(tr.clone()) },
-                    MenuItem { label: "Tag…".into(), action: MenuAction::Tags(tr.clone()) },
-                    MenuItem { label: "Aggiungi a playlist".into(), action: MenuAction::AddTo(tr.clone()) },
+                    MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(trk.clone()) },
+                    MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(trk.clone()) },
+                    MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(trk.clone()) },
+                    MenuItem { label: tr("Tag…").into(), action: MenuAction::Tags(trk.clone()) },
+                    MenuItem { label: tr("Aggiungi a playlist").into(), action: MenuAction::AddTo(trk.clone()) },
                 ];
-                if crate::store::is_offline(&tr.id) {
-                    v.push(MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(tr.clone()) });
-                } else if !crate::store::is_downloading(&tr.id) {
-                    v.push(MenuItem { label: "Scarica offline".into(), action: MenuAction::Download(tr.clone()) });
+                if crate::store::is_offline(&trk.id) {
+                    v.push(MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(trk.clone()) });
+                } else if !crate::store::is_downloading(&trk.id) {
+                    v.push(MenuItem { label: tr("Scarica offline").into(), action: MenuAction::Download(trk.clone()) });
                 }
                 match &t.origin {
-                    Origin::Local(uid) => v.push(MenuItem { label: "Rimuovi dalla playlist".into(), action: MenuAction::RemoveFrom(uid.clone(), tr) }),
-                    Origin::Queue(i) if Some(*i) != self.now.queue.current => v.push(MenuItem { label: "Togli dalla coda".into(), action: MenuAction::RemoveQueued(*i, tr.id.clone()) }),
+                    Origin::Local(uid) => v.push(MenuItem { label: tr("Rimuovi dalla playlist").into(), action: MenuAction::RemoveFrom(uid.clone(), trk) }),
+                    Origin::Queue(i) if Some(*i) != self.now.queue.current => v.push(MenuItem { label: tr("Togli dalla coda").into(), action: MenuAction::RemoveQueued(*i, trk.id.clone()) }),
                     _ => {}
                 }
                 v
             }
             ("browse", Act::Open(Target::Local(uid))) => vec![
-                MenuItem { label: "Sposta su".into(), action: MenuAction::MovePlaylist(uid.clone(), -1) },
-                MenuItem { label: "Sposta giù".into(), action: MenuAction::MovePlaylist(uid.clone(), 1) },
-                MenuItem { label: "Rinomina".into(), action: MenuAction::Rename(uid.clone()) },
-                MenuItem { label: "Elimina".into(), action: MenuAction::Delete(uid) },
+                MenuItem { label: tr("Sposta su").into(), action: MenuAction::MovePlaylist(uid.clone(), -1) },
+                MenuItem { label: tr("Sposta giù").into(), action: MenuAction::MovePlaylist(uid.clone(), 1) },
+                MenuItem { label: tr("Rinomina").into(), action: MenuAction::Rename(uid.clone()) },
+                MenuItem { label: tr("Elimina").into(), action: MenuAction::Delete(uid) },
             ],
             ("sort", _) => {
                 let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
@@ -193,22 +194,22 @@ impl App {
                 if crate::store::is_downloading(&t.id) {
                     // "Download in corso…" su Android è una voce spenta: qui semplicemente non c'è.
                 } else if crate::store::is_offline(&t.id) {
-                    v.push(MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(t.clone()) });
+                    v.push(MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(t.clone()) });
                 } else {
-                    v.push(MenuItem { label: "Scarica offline".into(), action: MenuAction::Download(t.clone()) });
+                    v.push(MenuItem { label: tr("Scarica offline").into(), action: MenuAction::Download(t.clone()) });
                 }
-                v.push(MenuItem { label: "Aggiungi a playlist".into(), action: MenuAction::AddTo(t.clone()) });
-                v.push(MenuItem { label: "Modifica tag".into(), action: MenuAction::Tags(t.clone()) });
-                v.push(MenuItem { label: "Vai all'artista o all'album".into(), action: MenuAction::Links(t) });
+                v.push(MenuItem { label: tr("Aggiungi a playlist").into(), action: MenuAction::AddTo(t.clone()) });
+                v.push(MenuItem { label: tr("Modifica tag").into(), action: MenuAction::Tags(t.clone()) });
+                v.push(MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(t) });
                 v
             }
             // Brano già offline: il tocco sul download chiede prima di eliminarlo.
-            "download" => vec![MenuItem { label: "Elimina download".into(), action: MenuAction::DeleteDownload(t) }],
+            "download" => vec![MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(t) }],
             "sleep" => {
                 let mut v: Vec<MenuItem> = super::sleep::PRESETS.iter().map(|&m| MenuItem { label: super::sleep::preset_label(m), action: MenuAction::Sleep(Some(m)) }).collect();
-                v.push(MenuItem { label: "Fine del brano".into(), action: MenuAction::Sleep(Some(0)) });
+                v.push(MenuItem { label: tr("Fine del brano").into(), action: MenuAction::Sleep(Some(0)) });
                 if self.now.sleep.active() {
-                    v.push(MenuItem { label: "Disattiva timer".into(), action: MenuAction::Sleep(None) });
+                    v.push(MenuItem { label: tr("Disattiva timer").into(), action: MenuAction::Sleep(None) });
                 }
                 v
             }
@@ -223,15 +224,15 @@ impl App {
         let Some(item) = items.into_iter().nth(i) else { return };
         match item.action {
             MenuAction::PlayNext(t) | MenuAction::Enqueue(t) if !crate::personal::is_here(&t.id) => {
-                self.toast("Questo file è solo sull'altro dispositivo");
+                self.toast(tr("Questo file è solo sull'altro dispositivo"));
             }
             MenuAction::PlayNext(t) => {
                 self.player.send(Cmd::Enqueue(vec![t], true));
-                self.toast("Riprodotto dopo il brano in ascolto");
+                self.toast(tr("Riprodotto dopo il brano in ascolto"));
             }
             MenuAction::Enqueue(t) => {
                 self.player.send(Cmd::Add(t));
-                self.toast("Aggiunto alla coda");
+                self.toast(tr("Aggiunto alla coda"));
             }
             MenuAction::Links(t) => self.show_links(&t),
             MenuAction::Tags(t) => self.edit_tags(vec![t]),
@@ -247,17 +248,17 @@ impl App {
                     Some(m) => Sleep::minutes(m, std::time::Instant::now()),
                 };
                 self.toast(match m {
-                    None => "Timer disattivato".to_string(),
-                    Some(0) => "La musica va in pausa alla fine del brano".to_string(),
-                    Some(m) => format!("La musica va in pausa tra {}", preset_label(m)),
+                    None => tr("Timer disattivato").to_string(),
+                    Some(0) => tr("La musica va in pausa alla fine del brano").to_string(),
+                    Some(m) => tf!("La musica va in pausa tra {}", preset_label(m)),
                 });
             }
             MenuAction::DeleteDownload(t) => {
                 if crate::store::delete_offline(&t.id) {
                     diag::log(format!("Offline: {} eliminato", t.id));
-                    self.toast("Download eliminato");
+                    self.toast(tr("Download eliminato"));
                 } else {
-                    self.toast("Download già eliminato");
+                    self.toast(tr("Download già eliminato"));
                 }
                 self.render();
             }
@@ -378,7 +379,7 @@ impl App {
     }
 
     fn track_act(&mut self, t: TrackAct, kind: &str, sub: i32) {
-        let tr = t.track().clone();
+        let trk = t.track().clone();
         match kind {
             "play" | "open" => match &t.origin {
                 Origin::Queue(i) => {
@@ -386,18 +387,18 @@ impl App {
                         self.skip(Cmd::Jump(*i));
                     }
                 }
-                Origin::Local(_) if self.top_local().is_some_and(|v| v.selection.is_some()) => self.toggle_select(&tr.id),
+                Origin::Local(_) if self.top_local().is_some_and(|v| v.selection.is_some()) => self.toggle_select(&trk.id),
                 Origin::Local(_) if self.top_local().is_some_and(|v| v.edit) => {}
-                _ if !crate::personal::is_here(&tr.id) => self.toast("Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\""),
+                _ if !crate::personal::is_here(&trk.id) => self.toast(tr("Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\"")),
                 _ => self.play_tracks(&t.list, t.index, &t.source, false, t.filtered),
             },
-            "select" => self.toggle_select(&tr.id),
-            "fav" => self.toggle_favorite(&tr),
+            "select" => self.toggle_select(&trk.id),
+            "fav" => self.toggle_favorite(&trk),
             "remove" => match &t.origin {
-                Origin::Queue(i) => self.player.send(Cmd::Remove(*i, tr.id.clone())),
+                Origin::Queue(i) => self.player.send(Cmd::Remove(*i, trk.id.clone())),
                 Origin::Local(uid) => {
                     let uid = uid.clone();
-                    self.remove_with_undo(&uid, vec![tr.id.clone()]);
+                    self.remove_with_undo(&uid, vec![trk.id.clone()]);
                 }
                 _ => {}
             },
@@ -452,7 +453,7 @@ impl App {
                 }
             }
         } else {
-            self.toast(if n == 1 { "Brano rimosso dalla playlist".to_string() } else { format!("{n} brani rimossi dalla playlist") });
+            self.toast(if n == 1 { tr("Brano rimosso dalla playlist").to_string() } else { tf!("{n} brani rimossi dalla playlist"; n = n) });
         }
         self.render();
     }
@@ -497,7 +498,7 @@ impl App {
             ("personal-add", "button") => self.personal_add(j),
             ("personal-source", "button") => {
                 if let Some(s) = crate::personal::snapshot().sources.get(j).cloned() {
-                    self.toast(format!("Tolto \"{}\": i suoi brani restano in playlist, spenti finché non torna", s.name));
+                    self.toast(tf!("Tolto \"{}\": i suoi brani restano in playlist, spenti finché non torna", s.name));
                     std::thread::spawn(move || crate::personal::remove(&s.path));
                 }
             }
@@ -597,7 +598,7 @@ impl App {
                     _ => {
                         crate::store::clear_cache();
                         diag::log("Cache audio svuotata");
-                        self.toast("Cache audio svuotata");
+                        self.toast(tr("Cache audio svuotata"));
                     }
                 }
                 self.render();
@@ -619,6 +620,8 @@ impl App {
                     self.settings.language = choice.into();
                     self.save_settings();
                     crate::i18n::apply(choice);
+                    // Le Tendenze del paese cambiano con la lingua: copertine da caricare di nuovo.
+                    self.trend_loading = false;
                     // Tutta la pagina da capo: anche le righe uguali hanno ora un altro testo.
                     self.relayout_page();
                 } else {
@@ -630,19 +633,19 @@ impl App {
                 if self.settings.gpu() != gpu {
                     self.settings.renderer = if gpu { "gpu" } else { "software" }.into();
                     self.save_settings();
-                    self.toast("Grafica cambiata: vale dal prossimo avvio di Hybris");
+                    self.toast(tr("Grafica cambiata: vale dal prossimo avvio di Hybris"));
                 }
                 self.render();
             }
             ("norm-on", _) | ("norm-off", _) => {
                 self.settings.normalize = k == "norm-on";
                 self.apply_fx();
-                self.toast(if self.settings.normalize { "Normalizzazione accesa" } else { "Normalizzazione spenta" });
+                self.toast(if self.settings.normalize { tr("Normalizzazione accesa") } else { tr("Normalizzazione spenta") });
             }
             ("eq-on", _) | ("eq-off", _) => {
                 self.settings.eq_on = k == "eq-on";
                 self.apply_fx();
-                self.toast(if self.settings.eq_on { "Equalizzatore acceso" } else { "Equalizzatore spento" });
+                self.toast(if self.settings.eq_on { tr("Equalizzatore acceso") } else { tr("Equalizzatore spento") });
             }
             ("eq-preset", "chip") => {
                 if let Some((_, name, g)) = crate::dsp::PRESETS.get(j) {
@@ -668,7 +671,7 @@ impl App {
                     self.settings.crossfade_s = s;
                     self.save_settings();
                     self.player.send(Cmd::Crossfade(s));
-                    self.toast(if s == 0 { "Crossfade spento".to_string() } else { format!("Crossfade: {s} secondi") });
+                    self.toast(if s == 0 { tr("Crossfade spento").to_string() } else { tf!("Crossfade: {s} secondi"; s = s) });
                     self.render();
                 }
             }
@@ -677,13 +680,13 @@ impl App {
                 self.settings.set_quality(q);
                 self.save_settings();
                 self.player.send(Cmd::Quality(q));
-                self.toast(if q == AudioQuality::DataSaver { "Qualità: Risparmio dati" } else { "Qualità: Alta" });
+                self.toast(if q == AudioQuality::DataSaver { tr("Qualità: Risparmio dati") } else { tr("Qualità: Alta") });
                 self.render();
             }
             ("theme", "color") => {
                 if let Some((key, name, _, _)) = theme::app_choices().get(j).map(|&i| theme::THEMES[i]) {
                     if theme::is_premium(key) && !self.cloud.unlocked() {
-                        self.toast("Colore per chi sostiene Hybris: si sblocca con la licenza del backup OneDrive");
+                        self.toast(tr("Colore per chi sostiene Hybris: si sblocca con la licenza del backup OneDrive"));
                         return;
                     }
                     self.settings.theme = key.to_string();
@@ -760,7 +763,7 @@ impl App {
 
     pub(super) fn save_settings(&mut self) {
         if let Err(e) = self.settings.save_to(&crate::settings::Settings::path()) {
-            self.toast(format!("Impostazioni non salvate: {e}"));
+            self.toast(tf!("Impostazioni non salvate: {e}"; e = e));
         }
     }
 
@@ -818,10 +821,10 @@ impl App {
         let owner = crate::win::foreground();
         std::thread::spawn(move || {
             let (paths, folder) = if j == 0 {
-                (crate::win::pick_folder(owner, "Scegli una cartella di musica").into_iter().collect::<Vec<_>>(), true)
+                (crate::win::pick_folder(owner, tr("Scegli una cartella di musica")).into_iter().collect::<Vec<_>>(), true)
             } else {
-                let filter = "File audio\0*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wav;*.aiff;*.aif;*.webm;*.mka\0Tutti i file\0*.*\0\0";
-                let files: Vec<_> = crate::win::open_files(owner, "Scegli dei file audio", filter).into_iter().filter(|p| crate::personal::is_audio_name(&p.to_string_lossy())).collect();
+                let filter = tr("File audio\0*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wav;*.aiff;*.aif;*.webm;*.mka\0Tutti i file\0*.*\0\0");
+                let files: Vec<_> = crate::win::open_files(owner, tr("Scegli dei file audio"), filter).into_iter().filter(|p| crate::personal::is_audio_name(&p.to_string_lossy())).collect();
                 (files, false)
             };
             if paths.is_empty() {
@@ -831,7 +834,7 @@ impl App {
             let n = crate::personal::snapshot().entries.len();
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(move |app| {
-                    app.toast(if added == 0 { "Era già tra i tuoi file".to_string() } else { format!("I tuoi file: {}", count_label(n)) });
+                    app.toast(if added == 0 { tr("Era già tra i tuoi file").to_string() } else { tf!("I tuoi file: {}", count_label(n)) });
                 })
             });
         });
@@ -864,7 +867,7 @@ impl App {
         let n_in = tracks.len();
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| !crate::personal::is_personal(&t.id)).collect();
         if n_in > 0 && tracks.is_empty() {
-            self.toast(if n_in == 1 { "È già un tuo file, non serve scaricarlo" } else { "Sono già tuoi file, non serve scaricarli" });
+            self.toast(if n_in == 1 { tr("È già un tuo file, non serve scaricarlo") } else { tr("Sono già tuoi file, non serve scaricarli") });
             return;
         }
         let todo: Vec<Track> = tracks
@@ -872,7 +875,7 @@ impl App {
             .filter(|t| seen.insert(t.id.clone()) && !crate::store::is_offline(&t.id) && !crate::store::is_downloading(&t.id))
             .collect();
         if todo.is_empty() {
-            self.toast("Sono già tutti offline");
+            self.toast(tr("Sono già tutti offline"));
             return;
         }
         for t in &todo {
@@ -880,7 +883,7 @@ impl App {
             crate::store::set_downloading(&t.id, true);
         }
         let n = todo.len();
-        self.toast(if n == 1 { format!("Scarico {}…", todo[0].title) } else { format!("Scarico {n} brani…") });
+        self.toast(if n == 1 { tf!("Scarico {}…", todo[0].title) } else { tf!("Scarico {n} brani…"; n = n) });
         let q = self.settings.quality();
         spawn(
             &self.net,
@@ -908,10 +911,10 @@ impl App {
                 let ok = results.len() - failed;
                 let first_err = results.iter().find_map(|r| r.1.as_ref().err().cloned());
                 app.toast(match (results.len(), first_err) {
-                    (1, None) => format!("Disponibile offline: {}", results[0].0.title),
-                    (1, Some(e)) => format!("Download non riuscito: {e}"),
-                    (_, None) => format!("Scaricati {ok} brani"),
-                    _ => format!("Scaricati {ok} brani, {failed} non riusciti"),
+                    (1, None) => tf!("Disponibile offline: {}", results[0].0.title),
+                    (1, Some(e)) => tf!("Download non riuscito: {e}"; e = e),
+                    (_, None) => tf!("Scaricati {ok} brani"; ok = ok),
+                    _ => tf!("Scaricati {ok} brani, {failed} non riusciti"; ok = ok, failed = failed),
                 });
                 app.render();
             },
@@ -938,7 +941,7 @@ impl App {
             3 if !chosen.is_empty() => {
                 let all_fav = chosen.iter().all(|t| self.lib.is_favorite(&t.id));
                 self.lib.set_favorites(&chosen, !all_fav);
-                self.toast(if all_fav { "Tolti dai preferiti" } else { "Aggiunti ai preferiti" });
+                self.toast(if all_fav { tr("Tolti dai preferiti") } else { tr("Aggiunti ai preferiti") });
                 self.update_track_flags();
                 self.render();
             }
@@ -1029,7 +1032,7 @@ impl App {
         }
         let parsed = tags::parse_many(text);
         if parsed.is_empty() {
-            self.ui.global::<DialogState>().set_error("Usa lettere, numeri, - o _".into());
+            self.ui.global::<DialogState>().set_error(tr("Usa lettere, numeri, - o _").into());
             return false;
         }
         self.lib.add_tags(&tracks, &parsed);
@@ -1051,11 +1054,11 @@ impl App {
                 let on = !self.lib.is_following(&id);
                 self.lib.set_following(&id, &name, &image, on);
                 if on {
-                    self.toast(format!("Segui {name}: le sue uscite in Home"));
+                    self.toast(tf!("Segui {name}: le sue uscite in Home"; name = name));
                     self.check_artist_releases(id);
                 } else {
                     self.rel.forget(&id);
-                    self.toast(format!("Non segui più {name}"));
+                    self.toast(tf!("Non segui più {name}"; name = name));
                 }
                 self.render();
             }
@@ -1161,12 +1164,12 @@ impl App {
 
     pub(crate) fn save_collection(&mut self, name: &str, source: &str, url: &str, tracks: &[Track]) {
         if let Some(uid) = self.saved_uid(url) {
-            self.toast("Già nella libreria");
+            self.toast(tr("Già nella libreria"));
             self.open_target(Target::Local(uid));
             return;
         }
         self.lib.create_playlist(name, source, Some(url), tracks);
-        self.toast(format!("\"{name}\" salvata nella libreria"));
+        self.toast(tf!("\"{name}\" salvata nella libreria"; name = name));
         self.render();
     }
 
@@ -1175,7 +1178,7 @@ impl App {
             return;
         }
         self.lib.create_playlist(name, "local", None, tracks);
-        self.toast(format!("Playlist \"{name}\" salvata"));
+        self.toast(tf!("Playlist \"{name}\" salvata"; name = name));
     }
 
     // ------------------------------------------------------------------ playlist locali
@@ -1324,13 +1327,13 @@ impl App {
         let mut items: Vec<LocalSuggestion> = s
             .top_artists
             .iter()
-            .map(|a| LocalSuggestion { kind: RecentKind::Artist, id: a.name.clone(), title: a.name.clone(), subtitle: format!("Artista • ascoltato {} {}", a.plays, if a.plays == 1 { "volta" } else { "volte" }), thumb: a.thumb_url.clone(), artist: String::new(), plays: a.plays })
+            .map(|a| LocalSuggestion { kind: RecentKind::Artist, id: a.name.clone(), title: a.name.clone(), subtitle: tf!("Artista • ascoltato {} {}", a.plays, if a.plays == 1 { "volta" } else { "volte" }), thumb: a.thumb_url.clone(), artist: String::new(), plays: a.plays })
             .collect();
         items.extend(s.top_tracks.iter().map(|t| LocalSuggestion {
             kind: RecentKind::Song,
             id: t.track_id.clone(),
             title: t.title.clone(),
-            subtitle: format!("Brano • {}", t.artist),
+            subtitle: tf!("Brano • {}", t.artist),
             thumb: t.thumb_url.clone(),
             artist: t.artist.clone(),
             plays: t.plays,
@@ -1430,7 +1433,7 @@ impl App {
         self.refresh_mix_profiles();
         if !self.trend_loading {
             self.trend_loading = true;
-            for (id, _, _) in pages::TRENDS_ITALY.iter().chain(pages::TRENDS_GLOBAL.iter()) {
+            for (id, _, _) in pages::trends_country().1.iter().chain(pages::TRENDS_GLOBAL.iter()) {
                 if self.yt_lists.contains_key(*id) {
                     continue;
                 }
@@ -1502,38 +1505,38 @@ impl App {
         let mut blocks: Vec<B> = Vec::new();
         let mut acts: Vec<Act> = Vec::new();
         let (style, title, body, input, placeholder, confirm, danger, cancel) = match d {
-            Dialog::NewPlaylist { .. } => (0, "Nuova playlist".to_string(), String::new(), true, "Nome della playlist", "Crea", false, "Annulla"),
-            Dialog::Rename { .. } => (0, "Rinomina playlist".into(), String::new(), true, "Nome della playlist", "Salva", false, "Annulla"),
-            Dialog::DeletePlaylist { name, .. } => (0, "Eliminare la playlist?".into(), format!("\"{name}\" verrà rimossa. I preferiti restano."), false, "", "Elimina", true, "Annulla"),
+            Dialog::NewPlaylist { .. } => (0, tr("Nuova playlist").to_string(), String::new(), true, tr("Nome della playlist"), tr("Crea"), false, tr("Annulla")),
+            Dialog::Rename { .. } => (0, tr("Rinomina playlist").into(), String::new(), true, tr("Nome della playlist"), tr("Salva"), false, tr("Annulla")),
+            Dialog::DeletePlaylist { name, .. } => (0, tr("Eliminare la playlist?").into(), tf!("\"{name}\" verrà rimossa. I preferiti restano."; name = name), false, "", tr("Elimina"), true, tr("Annulla")),
             Dialog::ResetStats => (
                 0,
-                "Azzerare le statistiche?".into(),
-                "Cancella tutti gli ascolti registrati: classifiche e Wrapped ripartono da zero. Non si può annullare.".into(),
+                tr("Azzerare le statistiche?").into(),
+                tr("Cancella tutti gli ascolti registrati: classifiche e Wrapped ripartono da zero. Non si può annullare.").into(),
                 false,
                 "",
-                "Azzera",
+                tr("Azzera"),
                 true,
-                "Annulla",
+                tr("Annulla"),
             ),
-            Dialog::Import { busy, .. } => (0, "Importa playlist".into(), "Incolla il link di una playlist pubblica YouTube o Spotify.".into(), !*busy, "https://…", if *busy { "" } else { "Importa" }, false, "Annulla"),
+            Dialog::Import { busy, .. } => (0, tr("Importa playlist").into(), tr("Incolla il link di una playlist pubblica YouTube o Spotify.").into(), !*busy, "https://…", if *busy { "" } else { tr("Importa") }, false, tr("Annulla")),
             Dialog::AddTo { .. } => {
-                blocks.push(B { kind: K::Browse, title: "Nuova playlist".into(), icon: Ic::Add, ..Default::default() });
+                blocks.push(B { kind: K::Browse, title: tr("Nuova playlist").into(), icon: Ic::Add, ..Default::default() });
                 acts.push(Act::Key("addto-new"));
                 for p in self.lib.playlists() {
                     blocks.push(B { kind: K::Browse, title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() });
                     acts.push(Act::Open(Target::Local(p.uid.clone())));
                 }
-                (2, "Aggiungi a playlist".into(), String::new(), false, "", "", false, "Annulla")
+                (2, tr("Aggiungi a playlist").into(), String::new(), false, "", "", false, tr("Annulla"))
             }
             Dialog::Tags { tracks } => {
                 let (title, body) = match tracks.as_slice() {
-                    [t] => ("Tag del brano".to_string(), t.title.clone()),
-                    many => (format!("Tag di {} brani", many.len()), "I tag si aggiungono a tutti i brani scelti.".to_string()),
+                    [t] => (tr("Tag del brano").to_string(), t.title.clone()),
+                    many => (tf!("Tag di {} brani", many.len()), tr("I tag si aggiungono a tutti i brani scelti.").to_string()),
                 };
                 if let [t] = tracks.as_slice() {
                     let cur = self.lib.tags_of(&t.id);
                     if cur.is_empty() {
-                        blocks.push(B { kind: K::Text, subtitle: "Ancora nessun tag.".into(), ..Default::default() });
+                        blocks.push(B { kind: K::Text, subtitle: tr("Ancora nessun tag.").into(), ..Default::default() });
                         acts.push(Act::None);
                     } else {
                         blocks.push(B { kind: K::Pills, cards: cur.iter().map(|t| C { title: tags::label(t), icon: Ic::Close, ..Default::default() }).collect(), ..Default::default() });
@@ -1542,19 +1545,19 @@ impl App {
                 }
                 let unused = self.unused_tags(tracks);
                 if !unused.is_empty() {
-                    blocks.push(B { kind: K::Text, title: "Già usati".into(), value: 12.0, ..Default::default() });
+                    blocks.push(B { kind: K::Text, title: tr("Già usati").into(), value: 12.0, ..Default::default() });
                     acts.push(Act::None);
                     blocks.push(B { kind: K::Chips, cards: unused.iter().map(|t| card(&tags::label(t))).collect(), ..Default::default() });
                     acts.push(Act::Key("tags-dialog"));
                 }
-                (0, title, body, true, "Nuovo tag (es. corsa chill)", "Fatto", false, "")
+                (0, title, body, true, tr("Nuovo tag (es. corsa chill)"), tr("Fatto"), false, "")
             }
             Dialog::Links { load, track, photos, saving } => {
                 // Righe come la scheda "Artisti e album" del player (LinkRow): attesa ed errori
                 // vanno nel testo della finestra.
                 let mut body = String::new();
                 ds.set_busy(matches!(load, Load::Loading));
-                ds.set_progress(if matches!(load, Load::Loading) { "Cerco artisti e album…".into() } else { SharedString::new() });
+                ds.set_progress(if matches!(load, Load::Loading) { tr("Cerco artisti e album…").into() } else { SharedString::new() });
                 match load {
                     Load::Loading => {}
                     Load::Failed(e) => body = e.clone(),
@@ -1562,23 +1565,23 @@ impl App {
                         blocks = self.link_rows(l, &track.thumbnail, photos, *saving);
                         acts = vec![Act::Key("dialog-link"); blocks.len()];
                         if blocks.is_empty() {
-                            body = "Nessun artista o album collegato a questo brano.".into();
+                            body = tr("Nessun artista o album collegato a questo brano.").into();
                         }
                     }
                 }
-                (2, "Artisti e album".into(), body, false, "", "", false, "Chiudi")
+                (2, tr("Artisti e album").into(), body, false, "", "", false, tr("Chiudi"))
             }
             Dialog::Pair => {
                 let (title, body) = self.pair_dialog_text();
-                (0, title, body, false, "", "", false, "Annulla")
+                (0, title, body, false, "", "", false, tr("Annulla"))
             }
             Dialog::Devices => {
                 self.devices_blocks(&mut blocks, &mut acts);
-                (2, "Dove ascolti".into(), String::new(), false, "", "", false, "Chiudi")
+                (2, tr("Dove ascolti").into(), String::new(), false, "", "", false, tr("Chiudi"))
             }
             Dialog::AddTracks(a) => {
                 let title = self.add_tracks_blocks(a, &ds.get_text(), &mut blocks, &mut acts);
-                (1, title, String::new(), true, "Cerca brani", "Fine", false, "")
+                (1, title, String::new(), true, tr("Cerca brani"), tr("Fine"), false, "")
             }
             Dialog::Update => {
                 let (title, body, confirm, cancel) = self.update_dialog_parts();
@@ -1595,7 +1598,7 @@ impl App {
                     blocks.push(B { kind: K::Info, title: r.reason.clone(), subtitle: label, ..Default::default() });
                     acts.push(Act::None);
                 }
-                (0, skipped_title(&rows), "Non trovati su YouTube Music durante l'importazione.".into(), false, "", "Non mostrare più", false, "Chiudi")
+                (0, skipped_title(&rows), tr("Non trovati su YouTube Music durante l'importazione.").into(), false, "", tr("Non mostrare più"), false, tr("Chiudi"))
             }
         };
         ds.set_style(style);
@@ -1653,7 +1656,7 @@ impl App {
                 let n = self.lib.add_to_playlist(&uid, &tracks);
                 let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
                 self.close_dialog();
-                self.toast(if n == 0 { format!("Già in \"{name}\"") } else { format!("Aggiunto a \"{name}\"") });
+                self.toast(if n == 0 { tf!("Già in \"{name}\""; name = name) } else { tf!("Aggiunto a \"{name}\""; name = name) });
                 self.render();
             }
             (Some(Dialog::Links { .. }), t) => {
@@ -1706,10 +1709,10 @@ impl App {
                 let uid = self.lib.create_playlist(&text, "local", None, &tracks);
                 self.close_dialog();
                 if tracks.is_empty() {
-                    self.toast(format!("Playlist \"{text}\" creata"));
+                    self.toast(tf!("Playlist \"{text}\" creata"; text = text));
                     self.open_target(Target::Local(uid));
                 } else {
-                    self.toast(format!("Aggiunto a \"{text}\""));
+                    self.toast(tf!("Aggiunto a \"{text}\""; text = text));
                     self.render();
                 }
             }
@@ -1726,13 +1729,13 @@ impl App {
                 if matches!(self.stack.last(), Some((Page::Local(v), _)) if v.uid == uid) {
                     self.back();
                 }
-                self.toast(format!("\"{name}\" eliminata"));
+                self.toast(tf!("\"{name}\" eliminata"; name = name));
                 self.render();
             }
             Dialog::ResetStats => {
                 self.lib.clear_plays();
                 self.close_dialog();
-                self.toast("Statistiche azzerate");
+                self.toast(tr("Statistiche azzerate"));
                 self.render();
             }
             Dialog::Import { cancel, .. } => {
@@ -1775,11 +1778,11 @@ impl App {
         self.show_dialog();
         let ds = self.ui.global::<DialogState>();
         ds.set_busy(true);
-        ds.set_progress("Leggo la playlist…".into());
+        ds.set_progress(tr("Leggo la playlist…").into());
         let net = self.net.clone();
         std::thread::spawn(move || {
             let r = importer::import(&net.ex.it, &url, &cancel, |p| {
-                let text = if p.total > 0 { format!("{} • {}/{} • trovati {}", p.title, p.processed, p.total, p.matched) } else { p.label.clone() };
+                let text = if p.total > 0 { tf!("{} • {}/{} • trovati {}", p.title, p.processed, p.total, p.matched) } else { p.label.clone() };
                 let _ = slint::invoke_from_event_loop(move || {
                     with_app(move |app| {
                         if matches!(app.dialog, Some(Dialog::Import { .. })) {
@@ -1811,11 +1814,11 @@ impl App {
                             let skipped = if res.skipped.is_empty() {
                                 String::new()
                             } else if res.skipped.iter().any(|s| s.count == 0) {
-                                " (alcuni non importati)".into()
+                                tr(" (alcuni non importati)").into()
                             } else {
-                                format!(" ({} non importati)", res.skipped.iter().map(|s| s.count).sum::<u32>())
+                                tf!(" ({} non importati)", res.skipped.iter().map(|s| s.count).sum::<u32>())
                             };
-                            app.toast(format!("Importata \"{}\": {} brani{skipped}", res.name, res.tracks.len()));
+                            app.toast(tf!("Importata \"{}\": {} brani{skipped}", res.name, res.tracks.len(); skipped = skipped));
                             app.open_target(Target::Local(uid));
                         }
                         Err(e) => {
@@ -1907,8 +1910,8 @@ impl App {
         bases.save(&path);
         match changed.as_slice() {
             [] => {}
-            [one] => self.toast(format!("Playlist \"{one}\" aggiornata da YouTube")),
-            many => self.toast(format!("{} playlist aggiornate da YouTube", many.len())),
+            [one] => self.toast(tf!("Playlist \"{one}\" aggiornata da YouTube"; one = one)),
+            many => self.toast(tf!("{} playlist aggiornate da YouTube", many.len())),
         }
         if !changed.is_empty() {
             self.render();
@@ -1923,22 +1926,22 @@ impl App {
         let text = match serde_json::to_string_pretty(&snap) {
             Ok(t) => t,
             Err(e) => {
-                self.toast(format!("Backup non salvato: {e}"));
+                self.toast(tf!("Backup non salvato: {e}"; e = e));
                 return;
             }
         };
         let owner = crate::win::foreground();
         let name = format!("hybris-backup-{}.json", timeutil::today().iso());
         std::thread::spawn(move || {
-            let Some(path) = crate::win::file_dialog(owner, true, "Esporta la libreria", &name) else { return };
+            let Some(path) = crate::win::file_dialog(owner, true, tr("Esporta la libreria"), &name) else { return };
             let r = std::fs::write(&path, text);
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(move |app| match r {
                     Ok(()) => {
                         diag::log(format!("Backup salvato in {}", path.display()));
-                        app.toast(format!("Backup salvato: {n} playlist, cuori, tag e ascolti"));
+                        app.toast(tf!("Backup salvato: {n} playlist, cuori, tag e ascolti"; n = n));
                     }
-                    Err(e) => app.toast(format!("Backup non salvato: {e}")),
+                    Err(e) => app.toast(tf!("Backup non salvato: {e}"; e = e)),
                 })
             });
         });
@@ -1947,23 +1950,23 @@ impl App {
     fn import_backup(&mut self) {
         let owner = crate::win::foreground();
         std::thread::spawn(move || {
-            let Some(path) = crate::win::file_dialog(owner, false, "Importa un backup", "") else { return };
+            let Some(path) = crate::win::file_dialog(owner, false, tr("Importa un backup"), "") else { return };
             let r = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| backup::parse(&t));
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(move |app| match r {
                     Ok(b) => {
                         let plan = backup::plan(&app.lib.snapshot(env!("CARGO_PKG_VERSION")), &b);
                         if plan.is_empty() {
-                            app.toast("Backup importato: la libreria aveva già tutto");
+                            app.toast(tr("Backup importato: la libreria aveva già tutto"));
                             return;
                         }
                         let what = plan.describe();
                         app.lib.apply(plan);
-                        app.toast(format!("Backup importato: {what}"));
+                        app.toast(tf!("Backup importato: {what}"; what = what));
                         app.update_track_flags();
                         app.render();
                     }
-                    Err(e) => app.toast(format!("Backup non importato: {e}")),
+                    Err(e) => app.toast(tf!("Backup non importato: {e}"; e = e)),
                 })
             });
         });
@@ -2004,56 +2007,56 @@ impl App {
             urls.push(cover);
         };
         if s.is_empty() {
-            push("Il tuo Wrapped".into(), String::new(), "Ancora niente da raccontare".into(), "Ascolta un po' di musica e torna qui.".into(), String::new(), Vec::new(), false);
+            push(tr("Il tuo Wrapped").into(), String::new(), tr("Ancora niente da raccontare").into(), tr("Ascolta un po' di musica e torna qui.").into(), String::new(), Vec::new(), false);
         } else {
-            push("Il tuo Wrapped".into(), String::new(), range.label.clone(), format!("{}. Ecco com'è andata, tocca per andare avanti.", range.label), String::new(), Vec::new(), false);
-            push("Hai ascoltato".into(), minutes_label(s.minutes), "di musica".into(), format!("{} ascolti, {} brani diversi", num(s.plays), num(s.distinct_tracks)), String::new(), Vec::new(), true);
+            push(tr("Il tuo Wrapped").into(), String::new(), range.label.clone(), tf!("{}. Ecco com'è andata, tocca per andare avanti.", range.label), String::new(), Vec::new(), false);
+            push(tr("Hai ascoltato").into(), minutes_label(s.minutes), tr("di musica").into(), tf!("{} ascolti, {} brani diversi", num(s.plays), num(s.distinct_tracks)), String::new(), Vec::new(), true);
             if let Some(a) = s.top_artists.first() {
-                push("Il tuo artista n. 1".into(), String::new(), a.name.clone(), format!("{} · {} brani", minutes_label(a.listened_ms / 60_000), a.tracks), a.thumb_url.clone(), Vec::new(), false);
+                push(tr("Il tuo artista n. 1").into(), String::new(), a.name.clone(), tf!("{} · {} brani", minutes_label(a.listened_ms / 60_000), a.tracks), a.thumb_url.clone(), Vec::new(), false);
             }
             if s.top_artists.len() > 1 {
                 let lines = s.top_artists.iter().enumerate().map(|(i, a)| C { title: format!("{}. {}", i + 1, a.name), subtitle: minutes_label(a.listened_ms / 60_000), cover: a.thumb_url.clone(), round: true, ..Default::default() }).collect();
-                push("I tuoi artisti top".into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+                push(tr("I tuoi artisti top").into(), String::new(), String::new(), String::new(), String::new(), lines, true);
             }
             if let Some(t) = s.top_tracks.first() {
-                push("La tua canzone".into(), String::new(), t.title.clone(), format!("{} · L'hai ascoltata {} volte", t.artist, t.plays), t.thumb_url.clone(), Vec::new(), false);
+                push(tr("La tua canzone").into(), String::new(), t.title.clone(), tf!("{} · L'hai ascoltata {} volte", t.artist, t.plays), t.thumb_url.clone(), Vec::new(), false);
             }
             if s.top_tracks.len() > 1 {
                 let lines = s.top_tracks.iter().enumerate().map(|(i, t)| C { title: format!("{}. {}", i + 1, t.title), subtitle: t.artist.clone(), cover: t.thumb_url.clone(), ..Default::default() }).collect();
-                push("Le tue canzoni top".into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+                push(tr("Le tue canzoni top").into(), String::new(), String::new(), String::new(), String::new(), lines, true);
             }
             let (kind, line) = stats::listener_type(s.peak_hour());
             let mut sub = line.to_string();
             if let Some(h) = s.peak_hour() {
-                sub.push_str(&format!("\nIl tuo picco: alle {h}:00"));
+                sub.push_str(&tf!("\nIl tuo picco: alle {h}:00"; h = h));
             }
             if let Some((d, m)) = s.busiest_day() {
-                sub.push_str(&format!("\nIl giorno più intenso: {} ({})", timeutil::day_month(d), minutes_label(m)));
+                sub.push_str(&tf!("\nIl giorno più intenso: {} ({})", timeutil::day_month(d), minutes_label(m)));
             }
-            push("Che ascoltatore sei?".into(), String::new(), kind.into(), sub, String::new(), Vec::new(), false);
+            push(tr("Che ascoltatore sei?").into(), String::new(), kind.into(), sub, String::new(), Vec::new(), false);
             if s.new_artists > 0 {
-                push("Esploratore".into(), num(s.new_artists), "artisti scoperti per la prima volta".into(), String::new(), String::new(), Vec::new(), true);
+                push(tr("Esploratore").into(), num(s.new_artists), tr("artisti scoperti per la prima volta").into(), String::new(), String::new(), Vec::new(), true);
             }
             let mut lines = vec![
-                C { title: minutes_label(s.minutes), subtitle: "di musica".into(), ..Default::default() },
-                C { title: num(s.distinct_tracks), subtitle: "brani diversi".into(), ..Default::default() },
+                C { title: minutes_label(s.minutes), subtitle: tr("di musica").into(), ..Default::default() },
+                C { title: num(s.distinct_tracks), subtitle: tr("brani diversi").into(), ..Default::default() },
                 C { title: num(s.distinct_artists), subtitle: "artisti".into(), ..Default::default() },
             ];
             if s.best_streak_days > 1 {
-                lines.push(C { title: s.best_streak_days.to_string(), subtitle: "giorni di fila con la musica".into(), ..Default::default() });
+                lines.push(C { title: s.best_streak_days.to_string(), subtitle: tr("giorni di fila con la musica").into(), ..Default::default() });
             }
-            push(format!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, false);
+            push(tf!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, false);
         }
         let (tracks, label) = top_tracks(&s);
         let palette = p.clone();
         let share = {
-            let mut t = format!("Il mio Hybris Wrapped · {}\n", range.fixed_label());
-            t.push_str(&format!("{} di musica\n", minutes_label(s.minutes)));
+            let mut t = tf!("Il mio Hybris Wrapped · {}\n", range.fixed_label());
+            t.push_str(&tf!("{} di musica\n", minutes_label(s.minutes)));
             if let Some(a) = s.top_artists.first() {
-                t.push_str(&format!("Artista n. 1: {}\n", a.name));
+                t.push_str(&tf!("Artista n. 1: {}\n", a.name));
             }
             if let Some(tr) = s.top_tracks.first() {
-                t.push_str(&format!("Canzone: {} – {}\n", tr.title, tr.artist));
+                t.push_str(&tf!("Canzone: {} – {}\n", tr.title, tr.artist));
             }
             t
         };
@@ -2105,27 +2108,27 @@ impl App {
         let data = STORY.with(|c| c.borrow().as_ref().map(|s| (s.summary.clone(), s.palette.clone())));
         let Some((summary, palette)) = data else { return };
         if summary.is_empty() {
-            self.toast("Ancora niente da condividere: ascolta un po' di musica");
+            self.toast(tr("Ancora niente da condividere: ascolta un po' di musica"));
             return;
         }
         let owner = crate::win::foreground();
         let http = self.net.http.clone();
         let name = format!("hybris-wrapped-{}.png", timeutil::today().iso());
-        self.toast(if to_clipboard { "Preparo l'immagine…" } else { "Scegli dove salvare l'immagine" });
+        self.toast(if to_clipboard { tr("Preparo l'immagine…") } else { tr("Scegli dove salvare l'immagine") });
         std::thread::spawn(move || {
             let path = if to_clipboard {
                 None
             } else {
-                match crate::win::file_dialog_for(owner, true, "Salva l'immagine del Wrapped", &name, "Immagine PNG (*.png)\0*.png\0Tutti i file\0*.*\0\0", "png") {
+                match crate::win::file_dialog_for(owner, true, tr("Salva l'immagine del Wrapped"), &name, tr("Immagine PNG (*.png)\0*.png\0Tutti i file\0*.*\0\0"), "png") {
                     Some(p) => Some(p),
                     None => return,
                 }
             };
             let png = build_wrapped_png(&http, &summary, &palette);
             let msg = png.and_then(|(png, img)| match &path {
-                Some(p) => std::fs::write(p, &png).map(|_| "Immagine salvata".to_string()).map_err(|e| e.to_string()),
-                None if crate::win::copy_image(&crate::wrapped_image::to_dib(&img), &png) => Ok("Immagine copiata: incollala dove vuoi".to_string()),
-                None => Err("appunti non disponibili, riprova".to_string()),
+                Some(p) => std::fs::write(p, &png).map(|_| tr("Immagine salvata").to_string()).map_err(|e| e.to_string()),
+                None if crate::win::copy_image(&crate::wrapped_image::to_dib(&img), &png) => Ok(tr("Immagine copiata: incollala dove vuoi").to_string()),
+                None => Err(tr("appunti non disponibili, riprova").to_string()),
             });
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(move |app| match msg {
@@ -2133,7 +2136,7 @@ impl App {
                         diag::log(format!("Wrapped come immagine: {m}"));
                         app.toast(m);
                     }
-                    Err(e) => app.toast(format!("Immagine non creata: {e}")),
+                    Err(e) => app.toast(tf!("Immagine non creata: {e}"; e = e)),
                 })
             });
         });
@@ -2153,9 +2156,9 @@ impl App {
             3 | 4 => self.share_image(i == 4),
             _ => {
                 if crate::win::copy_text(&share) {
-                    self.toast("Testo copiato negli appunti: incollalo dove vuoi");
+                    self.toast(tr("Testo copiato negli appunti: incollalo dove vuoi"));
                 } else {
-                    self.toast("Appunti non disponibili, riprova");
+                    self.toast(tr("Appunti non disponibili, riprova"));
                 }
             }
         }
@@ -2180,7 +2183,7 @@ fn build_wrapped_png(http: &ureq::Agent, s: &Summary, pal: &theme::Palette) -> R
 /// Brani più ascoltati del periodo come coda, con il nome della playlist del Wrapped.
 fn top_tracks(s: &Summary) -> (Vec<Track>, String) {
     let tracks = s.top_tracks.iter().map(|t| Track { id: t.track_id.clone(), title: t.title.clone(), artists: t.artist.clone(), thumbnail: t.thumb_url.clone(), ..Default::default() }).collect();
-    (tracks, format!("Wrapped · {}", s.range.fixed_label()))
+    (tracks, tf!("Wrapped · {}", s.range.fixed_label()))
 }
 
 /// Ricerca come MainViewModel.search: in "Tutto" anche la lista completa dei brani, in parallelo.
@@ -2238,11 +2241,11 @@ fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult,
 fn query_recent(res: &SearchResult) -> crate::searchhist::RecentSearch {
     let q = res.query.trim();
     let (thumb, what) = match &res.top {
-        Some(TopResult::Artist(a)) => (a.thumb.clone(), "Artista".to_string()),
-        Some(TopResult::Album(a)) => (a.thumb.clone(), "Album".to_string()),
-        Some(TopResult::Playlist(p)) => (p.thumb.clone(), "Playlist".to_string()),
-        Some(TopResult::Song(t)) => (t.thumbnail.clone(), format!("Brano • {}", t.artists)),
-        None => (res.results.first().map(|t| t.thumbnail.clone()).unwrap_or_default(), "Ricerca".to_string()),
+        Some(TopResult::Artist(a)) => (a.thumb.clone(), tr("Artista").to_string()),
+        Some(TopResult::Album(a)) => (a.thumb.clone(), tr("Album").to_string()),
+        Some(TopResult::Playlist(p)) => (p.thumb.clone(), tr("Playlist").to_string()),
+        Some(TopResult::Song(t)) => (t.thumbnail.clone(), tf!("Brano • {}", t.artists)),
+        None => (res.results.first().map(|t| t.thumbnail.clone()).unwrap_or_default(), tr("Ricerca").to_string()),
     };
     crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Query, q, q, &what, &thumb)
 }

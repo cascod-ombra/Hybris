@@ -12,6 +12,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
+use crate::i18n::tr;
 
 pub const RELEASES_URL: &str = "https://api.github.com/repos/cascod-ombra/Hybris/releases?per_page=30";
 const TAG_PREFIX: &str = "windows-";
@@ -79,8 +80,8 @@ pub fn plain_notes(body: &str) -> String {
 /// La release Windows più nuova di `current` (None se non ce n'è). Ignora bozze, tag di
 /// Android, versioni illeggibili e, per l'EXE, file senza SHA-256 o di misura strana.
 pub fn pick(json: &str, current: (u32, u32)) -> Result<Option<Update>, String> {
-    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("risposta non valida: {e}"))?;
-    let list = v.as_array().ok_or("risposta non valida: non è un elenco")?;
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|e| tf!("risposta non valida: {e}"; e = e))?;
+    let list = v.as_array().ok_or(tr("risposta non valida: non è un elenco"))?;
     let mut best: Option<Update> = None;
     for r in list {
         if r["draft"].as_bool() == Some(true) {
@@ -138,7 +139,7 @@ pub fn auto_check_enabled() -> bool {
 
 /// Chiede le release a GitHub. Gli errori (offline, limite di richieste) tornano come testo breve.
 pub fn check(http: &ureq::Agent) -> Result<Option<Update>, String> {
-    let current = version_key(&current_version()).ok_or("versione dell'app illeggibile")?;
+    let current = version_key(&current_version()).ok_or(tr("versione dell'app illeggibile"))?;
     let mut r = http
         .get(RELEASES_URL)
         .header("Accept", "application/vnd.github+json")
@@ -148,7 +149,7 @@ pub fn check(http: &ureq::Agent) -> Result<Option<Update>, String> {
         .map_err(|e| format!("rete: {e}"))?;
     let status = r.status().as_u16();
     if status != 200 {
-        return Err(format!("GitHub ha risposto {status}"));
+        return Err(tf!("GitHub ha risposto {status}"; status = status));
     }
     let body = r.body_mut().with_config().limit(4 * 1024 * 1024).read_to_string().map_err(|e| format!("lettura: {e}"))?;
     pick(&body, current)
@@ -196,7 +197,7 @@ pub fn download(http: &ureq::Agent, a: &Asset, dir: &Path, cancel: &std::sync::a
             Err(e) => {
                 drop(file);
                 let _ = std::fs::remove_file(&part);
-                return Err(format!("download interrotto: {e}"));
+                return Err(tf!("download interrotto: {e}"; e = e));
             }
         };
         if n == 0 {
@@ -219,7 +220,7 @@ pub fn download(http: &ureq::Agent, a: &Asset, dir: &Path, cancel: &std::sync::a
     let sha: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if got != a.size || sha != a.sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err(if got != a.size { format!("file incompleto ({got} di {} byte)", a.size) } else { "il file scaricato non corrisponde (SHA-256 diverso): scartato".into() });
+        return Err(if got != a.size { tf!("file incompleto ({got} di {} byte)", a.size; got = got) } else { tr("il file scaricato non corrisponde (SHA-256 diverso): scartato").into() });
     }
     let _ = std::fs::remove_file(&dest);
     std::fs::rename(&part, &dest).map_err(|e| format!("rinomina: {e}"))?;
@@ -232,11 +233,11 @@ pub fn download(http: &ureq::Agent, a: &Asset, dir: &Path, cancel: &std::sync::a
 pub fn replace_exe(current: &Path, new_exe: &Path) -> Result<PathBuf, String> {
     let old = old_path(current);
     let _ = std::fs::remove_file(&old);
-    std::fs::rename(current, &old).map_err(|e| format!("non posso spostare l'EXE in uso ({e}); la cartella è scrivibile?"))?;
+    std::fs::rename(current, &old).map_err(|e| tf!("non posso spostare l'EXE in uso ({e}); la cartella è scrivibile?"; e = e))?;
     if let Err(e) = std::fs::copy(new_exe, current) {
         let _ = std::fs::remove_file(current);
         let _ = std::fs::rename(&old, current);
-        return Err(format!("copia del nuovo EXE non riuscita: {e}"));
+        return Err(tf!("copia del nuovo EXE non riuscita: {e}"; e = e));
     }
     Ok(old)
 }

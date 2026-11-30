@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
+use crate::i18n::tr;
 
 pub const PROTO: u8 = 1;
 /// Versione più alta che il PC capisce. La 2 aggiunge i brani dei tuoi file (`local-…`) in
@@ -195,10 +196,10 @@ fn check_track(t: &WTrack) -> Result<(), &'static str> {
 
 fn check_track_v(t: &WTrack, v: u8) -> Result<(), &'static str> {
     if !is_sync_id(&t.id, v) {
-        return Err("id brano");
+        return Err(tr("id brano"));
     }
     if !clean_text(&t.title, MAX_TEXT) || !clean_text(&t.artists, MAX_TEXT) {
-        return Err("testo brano");
+        return Err(tr("testo brano"));
     }
     if t.dur > 24 * 3600 {
         return Err("durata");
@@ -211,31 +212,31 @@ fn check_track_v(t: &WTrack, v: u8) -> Result<(), &'static str> {
 
 pub fn check_snapshot(s: &Snapshot, v: u8) -> Result<(), &'static str> {
     if s.tracks.len() > MAX_TRACKS || s.favs.len() > MAX_TRACKS || s.playlists.len() > MAX_PLAYLISTS {
-        return Err("troppi elementi");
+        return Err(tr("troppi elementi"));
     }
     s.tracks.iter().try_for_each(|t| check_track_v(t, v))?;
     if !s.favs.iter().all(|id| is_sync_id(id, v)) {
-        return Err("id preferito");
+        return Err(tr("id preferito"));
     }
     let mut uids = HashSet::new();
     let mut total = 0usize;
     for p in &s.playlists {
         if !is_hex(&p.uid, 32) || !uids.insert(p.uid.as_str()) {
-            return Err("uid playlist");
+            return Err(tr("uid playlist"));
         }
         let name_len = p.name.trim().chars().count();
         if name_len == 0 || !clean_text(&p.name, 200) {
-            return Err("nome playlist");
+            return Err(tr("nome playlist"));
         }
         if !matches!(p.src.as_str(), "local" | "youtube" | "spotify") || !clean_url(&p.url) {
-            return Err("origine playlist");
+            return Err(tr("origine playlist"));
         }
         if !(0..=MAX_TIME_MS).contains(&p.upd) {
-            return Err("data playlist");
+            return Err(tr("data playlist"));
         }
         total += p.ids.len();
         if p.ids.len() > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.iter().all(|id| is_sync_id(id, v)) {
-            return Err("brani playlist");
+            return Err(tr("brani playlist"));
         }
     }
     Ok(())

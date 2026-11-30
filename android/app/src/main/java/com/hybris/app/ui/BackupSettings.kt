@@ -30,6 +30,7 @@ import com.hybris.app.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.hybris.app.i18n.tr
 
 /** Backup su un file scelto dall'utente (anche Google Drive, dal selettore di Android) e importazione. */
 @Composable
@@ -44,26 +45,25 @@ internal fun BackupSettingsSection(viewModel: MainViewModel) {
     }
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("File di backup", color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(tr("File di backup"), color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         if (busy) CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
     }
     Text(
-        "Playlist, cuori, tag, ascolti e testi in un file tuo. I brani scaricati non sono inclusi.",
+        tr("Playlist, cuori, tag, ascolti e testi in un file tuo. I brani scaricati non sono inclusi."),
         color = TextSecondary, fontSize = 13.sp
     )
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BackupButton("Esporta", Icons.Outlined.Share, enabled = !busy) {
+        BackupButton(tr("Esporta"), Icons.Outlined.Share, enabled = !busy) {
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date())
             exportLauncher.launch("hybris-backup-$day.json")
         }
-        BackupButton("Importa", Icons.Outlined.Download, enabled = !busy) {
+        BackupButton(tr("Importa"), Icons.Outlined.Download, enabled = !busy) {
             importLauncher.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
         }
     }
     Text(
-        "Importare aggiunge solo quello che manca, anche le playlist cancellate dopo il backup: " +
-            "non cancella niente. Per Google Drive scegli Drive nel selettore dei file.",
+        tr("Importare aggiunge solo quello che manca, anche le playlist cancellate dopo il backup: non cancella niente. Per Google Drive scegli Drive nel selettore dei file."),
         color = TextSecondary, fontSize = 12.sp
     )
 }

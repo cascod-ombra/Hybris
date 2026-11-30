@@ -160,7 +160,7 @@ fn touch(path: &Path) {
 
 /// Scrive su "<nome>.<n>.tmp" e rinomina: chi legge vede il file vecchio o quello completo.
 fn write_atomic(path: &Path, bytes: &[u8], n: u64) -> bool {
-    let tmp = path.with_extension(format!("{}.{n}.tmp", std::process::id()));
+    let tmp = path.with_extension(format!("{}.{n}.tmp", std::process::id(), n = n));
     let ok = fs::File::create(&tmp).and_then(|mut f| f.write_all(bytes)).is_ok() && fs::rename(&tmp, path).is_ok();
     if !ok {
         let _ = fs::remove_file(&tmp);

@@ -245,7 +245,7 @@ export component AppWindow inherits Window {
                 height: 56px;
                 IconBtn {
                     icon: Icons.back;
-                    label: "Indietro";
+                    label: @tr("ui" => "Indietro");
                     clicked => { root.back(); }
                 }
                 Text {
@@ -347,25 +347,25 @@ export component AppWindow inherits Window {
                             padding: 4px;
                             GlassTab {
                                 kind: 0;
-                                label: "Home";
+                                label: @tr("ui" => "Home");
                                 selected: root.tab == 0;
                                 clicked => { root.tab-clicked(0); }
                             }
                             GlassTab {
                                 kind: 1;
-                                label: "Cerca";
+                                label: @tr("ui" => "Cerca");
                                 selected: root.tab == 1;
                                 clicked => { root.tab-clicked(1); }
                             }
                             GlassTab {
                                 kind: 2;
-                                label: "La tua libreria";
+                                label: @tr("ui" => "La tua libreria");
                                 selected: root.tab == 2;
                                 clicked => { root.tab-clicked(2); }
                             }
                             GlassTab {
                                 kind: 3;
-                                label: "Impostazioni";
+                                label: @tr("ui" => "Impostazioni");
                                 selected: root.tab == 3;
                                 clicked => { root.tab-clicked(3); }
                             }
@@ -429,7 +429,7 @@ export component AppWindow inherits Window {
                     height: 56px;
                     IconBtn {
                         icon: Icons.arrow-down;
-                        label: "Chiudi la coda";
+                        label: @tr("ui" => "Chiudi la coda");
                         icon-size: 30px;
                         clicked => {
                             root.show-queue = false;
@@ -438,7 +438,7 @@ export component AppWindow inherits Window {
                     }
                     Text {
                         horizontal-stretch: 1;
-                        text: "Coda";
+                        text: @tr("ui" => "Coda");
                         color: Theme.text;
                         font-size: 20px;
                         font-weight: 700;

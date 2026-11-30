@@ -11,9 +11,14 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
+import com.hybris.app.i18n.tr
+import com.hybris.app.i18n.I18n
 
-enum class StatsPeriod(val label: String) {
-    WEEK("Settimana"), MONTH("Mese"), YEAR("Anno"), ALL("Sempre")
+enum class StatsPeriod(private val labelIt: String) {
+    WEEK("Settimana"), MONTH("Mese"), YEAR("Anno"), ALL("Sempre");
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
 }
 
 /** Intervallo [from, to) in millisecondi, con un'etichetta leggibile. */
@@ -31,7 +36,7 @@ data class StatsRange(
 fun StatsRange.fixedLabel(): String = when (period) {
     StatsPeriod.WEEK -> {
         val last = endDateExclusive.minusDays(1)
-        val f = java.time.format.DateTimeFormatter.ofPattern("d MMM", java.util.Locale.ITALIAN)
+        val f = java.time.format.DateTimeFormatter.ofPattern("d MMM", I18n.locale)
         "${startDate.format(f)} – ${last.format(f)} ${last.year}"
     }
     else -> label
@@ -95,13 +100,13 @@ class StatsRepository(private val dao: StatsDao) {
         }
         val label = when (period) {
             StatsPeriod.WEEK -> when (offset) {
-                0 -> "Questa settimana"
-                -1 -> "Settimana scorsa"
+                0 -> tr("Questa settimana")
+                -1 -> tr("Settimana scorsa")
                 else -> "${start.format(DAY_MONTH)} – ${end.minusDays(1).format(DAY_MONTH)}"
             }
             StatsPeriod.MONTH -> start.format(MONTH_YEAR).replaceFirstChar { it.titlecase(ITALIAN) }
             StatsPeriod.YEAR -> start.year.toString()
-            StatsPeriod.ALL -> "Da sempre"
+            StatsPeriod.ALL -> tr("Da sempre")
         }
         return StatsRange(
             period, offset,
@@ -169,9 +174,10 @@ class StatsRepository(private val dao: StatsDao) {
     private fun TrackHistoryRow.toAffinity() = TrackAffinity(plays, completes, skips, lastAt)
 
     companion object {
-        private val ITALIAN = Locale.ITALIAN
-        private val DAY_MONTH = DateTimeFormatter.ofPattern("d MMM", ITALIAN)
-        private val MONTH_YEAR = DateTimeFormatter.ofPattern("MMMM yyyy", ITALIAN)
+        // Lingua dell'app (I18n): si leggono ogni volta, la lingua può cambiare con l'app aperta.
+        private val ITALIAN: Locale get() = I18n.locale
+        private val DAY_MONTH: DateTimeFormatter get() = DateTimeFormatter.ofPattern("d MMM", ITALIAN)
+        private val MONTH_YEAR: DateTimeFormatter get() = DateTimeFormatter.ofPattern("MMMM yyyy", ITALIAN)
 
         /** Serie più lunga di giorni consecutivi con almeno un minuto di ascolto. */
         fun bestStreak(days: Set<LocalDate>): Int {
@@ -199,12 +205,12 @@ class StatsRepository(private val dao: StatsDao) {
 
         /** Etichetta "personalità" in base all'ora preferita, come le card del Wrapped. */
         fun listenerType(peakHour: Int?): Pair<String, String> = when (peakHour) {
-            null -> "Ascoltatore misterioso" to "Ancora pochi dati per capirlo."
-            in 5..10 -> "Mattiniero" to "La tua musica parte con il caffè."
-            in 11..14 -> "Pausa pranzo" to "Il tuo picco è a metà giornata."
-            in 15..18 -> "Pomeridiano" to "Il pomeriggio è il tuo momento."
-            in 19..22 -> "Serale" to "La sera alzi il volume."
-            else -> "Nottambulo" to "Ascolti quando gli altri dormono."
+            null -> tr("Ascoltatore misterioso") to tr("Ancora pochi dati per capirlo.")
+            in 5..10 -> tr("Mattiniero") to tr("La tua musica parte con il caffè.")
+            in 11..14 -> tr("Pausa pranzo") to tr("Il tuo picco è a metà giornata.")
+            in 15..18 -> tr("Pomeridiano") to tr("Il pomeriggio è il tuo momento.")
+            in 19..22 -> tr("Serale") to tr("La sera alzi il volume.")
+            else -> tr("Nottambulo") to tr("Ascolti quando gli altri dormono.")
         }
     }
 }

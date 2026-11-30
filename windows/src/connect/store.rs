@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::crypto::{hex, random, sha256};
 use super::proto::Snapshot;
+use crate::i18n::tr;
 
 pub const MAX_DEVICES: usize = 8;
 
@@ -177,11 +178,11 @@ pub fn identity(dir: &Path) -> Result<Identity, String> {
     }
     let key = rcgen::KeyPair::generate().map_err(|e| format!("chiave: {e}"))?;
     let mut params = rcgen::CertificateParams::new(vec!["hybris.local".to_string()]).map_err(|e| format!("certificato: {e}"))?;
-    params.distinguished_name.push(rcgen::DnType::CommonName, "Hybris PC");
+    params.distinguished_name.push(rcgen::DnType::CommonName, tr("Hybris PC"));
     let cert = params.self_signed(&key).map_err(|e| format!("certificato: {e}"))?;
     let cert_der = cert.der().to_vec();
     let key_der = key.serialize_der();
-    let enc = super::crypto::protect(&key_der).ok_or("DPAPI non disponibile")?;
+    let enc = super::crypto::protect(&key_der).ok_or(tr("DPAPI non disponibile"))?;
     write_atomic(&cert_path, &cert_der).map_err(|e| e.to_string())?;
     write_atomic(&key_path, &enc).map_err(|e| e.to_string())?;
     let fingerprint = sha256(&[&cert_der]);

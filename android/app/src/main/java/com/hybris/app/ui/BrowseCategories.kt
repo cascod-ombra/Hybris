@@ -45,12 +45,16 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.components.LocalBarInset
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Playlist editoriale di YouTube Music (ID "RDCLAK5uy_…": YouTube la aggiorna da sola). */
 internal class BrowsePlaylist(val id: String, val title: String)
 
 /** Una categoria di "Sfoglia tutto": nome, colore del riquadro e le sue playlist. */
-internal class BrowseCategory(val key: String, val title: String, val color: Long, val playlists: List<BrowsePlaylist>)
+internal class BrowseCategory(val key: String, private val titleIt: String, val color: Long, val playlists: List<BrowsePlaylist>) {
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val title: String get() = tr(titleIt)
+}
 
 /*
  * Le 18 categorie scelte nella 1.21. I nomi della lista sono in gran parte di
@@ -186,7 +190,7 @@ fun BrowseAllGrid(savedCoverOf: (String) -> String?, coverOf: suspend (String) -
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(span = { GridItemSpan(2) }) {
-            Text("Sfoglia tutto", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+            Text(tr("Sfoglia tutto"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
         }
         items(BROWSE_CATEGORIES, key = { it.key }) { c ->
             val base = Color(c.color)
@@ -271,14 +275,14 @@ internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, n
                 Column {
                     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = nav.back, modifier = Modifier.padding(start = 0.dp)) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Indietro", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White)
                         }
                     }
                     Text(
                         detail.title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)
                     )
-                    Text("Playlist", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                    Text(tr("Playlist"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
                 }
             }
             items(category?.playlists.orEmpty(), key = { it.id }) { p ->
@@ -296,7 +300,7 @@ internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, n
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)
                     )
                     Text(
-                        page?.let { "YouTube Music · ${it.tracks.size} brani" } ?: "YouTube Music",
+                        page?.let { tr("YouTube Music · {0} brani", it.tracks.size) } ?: "YouTube Music",
                         color = TextSecondary, fontSize = 12.sp, maxLines = 1
                     )
                 }

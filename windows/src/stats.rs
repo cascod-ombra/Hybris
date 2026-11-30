@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::backup::BPlay;
 use crate::smart::Affinity;
 use crate::timeutil::{Date, day_month, local_date, local_hour, local_midnight_ms, month_name};
+use crate::i18n::tr;
 
 pub const MIN_PLAY_MS: i64 = 30_000;
 
@@ -21,10 +22,10 @@ impl Period {
     pub const ALL: [Period; 4] = [Period::Week, Period::Month, Period::Year, Period::All];
     pub fn label(self) -> &'static str {
         match self {
-            Period::Week => "Settimana",
-            Period::Month => "Mese",
-            Period::Year => "Anno",
-            Period::All => "Sempre",
+            Period::Week => tr("Settimana"),
+            Period::Month => tr("Mese"),
+            Period::Year => tr("Anno"),
+            Period::All => tr("Sempre"),
         }
     }
 }
@@ -71,8 +72,8 @@ pub fn range(period: Period, offset: i32, today: Date) -> Range {
     };
     let label = match period {
         Period::Week => match offset {
-            0 => "Questa settimana".to_string(),
-            -1 => "Settimana scorsa".to_string(),
+            0 => tr("Questa settimana").to_string(),
+            -1 => tr("Settimana scorsa").to_string(),
             _ => format!("{} – {}", day_month(start), day_month(end.plus_days(-1))),
         },
         Period::Month => {
@@ -82,7 +83,7 @@ pub fn range(period: Period, offset: i32, today: Date) -> Range {
             format!("{first}{} {}", c.as_str(), start.y)
         }
         Period::Year => start.y.to_string(),
-        Period::All => "Da sempre".to_string(),
+        Period::All => tr("Da sempre").to_string(),
     };
     Range { period, offset, from: local_midnight_ms(start), to: local_midnight_ms(end), start, end, label }
 }
@@ -321,18 +322,18 @@ pub fn primary_artist(artist: &str) -> String {
 /// Etichetta "personalità" in base all'ora preferita.
 pub fn listener_type(peak_hour: Option<u32>) -> (&'static str, &'static str) {
     match peak_hour {
-        None => ("Ascoltatore misterioso", "Ancora pochi dati per capirlo."),
-        Some(5..=10) => ("Mattiniero", "La tua musica parte con il caffè."),
-        Some(11..=14) => ("Pausa pranzo", "Il tuo picco è a metà giornata."),
-        Some(15..=18) => ("Pomeridiano", "Il pomeriggio è il tuo momento."),
-        Some(19..=22) => ("Serale", "La sera alzi il volume."),
-        Some(_) => ("Nottambulo", "Ascolti quando gli altri dormono."),
+        None => (tr("Ascoltatore misterioso"), tr("Ancora pochi dati per capirlo.")),
+        Some(5..=10) => (tr("Mattiniero"), tr("La tua musica parte con il caffè.")),
+        Some(11..=14) => (tr("Pausa pranzo"), tr("Il tuo picco è a metà giornata.")),
+        Some(15..=18) => (tr("Pomeridiano"), tr("Il pomeriggio è il tuo momento.")),
+        Some(19..=22) => (tr("Serale"), tr("La sera alzi il volume.")),
+        Some(_) => (tr("Nottambulo"), tr("Ascolti quando gli altri dormono.")),
     }
 }
 
 /// "1 h 05 min" / "42 min".
 pub fn format_minutes(m: i64) -> String {
-    if m >= 60 { format!("{} h {:02} min", m / 60, m % 60) } else { format!("{m} min") }
+    if m >= 60 { tf!("{} h {:02} min", m / 60, m % 60) } else { format!("{m} min") }
 }
 
 #[cfg(test)]

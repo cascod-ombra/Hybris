@@ -16,6 +16,7 @@ use super::model::{B, Ic};
 use super::pages::Act;
 use super::BlockKind as K;
 use super::{App, Page, SettingsPage, with_app};
+use crate::i18n::tr;
 
 /// Brani della coda mandati al telefono: un po' prima del corrente e parecchi dopo.
 const QUEUE_BEFORE: usize = 20;
@@ -139,7 +140,7 @@ impl App {
                 let was_on = self.connect.routes.get(&dev).map(|x| x.on);
                 if on && was_on == Some(false) {
                     let name = self.device_name(&dev);
-                    self.toast(format!("\"{name}\" ascolta da questo PC"));
+                    self.toast(tf!("\"{name}\" ascolta da questo PC"; name = name));
                 }
                 self.connect.routes.insert(dev, Route { on, playing, title });
                 self.refresh_devices();
@@ -152,7 +153,7 @@ impl App {
                 if matches!(self.dialog, Some(Dialog::Pair)) {
                     self.close_dialog();
                 }
-                self.toast(format!("\"{name}\" abbinato"));
+                self.toast(tf!("\"{name}\" abbinato"; name = name));
                 if self.connect_page_open() {
                     self.render();
                 }
@@ -170,7 +171,7 @@ impl App {
     }
 
     fn device_name(&self, dev: &str) -> String {
-        self.connect.c.as_ref().and_then(|c| c.devices().into_iter().find(|d| d.id == dev).map(|d| d.name)).unwrap_or_else(|| "Telefono".into())
+        self.connect.c.as_ref().and_then(|c| c.devices().into_iter().find(|d| d.id == dev).map(|d| d.name)).unwrap_or_else(|| tr("Telefono").into())
     }
 
     fn refresh_devices(&mut self) {
@@ -188,7 +189,7 @@ impl App {
     /// Finestra "Dove ascolti" dal mini player e dal player.
     pub fn open_devices(&mut self) {
         if self.connect.c.is_none() {
-            self.toast("Connect non è disponibile su questo PC (vedi il registro)");
+            self.toast(tr("Connect non è disponibile su questo PC (vedi il registro)"));
             return;
         }
         self.open_dialog(Dialog::Devices);
@@ -199,31 +200,31 @@ impl App {
         let away = self.phone_playing();
         let s = self.player.status();
         let here = match self.now.current_track() {
-            Some(t) if away.is_none() && s.state == PlayState::Playing => format!("In riproduzione: {}", t.title),
-            _ if away.is_none() => "Stai ascoltando qui".to_string(),
-            _ => "Tocca per far suonare la musica qui".to_string(),
+            Some(t) if away.is_none() && s.state == PlayState::Playing => tf!("In riproduzione: {}", t.title),
+            _ if away.is_none() => tr("Stai ascoltando qui").to_string(),
+            _ => tr("Tocca per far suonare la musica qui").to_string(),
         };
-        blocks.push(B { kind: K::Browse, title: format!("Questo PC ({})", c.name()), subtitle: here, icon: Ic::Devices, current: away.is_none(), ..Default::default() });
+        blocks.push(B { kind: K::Browse, title: tf!("Questo PC ({})", c.name()), subtitle: here, icon: Ic::Devices, current: away.is_none(), ..Default::default() });
         acts.push(Act::Key("dev-pc"));
         for d in c.devices() {
             let r = self.connect.routes.get(&d.id).cloned().unwrap_or_default();
             let sub = if !c.is_connected(&d.id) {
-                "Non collegato: apri Hybris sul telefono nella stessa Wi-Fi".to_string()
+                tr("Non collegato: apri Hybris sul telefono nella stessa Wi-Fi").to_string()
             } else if r.on {
-                "Usa questo PC per l'audio".to_string()
+                tr("Usa questo PC per l'audio").to_string()
             } else if r.playing {
-                if r.title.is_empty() { "In riproduzione".to_string() } else { format!("In riproduzione: {}", r.title) }
+                if r.title.is_empty() { tr("In riproduzione").to_string() } else { tf!("In riproduzione: {}", r.title) }
             } else {
-                "Collegato · tocca per far suonare la musica lì".to_string()
+                tr("Collegato · tocca per far suonare la musica lì").to_string()
             };
             blocks.push(B { kind: K::Browse, title: d.name.clone(), subtitle: sub, icon: Ic::Devices, current: away.as_deref() == Some(d.id.as_str()), ..Default::default() });
             acts.push(Act::Key("dev-phone"));
         }
         if c.devices().is_empty() {
-            blocks.push(B { kind: K::Text, subtitle: "Nessun telefono abbinato. Abbinane uno da Impostazioni › Connect.".into(), ..Default::default() });
+            blocks.push(B { kind: K::Text, subtitle: tr("Nessun telefono abbinato. Abbinane uno da Impostazioni › Connect.").into(), ..Default::default() });
             acts.push(Act::None);
         }
-        blocks.push(B { kind: K::Browse, title: "Impostazioni Connect".into(), subtitle: "Abbina o rimuovi telefoni".into(), icon: Ic::Link, ..Default::default() });
+        blocks.push(B { kind: K::Browse, title: tr("Impostazioni Connect").into(), subtitle: tr("Abbina o rimuovi telefoni").into(), icon: Ic::Link, ..Default::default() });
         acts.push(Act::Key("dev-settings"));
     }
 
@@ -235,10 +236,10 @@ impl App {
                     Some(dev) => {
                         let name = self.device_name(&dev);
                         if self.connect.c.as_ref().is_some_and(|c| c.send_to(&dev, &ServerMsg::Take {})) {
-                            self.toast(format!("La musica di \"{name}\" passa a questo PC…"));
+                            self.toast(tf!("La musica di \"{name}\" passa a questo PC…"; name = name));
                         }
                     }
-                    None => self.toast("Stai già ascoltando su questo PC"),
+                    None => self.toast(tr("Stai già ascoltando su questo PC")),
                 }
             }
             "dev-phone" => {
@@ -247,9 +248,9 @@ impl App {
                 let connected = self.connect.c.as_ref().is_some_and(|c| c.is_connected(&dev));
                 self.close_dialog();
                 if !connected {
-                    self.toast("Telefono non collegato: apri Hybris sul telefono nella stessa Wi-Fi");
+                    self.toast(tr("Telefono non collegato: apri Hybris sul telefono nella stessa Wi-Fi"));
                 } else if self.phone_playing().as_deref() == Some(dev.as_str()) {
-                    self.toast("La musica suona già lì");
+                    self.toast(tr("La musica suona già lì"));
                 } else {
                     self.handoff_to_phone(&dev);
                 }
@@ -269,7 +270,7 @@ impl App {
         let Some(c) = self.connect.c.clone() else { return };
         let q = &self.now.queue;
         let Some(cur) = q.current.filter(|&i| i < q.items.len()) else {
-            self.toast("Niente in riproduzione da passare al telefono");
+            self.toast(tr("Niente in riproduzione da passare al telefono"));
             return;
         };
         let skip_mine = crate::personal::is_personal(&q.items[cur].track.id);
@@ -279,7 +280,7 @@ impl App {
         // YouTube da quello in ascolto in poi.
         let window: Vec<(usize, WTrack)> = (from..to).filter(|&i| !crate::personal::is_personal(&q.items[i].track.id)).map(|i| (i, w_track(&q.items[i].track))).collect();
         let Some(start) = window.iter().position(|(i, _)| *i >= cur) else {
-            self.toast("Niente da passare al telefono: da qui in poi ci sono solo tuoi file");
+            self.toast(tr("Niente da passare al telefono: da qui in poi ci sono solo tuoi file"));
             return;
         };
         let start_abs = window[start].0;
@@ -291,18 +292,18 @@ impl App {
         let playing = s.state == PlayState::Playing || s.state == PlayState::Loading;
         let msg = ServerMsg::Handoff { tracks, start: start as u32, pos, src, play: playing };
         if !c.send_to(dev, &msg) {
-            self.toast("Telefono non collegato");
+            self.toast(tr("Telefono non collegato"));
             return;
         }
         if skip_mine {
-            self.toast("I tuoi file restano sul PC: il telefono parte dal prossimo brano di YouTube");
+            self.toast(tr("I tuoi file restano sul PC: il telefono parte dal prossimo brano di YouTube"));
         }
         if playing {
             self.player.send(Cmd::Toggle);
         }
         let name = self.device_name(dev);
         self.connect.routes.insert(dev.to_string(), Route { on: false, playing, title });
-        self.toast(format!("Ora suona su \"{name}\""));
+        self.toast(tf!("Ora suona su \"{name}\""; name = name));
     }
 
     fn remote_command(&mut self, cmd: Command) {
@@ -346,7 +347,7 @@ impl App {
             Command::Play { tracks, start, pos, src } => {
                 let list: Vec<Track> = tracks.iter().map(track_of).collect();
                 let start = (start as usize).min(list.len().saturating_sub(1));
-                let source = if src.trim().is_empty() { "Dal telefono".to_string() } else { src };
+                let source = if src.trim().is_empty() { tr("Dal telefono").to_string() } else { src };
                 self.play_tracks(&list, start, &source, false, false);
                 self.connect.pending_seek = (pos > 1500).then(|| (list[start].id.clone(), pos, Instant::now()));
             }
@@ -377,7 +378,7 @@ impl App {
             if changed { ", libreria del PC cambiata" } else { "" }
         ));
         if changed {
-            self.toast(format!("Libreria sincronizzata con \"{name}\""));
+            self.toast(tf!("Libreria sincronizzata con \"{name}\""; name = name));
             self.render();
         }
         Ok((post, g, new_bid))
@@ -405,7 +406,7 @@ impl App {
                 Some(_) => {}
                 None => {
                     self.close_dialog();
-                    self.toast("PIN scaduto: riprova da Impostazioni › Connect");
+                    self.toast(tr("PIN scaduto: riprova da Impostazioni › Connect"));
                     if self.connect_page_open() {
                         self.render();
                     }
@@ -461,30 +462,30 @@ impl App {
 
     pub fn connect_key(&mut self, k: &str, j: usize) {
         let Some(c) = self.connect.c.clone() else {
-            self.toast("Connect non è disponibile su questo PC (vedi il registro)");
+            self.toast(tr("Connect non è disponibile su questo PC (vedi il registro)"));
             return;
         };
         match k {
             "connect-on" => {
                 c.set_enabled(true);
-                self.toast("Connect acceso");
+                self.toast(tr("Connect acceso"));
             }
             "connect-off" => {
                 c.set_enabled(false);
-                self.toast("Connect spento: porta chiusa");
+                self.toast(tr("Connect spento: porta chiusa"));
             }
             "connect-pair" => {
                 if c.start_pairing().is_some() {
                     self.connect.shown_left = 0;
                     self.open_dialog(Dialog::Pair);
                 } else {
-                    self.toast("Accendi Connect per abbinare un telefono");
+                    self.toast(tr("Accendi Connect per abbinare un telefono"));
                 }
             }
             "connect-remove" => {
                 if let Some(d) = c.devices().get(j) {
                     c.unpair(&d.id);
-                    self.toast(format!("\"{}\" rimosso: dovrà riabbinarsi", d.name));
+                    self.toast(tf!("\"{}\" rimosso: dovrà riabbinarsi", d.name));
                 }
             }
             _ => {}
@@ -502,18 +503,18 @@ impl App {
 
     /// Titolo e testo della finestra del PIN.
     pub fn pair_dialog_text(&self) -> (String, String) {
-        let Some(c) = &self.connect.c else { return ("Connect non disponibile".into(), String::new()) };
+        let Some(c) = &self.connect.c else { return (tr("Connect non disponibile").into(), String::new()) };
         match c.pairing() {
             Some(p) => (
                 format!("PIN  {}  {}", &p.pin[..3], &p.pin[3..]),
-                format!(
+                tf!(
                     "Sul telefono apri Hybris, tocca l'icona dei dispositivi nel player e scegli \"{}\", poi scrivi questo PIN.\nScade tra {} s · tentativi rimasti: {}",
                     c.name(),
                     p.left_secs,
                     p.attempts_left
                 ),
             ),
-            None => ("PIN scaduto".into(), "Riprova da Impostazioni › Connect.".into()),
+            None => (tr("PIN scaduto").into(), tr("Riprova da Impostazioni › Connect.").into()),
         }
     }
 
@@ -530,7 +531,7 @@ impl App {
             connected: c.connected(),
             fingerprint: fp.as_bytes().chunks(4).take(8).map(|b| String::from_utf8_lossy(b).to_string()).collect::<Vec<_>>().join(" "),
             address: local_address(),
-            devices: c.devices().into_iter().map(|d| (d.name.clone(), if c.is_connected(&d.id) { "Collegato ora".to_string() } else { format!("Visto il {}", when(d.last_seen)) })).collect(),
+            devices: c.devices().into_iter().map(|d| (d.name.clone(), if c.is_connected(&d.id) { tr("Collegato ora").to_string() } else { tf!("Visto il {}", when(d.last_seen)) })).collect(),
         }
     }
 }

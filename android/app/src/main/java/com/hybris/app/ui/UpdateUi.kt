@@ -48,6 +48,7 @@ import com.hybris.app.MusicApp
 import com.hybris.app.data.update.AppUpdater
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 @Composable
 private fun rememberUpdater(): AppUpdater {
@@ -71,8 +72,8 @@ internal fun UpdateRow() {
         Icon(Icons.Outlined.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
-            Text("Installa nuova versione", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Hybris ${info.version} è disponibile", color = TextSecondary, fontSize = 13.sp)
+            Text(tr("Installa nuova versione"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(tr("Hybris {0} è disponibile", info.version), color = TextSecondary, fontSize = 13.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
     }
@@ -102,11 +103,11 @@ internal fun AppUpdateDialog() {
 
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = { if (!state.installing) updater.closeDialog() },
-        title = { Text("Nuova versione: Hybris ${info.version}") },
+        title = { Text(tr("Nuova versione: Hybris {0}", info.version)) },
         text = {
             Column {
                 Text(
-                    "Ora hai la ${BuildConfig.VERSION_NAME}." + if (info.important) " È un aggiornamento importante." else "",
+                    tr("Ora hai la {0}.", BuildConfig.VERSION_NAME) + if (info.important) tr(" È un aggiornamento importante.") else "",
                     color = Color.White, fontSize = 14.sp
                 )
                 if (info.notes.isNotBlank()) {
@@ -118,22 +119,22 @@ internal fun AppUpdateDialog() {
                 when {
                     info.apk == null -> {
                         Spacer(Modifier.height(10.dp))
-                        Text("Questa versione non si installa dall'app: si apre la pagina della release.", color = TextSecondary, fontSize = 13.sp)
+                        Text(tr("Questa versione non si installa dall'app: si apre la pagina della release."), color = TextSecondary, fontSize = 13.sp)
                     }
                     state.progress != null -> {
                         Spacer(Modifier.height(14.dp))
-                        Text("Scarico la nuova versione… ${state.progress} %", color = Color.White, fontSize = 13.sp)
+                        Text(tr("Scarico la nuova versione… {0} %", state.progress), color = Color.White, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(progress = { (state.progress ?: 0) / 100f }, color = Accent, modifier = Modifier.fillMaxWidth())
                     }
                     state.installing -> {
                         Spacer(Modifier.height(14.dp))
-                        Text("Conferma l'installazione nella finestra di Android. La libreria e le impostazioni restano.", color = Color.White, fontSize = 13.sp)
+                        Text(tr("Conferma l'installazione nella finestra di Android. La libreria e le impostazioni restano."), color = Color.White, fontSize = 13.sp)
                     }
                     !canInstall -> {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Per installare, Android chiede di permettere a Hybris di installare app: si apre l'impostazione, attivala e torna qui.",
+                            tr("Per installare, Android chiede di permettere a Hybris di installare app: si apre l'impostazione, attivala e torna qui."),
                             color = TextSecondary, fontSize = 13.sp
                         )
                     }
@@ -160,10 +161,10 @@ internal fun AppUpdateDialog() {
                 }) {
                     Text(
                         when {
-                            info.apk == null -> "Apri la pagina"
-                            !canInstall -> "Consenti"
-                            state.error != null -> "Riprova"
-                            else -> "Installa"
+                            info.apk == null -> tr("Apri la pagina")
+                            !canInstall -> tr("Consenti")
+                            state.error != null -> tr("Riprova")
+                            else -> tr("Installa")
                         },
                         color = Accent
                     )
@@ -173,7 +174,7 @@ internal fun AppUpdateDialog() {
         dismissButton = {
             if (!state.installing) {
                 TextButton(onClick = updater::closeDialog) {
-                    Text(if (state.progress != null) "Annulla" else "Più tardi", color = TextSecondary)
+                    Text(if (state.progress != null) tr("Annulla") else tr("Più tardi"), color = TextSecondary)
                 }
             }
         }
@@ -184,23 +185,22 @@ internal fun AppUpdateDialog() {
 @Composable
 internal fun LicensesButton() {
     var open by remember { mutableStateOf(false) }
-    androidx.compose.material3.OutlinedButton(onClick = { open = true }) { Text("Licenze open source", color = Color.White) }
+    androidx.compose.material3.OutlinedButton(onClick = { open = true }) { Text(tr("Licenze open source"), color = Color.White) }
     if (!open) return
     val context = LocalContext.current
     val blocks = remember {
         runCatching { context.assets.open("THIRD_PARTY_LICENSES.txt").bufferedReader().use { it.readText() } }
-            .getOrElse { "Elenco delle licenze non trovato: ${it.message}" }
+            .getOrElse { tr("Elenco delle licenze non trovato: {0}", it.message) }
             .split("\n\n")
     }
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = { open = false },
-        title = { Text("Licenze open source") },
+        title = { Text(tr("Licenze open source")) },
         text = {
             LazyColumn(Modifier.heightIn(max = 480.dp)) {
                 item {
                     Text(
-                        "Hybris è software libero: GNU General Public License, versione 3 o successiva. " +
-                            "Codice: github.com/cascod-ombra/Hybris. Sotto, i componenti di terze parti e le loro licenze.",
+                        tr("Hybris è software libero: GNU General Public License, versione 3 o successiva. Codice: github.com/cascod-ombra/Hybris. Sotto, i componenti di terze parti e le loro licenze."),
                         color = Color.White, fontSize = 13.sp
                     )
                     Spacer(Modifier.height(10.dp))
@@ -210,6 +210,6 @@ internal fun LicensesButton() {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { open = false }) { Text("Chiudi", color = Accent) } }
+        confirmButton = { TextButton(onClick = { open = false }) { Text(tr("Chiudi"), color = Accent) } }
     )
 }

@@ -42,14 +42,15 @@ import com.hybris.app.data.cloud.CloudUi
 import com.hybris.app.data.cloud.Lic
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Stato di Hybris Pro in poche parole, per la scheda in cima alla pagina. */
 internal fun proStatus(ui: CloudUi): Pair<String, String> = when {
-    ui.owner -> "Attivo" to "Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app."
-    ui.lic == Lic.ACTIVE -> "Attivo" to "Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati."
-    ui.lic == Lic.STALE -> "Da ricontrollare" to "Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive."
-    ui.lic == Lic.EXPIRED -> "Sospeso" to "La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla."
-    else -> "Non attivo" to "Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più."
+    ui.owner -> tr("Attivo") to tr("Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app.")
+    ui.lic == Lic.ACTIVE -> tr("Attivo") to tr("Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati.")
+    ui.lic == Lic.STALE -> tr("Da ricontrollare") to tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")
+    ui.lic == Lic.EXPIRED -> tr("Sospeso") to tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")
+    else -> tr("Non attivo") to tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più.")
 }
 
 /**
@@ -72,45 +73,43 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
         Icon(Icons.Outlined.WorkspacePremium, contentDescription = null, tint = if (active) Accent else TextSecondary, modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text("Hybris Pro: $state", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(tr("Hybris Pro: {0}", state), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             Text(detail, color = TextSecondary, fontSize = 13.sp)
         }
     }
 
-    ProSection("Cosa sblocca")
+    ProSection(tr("Cosa sblocca"))
     Perk(
-        Icons.Outlined.CloudDone, "Backup automatico su OneDrive",
-        "Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole 30 secondi dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo."
+        Icons.Outlined.CloudDone, tr("Backup automatico su OneDrive"),
+        tr("Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole 30 secondi dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.")
     )
     Perk(
-        Icons.Outlined.CloudDownload, "Ripristino da OneDrive",
-        "Su questo telefono, su un telefono nuovo o sul PC: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente."
+        Icons.Outlined.CloudDownload, tr("Ripristino da OneDrive"),
+        tr("Su questo telefono, su un telefono nuovo o sul PC: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.")
     )
     Perk(
-        Icons.Outlined.Palette, "Colori riservati",
-        "Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto)."
+        Icons.Outlined.Palette, tr("Colori riservati"),
+        tr("Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).")
     )
 
-    ProSection("Cosa resta gratis")
+    ProSection(tr("Cosa resta gratis"))
     Text(
-        "Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il PC, statistiche e Wrapped, " +
-            "e il backup manuale in un file (Impostazioni › Backup › Backup manuale).",
+        tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il PC, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale)."),
         color = Color.White, fontSize = 14.sp
     )
 
-    ProSection("Quanto costa")
+    ProSection(tr("Quanto costa"))
     Text(
-        "9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. " +
-            "Se cambi telefono, disattivalo sul vecchio e attivalo sul nuovo.",
+        tr("9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi telefono, disattivalo sul vecchio e attivalo sul nuovo."),
         color = Color.White, fontSize = 14.sp
     )
 
-    ProSection("Come si attiva")
-    Step(1, if (ui.buyUrl.isNotEmpty()) "Acquista il codice con il tasto Acquista qui sotto." else "Procurati un codice di licenza.")
-    Step(2, "Apri Backup › Backup OneDrive, incolla il codice e tocca Attiva.")
-    Step(3, "Tocca Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo.")
+    ProSection(tr("Come si attiva"))
+    Step(1, if (ui.buyUrl.isNotEmpty()) tr("Acquista il codice con il tasto Acquista qui sotto.") else tr("Procurati un codice di licenza."))
+    Step(2, tr("Apri Backup › Backup OneDrive, incolla il codice e tocca Attiva."))
+    Step(3, tr("Tocca Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo."))
     Text(
-        "La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online.",
+        tr("La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online."),
         color = TextSecondary, fontSize = 12.sp
     )
     Spacer(Modifier.height(12.dp))
@@ -118,10 +117,10 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
         Button(
             onClick = onCloud,
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
-        ) { Text(if (active) "Apri Backup OneDrive" else "Ho già un codice") }
+        ) { Text(if (active) tr("Apri Backup OneDrive") else tr("Ho già un codice")) }
         if (!active && ui.buyUrl.isNotEmpty()) {
             OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ui.buyUrl))) } }) {
-                Text("Acquista", color = Color.White)
+                Text(tr("Acquista"), color = Color.White)
             }
         }
     }

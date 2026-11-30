@@ -5,6 +5,7 @@
 use crate::backup::BPlay;
 use crate::queue::Track;
 use crate::stats;
+use crate::i18n::tr;
 
 /// Sotto i 5 secondi non è un ascolto (tocco sbagliato, salto immediato).
 const MIN_RECORD_MS: u64 = 5_000;
@@ -114,7 +115,7 @@ impl Tracker {
         let primary = if t.main_artist.trim().is_empty() { stats::primary_artist(&artist) } else { t.main_artist.clone() };
         Some(BPlay {
             track_id: t.id.clone(),
-            title: if t.title.trim().is_empty() { "Brano".into() } else { t.title.clone() },
+            title: if t.title.trim().is_empty() { tr("Brano").into() } else { t.title.clone() },
             artist,
             primary_artist: primary,
             thumb_url: t.low_thumb(),

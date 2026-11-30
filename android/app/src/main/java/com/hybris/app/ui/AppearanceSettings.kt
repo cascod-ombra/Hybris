@@ -44,6 +44,7 @@ import com.hybris.app.ui.theme.Appearance
 import com.hybris.app.ui.theme.HybrisThemeChoice
 import com.hybris.app.ui.theme.HybrisThemeState
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Tema dell'app e icona del launcher, scelti separatamente (Adattivo più sei colori). */
 @Composable
@@ -52,10 +53,10 @@ internal fun AppearanceSettingsSection() {
     var icon by remember { mutableStateOf(Appearance.iconTheme(context)) }
 
     LanguageSettingsSection()
-    Text("Colore dell'app", color = Color.White, fontWeight = FontWeight.Bold)
+    Text(tr("Colore dell'app"), color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(
-        "Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente).",
+        tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente)."),
         color = TextSecondary, fontSize = 12.sp
     )
     Spacer(Modifier.height(12.dp))
@@ -81,18 +82,18 @@ internal fun AppearanceSettingsSection() {
             contentAlignment = Alignment.Center
         ) {
             if (isSel) Icon(Icons.Filled.Check, contentDescription = null, tint = choice.onBase, modifier = Modifier.size(24.dp))
-            else if (choice.premium && !unlocked) Icon(Icons.Filled.Lock, contentDescription = "Riservato", tint = choice.onBase.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+            else if (choice.premium && !unlocked) Icon(Icons.Filled.Lock, contentDescription = tr("Riservato"), tint = choice.onBase.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
         }
     }
     if (HybrisThemeChoice.appChoices.any { it.premium }) {
         Spacer(Modifier.height(4.dp))
         Text(
-            if (unlocked) "Colori riservati sbloccati (Hybris Pro)." else "Colori col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro).",
+            if (unlocked) tr("Colori riservati sbloccati (Hybris Pro).") else tr("Colori col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro)."),
             color = TextSecondary, fontSize = 12.sp
         )
     }
     Spacer(Modifier.height(20.dp))
-    Text("Icona", color = Color.White, fontWeight = FontWeight.Bold)
+    Text(tr("Icona"), color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(12.dp))
     ChoiceGrid(HybrisThemeChoice.iconChoices, selected = icon, label = { it.iconLabel }, onPick = { choice ->
         val activity = context as? android.app.Activity ?: return@ChoiceGrid
@@ -117,8 +118,7 @@ internal fun AppearanceSettingsSection() {
     }
     Spacer(Modifier.height(8.dp))
     Text(
-        "Cambiando icona l'app si riapre (la musica continua). Su alcuni telefoni l'icona sulla " +
-            "schermata Home sparisce e va rimessa dall'elenco delle app.",
+        tr("Cambiando icona l'app si riapre (la musica continua). Su alcuni telefoni l'icona sulla schermata Home sparisce e va rimessa dall'elenco delle app."),
         color = TextSecondary, fontSize = 12.sp
     )
 }
@@ -138,7 +138,7 @@ private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
 private val IconBackground = Color(0xFF121212)
 
 /** Tocco su un colore riservato senza licenza. */
-private const val PREMIUM_LOCKED = "Colore riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro"
+private val PREMIUM_LOCKED: String get() = tr("Colore riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro")
 
 /** Griglia a tre colonne: anteprima e nome sotto; il nome della scelta attiva è in grassetto. */
 @Composable

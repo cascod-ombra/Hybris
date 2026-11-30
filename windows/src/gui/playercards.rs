@@ -16,6 +16,7 @@ use crate::diag;
 use crate::lyrics::LrcLine;
 use crate::queue::Track;
 use crate::ytmusic::SongLinks;
+use crate::i18n::tr;
 
 /// Brani mostrati nella scheda "In coda".
 pub const UP_NEXT: usize = 3;
@@ -160,10 +161,10 @@ impl App {
             blocks.push(B {
                 kind: K::Browse,
                 title: a.name.clone(),
-                subtitle: "Artista".into(),
+                subtitle: tr("Artista").into(),
                 cover: photos.get(&a.id).filter(|p| !p.is_empty()).cloned().unwrap_or_else(|| a.thumb.clone()),
                 round: true,
-                meta: if following { "Segui già".into() } else { "Segui".into() },
+                meta: if following { tr("Segui già").into() } else { tr("Segui").into() },
                 flag2: following,
                 // Segui si può toccare quando la pagina dell'artista è arrivata.
                 flag: photos.contains_key(&a.id),
@@ -175,11 +176,11 @@ impl App {
             blocks.push(B {
                 kind: K::Browse,
                 title: al.title.clone(),
-                subtitle: "Album".into(),
+                subtitle: tr("Album").into(),
                 cover: if al.thumb.is_empty() { thumb.to_string() } else { al.thumb.clone() },
                 icon: if saved { Ic::CheckCircle } else { Ic::AddCircle },
                 favorite: saved,
-                extra: if saved { "Album già in libreria".into() } else { "Salva l'album in libreria".into() },
+                extra: if saved { tr("Album già in libreria").into() } else { tr("Salva l'album in libreria").into() },
                 // In salvataggio: il pulsante gira.
                 flag: saving,
                 ..Default::default()
@@ -220,11 +221,11 @@ impl App {
         let on = !self.lib.is_following(&a.id);
         self.lib.set_following(&a.id, &a.name, image, on);
         if on {
-            self.toast(format!("Segui {}: le sue uscite in Home", a.name));
+            self.toast(tf!("Segui {}: le sue uscite in Home", a.name));
             self.check_artist_releases(a.id.clone());
         } else {
             self.rel.forget(&a.id);
-            self.toast(format!("Non segui più {}", a.name));
+            self.toast(tf!("Non segui più {}", a.name));
         }
         self.render();
     }
@@ -259,7 +260,7 @@ impl App {
             return;
         }
         if self.album_saved(&al.id, &al.title) {
-            self.toast("Album già in libreria");
+            self.toast(tr("Album già in libreria"));
             return;
         }
         if let Some((_, saving)) = self.link_album(dialog) {
@@ -276,8 +277,8 @@ impl App {
                     let name = if p.title.is_empty() { al.title.clone() } else { p.title.clone() };
                     app.save_collection(&name, "youtube", &album_url(&al.id), &p.tracks);
                 }
-                Ok(_) => app.toast("Album senza brani riproducibili"),
-                Err(e) => app.toast(format!("Album non salvato: {}", super::friendly(&e))),
+                Ok(_) => app.toast(tr("Album senza brani riproducibili")),
+                Err(e) => app.toast(tf!("Album non salvato: {}", super::friendly(&e))),
             }
             app.redraw_links(dialog);
         });

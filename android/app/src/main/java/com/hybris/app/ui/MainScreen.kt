@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import com.hybris.app.ui.components.Button
@@ -144,22 +145,29 @@ import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
 import java.util.Locale
+import com.hybris.app.i18n.tr
 
 /** Schede in basso: icona a contorno, piena quando la scheda è aperta (come Spotify). */
 /** Schede in basso: icona a contorno e icona piena (scheda aperta), disegnate come quelle di Apple Music. */
 private enum class Tab(
-    val label: String,
+    private val labelIt: String,
     val icon: @Composable () -> androidx.compose.ui.graphics.painter.Painter,
     val selectedIcon: @Composable () -> androidx.compose.ui.graphics.painter.Painter
 ) {
     HOME("Home", { rememberVectorPainter(com.hybris.app.ui.components.HomeGlyph) }, { rememberVectorPainter(com.hybris.app.ui.components.HomeGlyphFilled) }),
     SEARCH("Cerca", { rememberVectorPainter(com.hybris.app.ui.components.SearchGlyph) }, { rememberVectorPainter(com.hybris.app.ui.components.SearchGlyphBold) }),
     LIBRARY("La tua libreria", { remember { com.hybris.app.ui.components.LibraryGlyphPainter(false) } }, { remember { com.hybris.app.ui.components.LibraryGlyphPainter(true) } }),
-    SETTINGS("Impostazioni", { rememberVectorPainter(Icons.Outlined.Settings) }, { rememberVectorPainter(Icons.Filled.Settings) })
+    SETTINGS("Impostazioni", { rememberVectorPainter(Icons.Outlined.Settings) }, { rememberVectorPainter(Icons.Filled.Settings) });
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
 }
 
-private enum class LibrarySection(val label: String) {
-    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), FILES("I tuoi file"), HISTORY("Cronologia")
+private enum class LibrarySection(private val labelIt: String) {
+    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), FILES("I tuoi file"), HISTORY("Cronologia");
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -304,7 +312,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         uiScope.launch {
             try {
                 val found = viewModel.artistNamed(track, name)
-                if (found == null) viewModel.notify("Pagina artista non trovata per $name") else goToArtist(found)
+                if (found == null) viewModel.notify(tr("Pagina artista non trovata per {0}", name)) else goToArtist(found)
             } finally {
                 resolvingArtist = false
             }
@@ -563,7 +571,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     importReport?.let { report ->
         SkippedImportsDialog(
             title = com.hybris.app.model.skippedTitle(report.skipped),
-            subtitle = "Da \"${report.playlistName}\". L'elenco resta nella playlist: lo riapri da lì.",
+            subtitle = tr("Da \"{0}\". L'elenco resta nella playlist: lo riapri da lì.", report.playlistName),
             items = report.skipped,
             onDismiss = viewModel::dismissImportReport,
             onNeverShow = { viewModel.hideSkippedImports(report.playlistId) }
@@ -598,9 +606,9 @@ private fun MainScreenBody(viewModel: MainViewModel) {
 
     if (showCreatePlaylist) {
         TextInputDialog(
-            title = "Nuova playlist",
-            label = "Nome",
-            confirmLabel = "Crea",
+            title = tr("Nuova playlist"),
+            label = tr("Nome"),
+            confirmLabel = tr("Crea"),
             onConfirm = { viewModel.createPlaylist(it); showCreatePlaylist = false },
             onDismiss = { showCreatePlaylist = false }
         )
@@ -608,7 +616,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
 
     trackForPlaylist?.let { track ->
         AddToPlaylistDialog(
-            title = "Aggiungi a playlist",
+            title = tr("Aggiungi a playlist"),
             subtitle = track.title,
             playlists = playlists,
             onPick = { summary ->
@@ -681,7 +689,7 @@ private fun HomeScreen(
         }
         if (filter == HomeFilter.ALL) item { WrappedBanners(viewModel) }
         if (recent.isNotEmpty() && showTracks) {
-            item { SectionTitle("Ascoltati di recente") }
+            item { SectionTitle(tr("Ascoltati di recente")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(recent, key = { _, t -> t.id }) { index, track ->
@@ -691,17 +699,17 @@ private fun HomeScreen(
                             subtitle = track.artist,
                             highlighted = track.id == currentId,
                             size = 148.dp
-                        ) { viewModel.playTracks(recent, index, "Ascoltati di recente") }
+                        ) { viewModel.playTracks(recent, index, tr("Ascoltati di recente")) }
                     }
                 }
             }
         }
         if (followedIds.isNotEmpty() && showTracks) {
-            item { SectionTitle("Nuove uscite per te") }
+            item { SectionTitle(tr("Nuove uscite per te")) }
             item {
                 if (releases.isEmpty()) {
                     Text(
-                        "Nessuna uscita recente dagli artisti che segui.",
+                        tr("Nessuna uscita recente dagli artisti che segui."),
                         color = TextSecondary, fontSize = 14.sp,
                         modifier = Modifier.padding(horizontal = 16.dp)
                     )
@@ -711,7 +719,7 @@ private fun HomeScreen(
                             ReleaseCard(
                                 r, withArtist = true, highlighted = r.track?.id == currentId,
                                 onOpenAlbum = onOpenAlbum,
-                                onPlay = { viewModel.playTracks(listOf(it), 0, "Nuove uscite") }
+                                onPlay = { viewModel.playTracks(listOf(it), 0, tr("Nuove uscite")) }
                             )
                         }
                     }
@@ -719,13 +727,14 @@ private fun HomeScreen(
             }
         }
         if (showPlaylists) {
-            item { SectionTitle("Tendenze in Italia") }
-            item { TrendRow(TRENDS_ITALY, viewModel, onOpenYtPlaylist) }
-            item { SectionTitle("Tendenze nel mondo") }
+            val (country, local) = trendsCountry(com.hybris.app.i18n.I18n.lang)
+            item { SectionTitle(tr(country)) }
+            item { TrendRow(local, viewModel, onOpenYtPlaylist) }
+            item { SectionTitle(tr("Tendenze nel mondo")) }
             item { TrendRow(TRENDS_GLOBAL, viewModel, onOpenYtPlaylist) }
         }
         if (others.isNotEmpty() && showPlaylists) {
-            item { SectionTitle("Le tue playlist") }
+            item { SectionTitle(tr("Le tue playlist")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(others, key = { it.playlist.id }) { summary ->
@@ -741,8 +750,8 @@ private fun HomeScreen(
         if (recent.isEmpty() && playlists.isEmpty()) {
             item {
                 EmptyState(
-                    "Benvenuto in Hybris",
-                    "Cerca un brano o importa una playlist pubblica da YouTube o Spotify: niente account, niente pubblicità."
+                    tr("Benvenuto in Hybris"),
+                    tr("Cerca un brano o importa una playlist pubblica da YouTube o Spotify: niente account, niente pubblicità.")
                 )
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -753,9 +762,9 @@ private fun HomeScreen(
                         colors = androidx.compose.material3.ButtonDefaults.buttonColors(
                             containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent
                         )
-                    ) { Text("Cerca un brano", fontWeight = FontWeight.Bold) }
+                    ) { Text(tr("Cerca un brano"), fontWeight = FontWeight.Bold) }
                     com.hybris.app.ui.components.OutlinedButton(onClick = onImport) {
-                        Text("Importa playlist", color = Color.White)
+                        Text(tr("Importa playlist"), color = Color.White)
                     }
                 }
             }
@@ -768,22 +777,77 @@ private fun HomeScreen(
  * YouTube le aggiorna (le classifiche ogni settimana, RELEASED ogni venerdì) e la Home le legge
  * a ogni avvio dell'app. Titoli scritti qui perché YouTube li traduce ("RELEASED" → "NUOVE USCITE").
  */
-private class Trend(val id: String, val title: String, val subtitle: String)
+private class Trend(val id: String, val title: String, private val subtitleIt: String) {
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val subtitle: String get() = tr(subtitleIt)
+}
 
-private val TRENDS_ITALY = listOf(
-    // "Hits Italia" non esiste più su YouTube Music: al suo posto la classifica ufficiale italiana.
+// Solo playlist dello staff di YouTube Music (RDCLAK…) e classifiche ufficiali di YouTube (PL4fGSI1pDJn…),
+// controllate il 30/11/2026. YouTube ne aggiorna il contenuto; gli ID restano.
+private val TRENDS_IT = listOf(
     Trend("PL4fGSI1pDJn5JiDypHxveEplQrd7XQMlX", "Top 100 Italia", "Classifica settimanale"),
+    Trend("PL4fGSI1pDJn5BPviUFX4a3IMnAgyknC68", "Top 100 video Italia", "Video più visti"),
     Trend("RDCLAK5uy_ln-TybP1LA9wDmD21Xd2wOPuVYd3kZJYA", "Pop Italiano", "YouTube Music"),
     Trend("RDCLAK5uy_nM3xMi4xm4GLY9G62gDHjx7vI_CDD9DVc", "Rap Italiano", "YouTube Music"),
-    Trend("RDCLAK5uy_n3z_KOk95XGtBGDkAz6sGPEDbQ93bkjJw", "IT POP 10", "Indie e it-pop")
+    Trend("RDCLAK5uy_n3z_KOk95XGtBGDkAz6sGPEDbQ93bkjJw", "IT POP 10", "Indie e it-pop"),
+    Trend("RDCLAK5uy_mKmV5gD_kmjl2lFJYp9Pnw-dKjtidPDHs", "Rock Italiano", "YouTube Music"),
+    Trend("RDCLAK5uy_lnBaeHdokPIqCNCCwjLVAXqY4d33LCO0s", "Regine del pop italiano", "YouTube Music"),
+    Trend("RDCLAK5uy_mazzQPp7KJMrcpdEow1RT4XCNinORA3h4", "Cantautori", "YouTube Music")
+)
+
+private val TRENDS_US = listOf(
+    Trend("PL4fGSI1pDJn6O1LS0XSdF3RyO0Rq_LDeI", "Top 100 Songs United States", "Classifica settimanale"),
+    Trend("PL4fGSI1pDJn69On1f-8NAvX_CYlx7QyZc", "Top 100 Music Videos United States", "Video più visti"),
+    Trend("RDCLAK5uy_mvPJO7smbmUuPjfFs5gEW0e0sIAJ1ngDo", "Today's Pop", "YouTube Music"),
+    Trend("RDCLAK5uy_lf4wLV2b5cb2gsfuBM42Ng8eCoXv6no5w", "Today's Country", "YouTube Music"),
+    Trend("RDCLAK5uy_lJ8xZWiZj2GCw7MArjakb6b0zfvqwldps", "Country Hotlist", "YouTube Music"),
+    Trend("RDCLAK5uy_k1VVBVsS6pu1pVkYZK2B0EWic3i4j_TY4", "Beast Mode Hip-Hop", "YouTube Music"),
+    Trend("RDCLAK5uy_kEtrQFmd2q44rtlNH5ukTHmda2jzWkwO0", "Biggest R&B Hits", "YouTube Music"),
+    Trend("RDCLAK5uy_lY6JFrs7W9yIhFjUN_yxQ_ubkjcrqQaVs", "Indie Pop", "YouTube Music")
+)
+
+private val TRENDS_FR = listOf(
+    Trend("PL4fGSI1pDJn7bK3y1Hx-qpHBqfr6cesNs", "Top 100 des titres France", "Classifica settimanale"),
+    Trend("PL4fGSI1pDJn50iCQRUVmgUjOrCggCQ9nR", "Top 100 des clips musicaux France", "Video più visti"),
+    Trend("RDCLAK5uy_nnpdrLioWFNr-hpVdAbc4FFvtBtgapDss", "Hits Pop Française 2025", "YouTube Music"),
+    Trend("RDCLAK5uy_krnaVrWMh56RcQ0Vq3LNUcC6BVZqyceLc", "Hits Rap Français 2025", "YouTube Music"),
+    Trend("RDCLAK5uy_ncNOYjq7OOSZeazddJXSe-s9wXgjTG5uw", "Les hits du Rap Français", "YouTube Music"),
+    Trend("RDCLAK5uy_nZ0kbzYPxk-DA9OMpfs_txVEImPAVRcIY", "Pop française en boucle", "YouTube Music"),
+    Trend("RDCLAK5uy_mCvOm3kQy1RTBwDOGYkNhtHwMO89ffquk", "Crème French Pop", "YouTube Music"),
+    Trend("RDCLAK5uy_mn6mX0GYERCgJxFbmlSXE8Vxqhafy1VoY", "Culture tubes", "YouTube Music")
+)
+
+private val TRENDS_ES = listOf(
+    Trend("PL4fGSI1pDJn6sMPCoD7PdSlEgyUylgxuT", "Las 100 canciones más populares en España", "Classifica settimanale"),
+    Trend("PL4fGSI1pDJn4jhQB4kb9M36dvVmJQPt4T", "Los 100 vídeos más populares en España", "Video più visti"),
+    Trend("RDCLAK5uy_mODoXSJeiOpgt_UVHmVsURrDfXEx3Ruok", "Éxitos españoles", "YouTube Music"),
+    Trend("RDCLAK5uy_la_vISXt1T4mKZhhaYKuLiig6JC21JvqY", "Pop Alegre de Hoy", "YouTube Music"),
+    Trend("RDCLAK5uy_mD4McgsPlepYzK4JTRP9x0WL_kfJdCylc", "Reggaeton Hits 2025", "YouTube Music"),
+    Trend("RDCLAK5uy_klkdmXJrzrkbQarGTsInTgw5gsKsvyXnM", "Rumba y flamenquito", "YouTube Music"),
+    Trend("RDCLAK5uy_l6anMdHsoKwWB8tkoniMzsL7OKZ1ZqnFU", "Éxitos Indie", "YouTube Music"),
+    Trend("RDCLAK5uy_mlZxK41b9W2tgD4_TnQ9yVjHp6JcQcYaQ", "Revolución Rap", "YouTube Music")
 )
 
 private val TRENDS_GLOBAL = listOf(
+    Trend("PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", "Top 100 Songs Global", "Classifica settimanale"),
+    Trend("PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM", "Top 100 Music Videos Global", "Video più visti"),
     Trend("RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "The Hit List", "Le hit del momento"),
     Trend("RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA", "RELEASED", "Nuove uscite del venerdì"),
-    Trend("RDCLAK5uy_nmS3YoxSwVVQk9lEQJ0UX4ZCjXsW_psU8", "Successi pop di oggi", "Pop nel mondo"),
-    Trend("RDCLAK5uy_kw2wIlEv9llILhO0qoMTLsBBhmjzuibAc", "Hip Hop Hits", "Hip-hop nel mondo")
+    Trend("RDCLAK5uy_nmS3YoxSwVVQk9lEQJ0UX4ZCjXsW_psU8", "Pop's Biggest Hits", "Pop nel mondo"),
+    Trend("RDCLAK5uy_nkMHU4Km1JJhxB-Pn3e3ydLgW_8-djO1s", "Global Flow", "Hip-hop nel mondo"),
+    Trend("RDCLAK5uy_nv-tvtQSHjI9sEnN3M6QgK3m5JeaE-6zE", "K-Pop Hits 2025", "YouTube Music"),
+    Trend("RDCLAK5uy_n4zzKHbXQU-ankKNLRVD-ctQmP9YsjtxA", "Latin Hits 2025", "YouTube Music"),
+    Trend("RDCLAK5uy_kmq8ZD0NbHbKkZZ6frtlEjd8khfeZrAd0", "Afrobeats Now", "YouTube Music"),
+    Trend("RDCLAK5uy_mkXiaMATud8GJQ3aX7f0nCeCqvehA9wTQ", "Dance Party Hits", "YouTube Music")
 )
+
+/** Tendenze del paese della lingua in uso: titolo della sezione (testo italiano) e playlist. */
+private fun trendsCountry(lang: String): Pair<String, List<Trend>> = when (lang) {
+    "en" -> "Tendenze negli Stati Uniti" to TRENDS_US
+    "fr" -> "Tendenze in Francia" to TRENDS_FR
+    "es" -> "Tendenze in Spagna" to TRENDS_ES
+    else -> "Tendenze in Italia" to TRENDS_IT
+}
 
 /** Fila di copertine: ciascuna si carica da YouTube Music quando compare (poi resta in cache). */
 @Composable
@@ -804,7 +868,11 @@ private fun TrendRow(
     }
 }
 
-private enum class HomeFilter(val label: String) { ALL("Tutto"), PLAYLISTS("Playlist"), TRACKS("Brani") }
+private enum class HomeFilter(private val labelIt: String) { ALL("Tutto"), PLAYLISTS("Playlist"), TRACKS("Brani");
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
+}
 
 /**
  * In alto: il logo a sinistra (cromatico nel tema Adattivo) e poi i filtri a pillola.
@@ -913,7 +981,7 @@ internal fun CoverCard(
             title, color = if (highlighted) Accent else Color.White, fontSize = 14.sp,
             fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
         )
-        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
     }
 }
 
@@ -961,19 +1029,19 @@ private fun SearchScreen(
 
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
-        com.hybris.app.ui.components.ScreenHeader("Cerca")
+        com.hybris.app.ui.components.ScreenHeader(tr("Cerca"))
         // Campo bianco a pillola con testo nero, come su Spotify.
         androidx.compose.material3.TextField(
             value = state.query,
             onValueChange = viewModel::onQueryChange,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                 .onFocusChanged { focused = it.isFocused },
-            placeholder = { Text("Cosa vuoi ascoltare?", color = Color(0xFF535353), fontWeight = FontWeight.Medium) },
+            placeholder = { Text(tr("Cosa vuoi ascoltare?"), color = Color(0xFF535353), fontWeight = FontWeight.Medium) },
             leadingIcon = { Icon(Icons.Filled.Search, null, tint = Color(0xFF121212)) },
             trailingIcon = {
                 if (state.query.isNotEmpty()) {
                     IconButton(onClick = { viewModel.onQueryChange("") }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = "Cancella", tint = Color(0xFF121212))
+                        Icon(Icons.Outlined.Clear, contentDescription = tr("Cancella"), tint = Color(0xFF121212))
                     }
                 }
             },
@@ -1002,7 +1070,7 @@ private fun SearchScreen(
             state.isLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
             }
-            state.error != null -> EmptyState("Ricerca non riuscita", state.error ?: "")
+            state.error != null -> EmptyState(tr("Ricerca non riuscita"), state.error ?: "")
             // Campo vuoto: le ricerche recenti, con l'immagine di quanto cercato.
             // Campo vuoto e non toccato: "Sfoglia tutto", i riquadri di generi e momenti.
             typed.isEmpty() -> if (recents.isEmpty() || !focused) {
@@ -1053,10 +1121,10 @@ private fun SearchScreen(
                     onText = { closeKeyboard(); viewModel.searchFor(it) }
                 )
             }
-            state.isEmpty -> EmptyState("Nessun risultato", "Prova con altre parole.")
+            state.isEmpty -> EmptyState(tr("Nessun risultato"), tr("Prova con altre parole."))
             state.filter == SearchFilter.ALL -> LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
                 state.top?.let { top ->
-                    item { SectionTitle("Risultato principale") }
+                    item { SectionTitle(tr("Risultato principale")) }
                     item {
                         TopResultCard(
                             top = top,
@@ -1074,7 +1142,7 @@ private fun SearchScreen(
                     }
                 }
                 if (state.results.isNotEmpty()) {
-                    item { SectionTitle(if (state.isFallback) "Video" else "Brani") }
+                    item { SectionTitle(if (state.isFallback) tr("Video") else tr("Brani")) }
                     val songs = if (state.isFallback) state.results else state.results.take(4)
                     itemsIndexed(songs, key = { _, t -> "s-" + t.id }) { index, track ->
                         TrackRow(track, track.id == currentId, track.id in downloading, actions) {
@@ -1083,7 +1151,7 @@ private fun SearchScreen(
                     }
                 }
                 if (state.artists.isNotEmpty()) {
-                    item { SectionTitle("Artisti") }
+                    item { SectionTitle(tr("Artisti")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(state.artists, key = { it.id }) { artist -> ArtistCircle(artist) { keep(artist); nav.artist(artist) } }
@@ -1091,7 +1159,7 @@ private fun SearchScreen(
                     }
                 }
                 if (state.albums.isNotEmpty()) {
-                    item { SectionTitle("Album") }
+                    item { SectionTitle(tr("Album")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(state.albums, key = { it.id }) { album ->
@@ -1101,7 +1169,7 @@ private fun SearchScreen(
                     }
                 }
                 if (state.playlists.isNotEmpty()) {
-                    item { SectionTitle("Playlist") }
+                    item { SectionTitle(tr("Playlist")) }
                     item {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             items(state.playlists, key = { it.id }) { pl ->
@@ -1118,7 +1186,7 @@ private fun SearchScreen(
                     }
                 }
                 items(state.artists, key = { "a-" + it.id }) { artist ->
-                    BrowseRow(artist.thumbUrl, artist.name, artist.subtitle.ifBlank { "Artista" }, round = true) { keep(artist); nav.artist(artist) }
+                    BrowseRow(artist.thumbUrl, artist.name, artist.subtitle.ifBlank { tr("Artista") }, round = true) { keep(artist); nav.artist(artist) }
                 }
                 items(state.albums, key = { "b-" + it.id }) { album ->
                     BrowseRow(album.thumbUrl, album.title, album.subtitle, round = false) { keep(album); nav.album(album) }
@@ -1151,10 +1219,10 @@ private fun LibraryScreen(
     val recent by viewModel.recent.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
-        com.hybris.app.ui.components.ScreenHeader("La tua libreria") {
-            IconButton(onClick = onOpenStats) { Icon(Icons.Outlined.BarChart, contentDescription = "Statistiche", tint = Color.White) }
-            IconButton(onClick = onImport) { Icon(Icons.Outlined.Link, contentDescription = "Importa playlist", tint = Color.White) }
-            IconButton(onClick = onCreatePlaylist) { Icon(Icons.Outlined.Add, contentDescription = "Nuova playlist", tint = Color.White) }
+        com.hybris.app.ui.components.ScreenHeader(tr("La tua libreria")) {
+            IconButton(onClick = onOpenStats) { Icon(Icons.Outlined.BarChart, contentDescription = tr("Statistiche"), tint = Color.White) }
+            IconButton(onClick = onImport) { Icon(Icons.Outlined.Link, contentDescription = tr("Importa playlist"), tint = Color.White) }
+            IconButton(onClick = onCreatePlaylist) { Icon(Icons.Outlined.Add, contentDescription = tr("Nuova playlist"), tint = Color.White) }
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -1169,7 +1237,7 @@ private fun LibraryScreen(
         when (section) {
             LibrarySection.PLAYLISTS -> {
                 if (playlists.isEmpty() && favorites.isEmpty() && offline.isEmpty()) {
-                    EmptyState("Nessuna playlist", "Crea una playlist con + oppure importala da un link YouTube o Spotify.")
+                    EmptyState(tr("Nessuna playlist"), tr("Crea una playlist con + oppure importala da un link YouTube o Spotify."))
                 } else {
                     ReorderablePlaylists(playlists, onOpen = onOpenPlaylist, onReorder = viewModel::reorderPlaylists) {
                         // Righe fisse in cima, come "Brani che ti piacciono" e "Download" su Spotify.
@@ -1177,32 +1245,32 @@ private fun LibraryScreen(
                             PinnedLibraryRow(
                                 icon = Icons.Filled.Favorite,
                                 colors = listOf(Color(0xFF4F2BD9), Color(0xFF9BB8F0)),
-                                title = "Brani preferiti",
-                                subtitle = "Playlist • ${countLabel(favorites.size)}"
+                                title = tr("Brani preferiti"),
+                                subtitle = tr("Playlist • {0}", countLabel(favorites.size))
                             ) { section = LibrarySection.FAVORITES }
                         }
                         item(key = "pinned_offline") {
                             PinnedLibraryRow(
                                 icon = Icons.Filled.DownloadDone,
                                 colors = listOf(Color(0xFF0B6B45), Color(0xFF1DB954)),
-                                title = "Download",
-                                subtitle = "Offline • ${countLabel(offline.size)}"
+                                title = tr("Download"),
+                                subtitle = tr("Offline • {0}", countLabel(offline.size))
                             ) { section = LibrarySection.OFFLINE }
                         }
                     }
                 }
             }
             LibrarySection.FAVORITES -> TrackList(
-                favorites, "Preferiti", "Nessun preferito", "Tocca il cuore su un brano per salvarlo qui.",
+                favorites, tr("Preferiti"), tr("Nessun preferito"), tr("Tocca il cuore su un brano per salvarlo qui."),
                 viewModel, currentId, downloading, actions
             )
             LibrarySection.OFFLINE -> TrackList(
-                offline, "Brani offline", "Nessun brano offline", "Scarica un brano dal menu ⋮ per ascoltarlo senza rete.",
+                offline, tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal menu ⋮ per ascoltarlo senza rete."),
                 viewModel, currentId, downloading, actions
             )
             LibrarySection.FILES -> PersonalFilesSection(viewModel, currentId, downloading, actions)
             LibrarySection.HISTORY -> TrackList(
-                recent, "Cronologia", "Cronologia vuota", "I brani che ascolti compariranno qui.",
+                recent, tr("Cronologia"), tr("Cronologia vuota"), tr("I brani che ascolti compariranno qui."),
                 viewModel, currentId, downloading, actions
             )
         }
@@ -1291,16 +1359,16 @@ private fun PersonalFilesSection(
                 androidx.compose.material3.OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Cartella", color = Color.White)
+                    Text(tr("Cartella"), color = Color.White)
                 }
                 androidx.compose.material3.OutlinedButton(onClick = { pickFiles.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) {
                     Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("File", color = Color.White)
+                    Text(tr("File"), color = Color.White)
                 }
                 IconButton(onClick = viewModel::rescanPersonal, enabled = !scanning && index.sources.isNotEmpty()) {
                     if (scanning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-                    else Icon(Icons.Outlined.Refresh, contentDescription = "Rileggi le cartelle", tint = Color.White)
+                    else Icon(Icons.Outlined.Refresh, contentDescription = tr("Rileggi le cartelle"), tint = Color.White)
                 }
             }
         }
@@ -1318,16 +1386,15 @@ private fun PersonalFilesSection(
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = { removing = src }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Togli ${src.name}", tint = TextSecondary)
+                    Icon(Icons.Outlined.Close, contentDescription = tr("Togli {0}", src.name), tint = TextSecondary)
                 }
             }
         }
         if (tracks.isEmpty()) {
             item(key = "personal_empty") {
                 EmptyState(
-                    if (scanning) "Lettura dei file…" else "Nessun file",
-                    "Aggiungi una cartella di musica o dei file audio dal telefono (MP3, FLAC, M4A, OGG, WAV…). " +
-                        "Puoi metterli nelle playlist e nei preferiti come gli altri brani."
+                    if (scanning) tr("Lettura dei file…") else tr("Nessun file"),
+                    tr("Aggiungi una cartella di musica o dei file audio dal telefono (MP3, FLAC, M4A, OGG, WAV…). Puoi metterli nelle playlist e nei preferiti come gli altri brani.")
                 )
             }
         } else {
@@ -1337,19 +1404,19 @@ private fun PersonalFilesSection(
                 }
                 TagFilterBar(available, filter, visible.size, tracks.size) { filter = it }
             }
-            filteredTracks(visible, "I tuoi file", filter, viewModel, currentId, downloading, actions)
+            filteredTracks(visible, tr("I tuoi file"), filter, viewModel, currentId, downloading, actions)
         }
     }
 
     removing?.let { src ->
         com.hybris.app.ui.components.GlassAlertDialog(
             onDismissRequest = { removing = null },
-            title = { Text("Togliere \"${src.name}\"?") },
-            text = { Text("I file sul telefono non vengono cancellati. Nelle playlist restano grigi finché non li aggiungi di nuovo.") },
+            title = { Text(tr("Togliere \"{0}\"?", src.name)) },
+            text = { Text(tr("I file sul telefono non vengono cancellati. Nelle playlist restano grigi finché non li aggiungi di nuovo.")) },
             confirmButton = {
-                TextButton(onClick = { viewModel.removePersonalSource(src); removing = null }) { Text("Togli", color = Accent) }
+                TextButton(onClick = { viewModel.removePersonalSource(src); removing = null }) { Text(tr("Togli"), color = Accent) }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Annulla", color = Color.White) } }
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Annulla"), color = Color.White) } }
         )
     }
 }
@@ -1371,7 +1438,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
     onToggleSelect: (Track) -> Unit = {}
 ) {
     if (visible.isEmpty()) {
-        item(key = "no_match") { EmptyState("Nessun brano con questi tag", "Cambia i filtri o tocca Azzera.") }
+        item(key = "no_match") { EmptyState(tr("Nessun brano con questi tag"), tr("Cambia i filtri o tocca Azzera.")) }
         return
     }
     if (selection != null) {
@@ -1418,18 +1485,18 @@ internal fun PlayButtonsRow(
         ) {
             Icon(Icons.Filled.PlayArrow, null)
             Spacer(Modifier.width(6.dp))
-            Text("Riproduci", fontWeight = FontWeight.Bold)
+            Text(tr("Riproduci"), fontWeight = FontWeight.Bold)
         }
         OutlinedButton(onClick = onShuffle) {
             Icon(com.hybris.app.ui.components.ShuffleGlyph, null, tint = Color.White)
             Spacer(Modifier.width(6.dp))
-            Text("Casuale", color = Color.White)
+            Text(tr("Casuale"), color = Color.White)
         }
         if (onSmartShuffle != null) {
             IconButton(onClick = onSmartShuffle) {
                 Icon(
                     Icons.Filled.AutoAwesome,
-                    contentDescription = if (smartActive) "Shuffle intelligente attivo" else "Shuffle intelligente",
+                    contentDescription = if (smartActive) tr("Shuffle intelligente attivo") else tr("Shuffle intelligente"),
                     tint = if (smartActive) Accent else TextSecondary
                 )
             }
@@ -1438,9 +1505,9 @@ internal fun PlayButtonsRow(
 }
 
 internal fun sourceName(source: String) = when (source) {
-    "spotify" -> "Da Spotify"
-    "youtube" -> "Da YouTube"
-    else -> "Playlist"
+    "spotify" -> tr("Da Spotify")
+    "youtube" -> tr("Da YouTube")
+    else -> tr("Playlist")
 }
 
 /** Elenco dei brani rimasti fuori da un'importazione, con il motivo. */
@@ -1472,7 +1539,7 @@ internal fun SkippedImportsDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("OK", color = Accent) } },
         dismissButton = onNeverShow?.let { hide ->
-            { TextButton(onClick = hide) { Text("Non mostrare più", color = TextSecondary) } }
+            { TextButton(onClick = hide) { Text(tr("Non mostrare più"), color = TextSecondary) } }
         }
     )
 }
@@ -1483,10 +1550,10 @@ internal fun BulkDownloadBar(state: BulkDownloadUi, onCancel: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(AppBackground).padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "Download ${state.done} di ${state.total}" + if (state.failed > 0) " · ${state.failed} non riusciti" else "",
+                tr("Download {0} di {1}", state.done, state.total) + if (state.failed > 0) tr(" · {0} non riusciti", state.failed) else "",
                 color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onCancel) { Text("Annulla", color = Color.White, fontSize = 13.sp) }
+            TextButton(onClick = onCancel) { Text(tr("Annulla"), color = Color.White, fontSize = 13.sp) }
         }
         androidx.compose.material3.LinearProgressIndicator(
             progress = { if (state.total == 0) 0f else state.done.toFloat() / state.total },
@@ -1512,11 +1579,11 @@ private fun ImportDialog(
     var url by rememberSaveable { mutableStateOf("") }
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = { if (!state.isImporting) onDismiss() },
-        title = { Text("Importa playlist") },
+        title = { Text(tr("Importa playlist")) },
         text = {
             Column {
                 if (!state.isImporting) {
-                    Text("Incolla il link di una playlist pubblica YouTube o Spotify.", color = TextSecondary, fontSize = 14.sp)
+                    Text(tr("Incolla il link di una playlist pubblica YouTube o Spotify."), color = TextSecondary, fontSize = 14.sp)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = url,
@@ -1535,7 +1602,7 @@ private fun ImportDialog(
                     }
                 } else {
                     val p = state.progress
-                    Text(p?.playlistTitle ?: "Avvio…", color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text(p?.playlistTitle ?: tr("Avvio…"), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
                     Spacer(Modifier.height(10.dp))
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(
@@ -1546,7 +1613,7 @@ private fun ImportDialog(
                             drawStopIndicator = {}
                         )
                         Spacer(Modifier.height(8.dp))
-                        Text("${p.processed}/${p.total} • trovati ${p.matched}", color = TextSecondary, fontSize = 13.sp)
+                        Text(tr("{0}/{1} • trovati {2}", p.processed, p.total, p.matched), color = TextSecondary, fontSize = 13.sp)
                     } else {
                         LinearProgressIndicator(Modifier.fillMaxWidth(), color = Accent, trackColor = DarkSurface)
                     }
@@ -1560,7 +1627,7 @@ private fun ImportDialog(
         confirmButton = {
             if (!state.isImporting) {
                 TextButton(onClick = { onImport(url) }, enabled = url.isNotBlank()) {
-                    Text("Importa", color = if (url.isNotBlank()) Accent else TextSecondary)
+                    Text(tr("Importa"), color = if (url.isNotBlank()) Accent else TextSecondary)
                 }
             }
         },
@@ -1569,7 +1636,7 @@ private fun ImportDialog(
                 if (state.isImporting) onCancelImport()
                 url = ""
                 onDismiss()
-            }) { Text(if (state.isImporting) "Annulla importazione" else "Chiudi", color = Color.White) }
+            }) { Text(if (state.isImporting) tr("Annulla importazione") else tr("Chiudi"), color = Color.White) }
         }
     )
 }
@@ -1605,7 +1672,7 @@ internal fun TextInputDialog(
                 Text(confirmLabel, color = if (text.isNotBlank()) Accent else TextSecondary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla", color = Color.White) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = Color.White) } }
     )
 }
 
@@ -1617,7 +1684,7 @@ internal fun AddToPlaylistDialog(
     onPick: (PlaylistSummary) -> Unit,
     onCreate: (String) -> Unit,
     onDismiss: () -> Unit,
-    createLabel: String = "Crea e aggiungi"
+    createLabel: String = tr("Crea e aggiungi")
 ) {
     var newName by rememberSaveable { mutableStateOf("") }
     com.hybris.app.ui.components.GlassAlertDialog(
@@ -1625,7 +1692,7 @@ internal fun AddToPlaylistDialog(
         title = { Text(title, maxLines = 1) },
         text = {
             Column {
-                Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.height(if (playlists.isEmpty()) 0.dp else 220.dp)) {
                     items(playlists, key = { it.playlist.id }) { summary ->
@@ -1635,7 +1702,7 @@ internal fun AddToPlaylistDialog(
                         ) {
                             CoverImage(summary.coverUrl, Modifier.size(40.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text(summary.playlist.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(summary.playlist.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
                         }
                     }
                 }
@@ -1644,7 +1711,7 @@ internal fun AddToPlaylistDialog(
                     value = newName,
                     onValueChange = { newName = it },
                     singleLine = true,
-                    label = { Text("Nuova playlist") },
+                    label = { Text(tr("Nuova playlist")) },
                     colors = textFieldColors()
                 )
             }
@@ -1654,7 +1721,7 @@ internal fun AddToPlaylistDialog(
                 Text(createLabel, color = if (newName.isNotBlank()) Accent else TextSecondary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla", color = Color.White) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = Color.White) } }
     )
 }
 
@@ -1683,7 +1750,7 @@ internal fun chipColors() = FilterChipDefaults.filterChipColors(
     selectedLabelColor = com.hybris.app.ui.theme.OnAccent
 )
 
-internal fun countLabel(n: Int) = if (n == 1) "1 brano" else "$n brani"
+internal fun countLabel(n: Int) = if (n == 1) tr("1 brano") else tr("{0} brani", n)
 
 
 /**

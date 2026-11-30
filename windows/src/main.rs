@@ -53,6 +53,7 @@ use std::sync::Arc;
 use config::{CONFIG_PUBLIC_KEY, CONFIG_URL, ConfigRepository};
 use extractor::{AudioQuality, Extractor};
 use innertube::{InnerTube, http_agent};
+use crate::i18n::tr;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -372,7 +373,7 @@ fn main() {
             let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20);
             let id = args.get(2).cloned().unwrap_or_else(|| "jXKYTBJG2ok".into());
             let thumbnail = args.get(3).cloned().unwrap_or_default();
-            let t = queue::Track { id: id.clone(), title: "Victory Lap".into(), artists: "SHIVA e Sfera Ebbasta".into(), duration: "3:48".into(), thumbnail, ..Default::default() };
+            let t = queue::Track { id: id.clone(), title: tr("Victory Lap").into(), artists: tr("SHIVA e Sfera Ebbasta").into(), duration: "3:48".into(), thumbnail, ..Default::default() };
             let mut d = discord::Discord::start(app);
             let t0 = timeutil::now_ms();
             d.update(Some(discord::Presence::new(&t, 30_000, 228_000, t0)));
@@ -480,7 +481,7 @@ fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &s
             let to_db = |p: f64| if p > 0.0 { 10.0 * p.log10() } else { -120.0 };
             let db = to_db(each.iter().sum());
             // Durante il crossfade: livello di ogni sessione (quella che sfuma, poi la nuova).
-            let parts = if each.len() > 1 { format!(" (sessioni: {})", each.iter().map(|p| format!("{:.1}", to_db(*p))).collect::<Vec<_>>().join(" / ")) } else { String::new() };
+            let parts = if each.len() > 1 { tf!(" (sessioni: {})", each.iter().map(|p| format!("{:.1}", to_db(*p))).collect::<Vec<_>>().join(" / ")) } else { String::new() };
             println!("[{}] +{el:>6} ms uscita {db:>6.1} dBFS{parts}, {} a {} ms", epoch(), s.video_id, s.position_ms);
         }
         let last_track = qv.current.is_some_and(|c| c + 1 >= qv.items.len());

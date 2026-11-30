@@ -14,13 +14,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.hybris.app.i18n.tr
 
 /**
  * Temi disponibili, sia per l'app sia per l'icona: [key] è il valore salvato (uguale su Windows),
  * [base] il colore di partenza, [onBase] il colore di testo e icone sopra il colore pieno.
  * [premium] = colore per chi ha la licenza del backup OneDrive: solo per l'app, senza icona.
  */
-enum class HybrisThemeChoice(val key: String, val label: String, val base: Color, val onBase: Color, val premium: Boolean = false) {
+enum class HybrisThemeChoice(val key: String, private val labelIt: String, val base: Color, val onBase: Color, val premium: Boolean = false) {
     /** Segue la copertina del brano in riproduzione (grigio chiaro se è grigia); senza brano è Verde. */
     ADATTIVO("adattivo", "Adattivo", Color(0xFF1DB954), Color.Black),
     VERDE("verde", "Verde", Color(0xFF1DB954), Color.Black),
@@ -34,8 +35,11 @@ enum class HybrisThemeChoice(val key: String, val label: String, val base: Color
     LAVANDA("lavanda", "Lavanda", Color(0xFFA78BFA), Color.Black, premium = true),
     GHIACCIO("ghiaccio", "Ghiaccio", Color(0xFF7DD3FC), Color.Black, premium = true);
 
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
+
     /** Nome nella scelta dell'icona: l'icona Adattivo non cambia colore, quindi è "Cromatica" (1.21). */
-    val iconLabel: String get() = if (this == ADATTIVO) "Cromatica" else label
+    val iconLabel: String get() = if (this == ADATTIVO) tr("Cromatica") else label
 
     companion object {
         /** Colori dell'app tra cui scegliere: Oro tolto nella 1.21; quelli [premium] dopo i liberi. */

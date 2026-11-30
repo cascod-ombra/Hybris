@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,6 +73,7 @@ import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
+import com.hybris.app.i18n.tr
 
 /** Pagine aperte sopra le schede, come su Spotify (indietro torna alla precedente). */
 sealed interface Detail {
@@ -161,9 +163,9 @@ private fun <T> LoadingOr(
             onFailure = { e ->
                 Column(Modifier.fillMaxSize()) {
                     BackBar(onBack)
-                    EmptyState("Impossibile caricare la pagina", viewModel.error(e))
+                    EmptyState(tr("Impossibile caricare la pagina"), viewModel.error(e))
                     TextButton(onClick = { attempt++ }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text("Riprova", color = Accent)
+                        Text(tr("Riprova"), color = Accent)
                     }
                 }
             }
@@ -174,9 +176,9 @@ private fun <T> LoadingOr(
 @Composable
 private fun BackBar(onBack: () -> Unit, title: String? = null) {
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Indietro", tint = Color.White) }
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
         if (title != null) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
     }
 }
@@ -235,7 +237,7 @@ private fun ArtistContent(
                     onClick = nav.back,
                     modifier = Modifier.statusBarsPadding().padding(4.dp)
                         .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-                ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Indietro", tint = Color.White) }
+                ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
                 Text(
                     page.name, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black,
                     lineHeight = 44.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -260,20 +262,20 @@ private fun ArtistContent(
                         border = androidx.compose.foundation.BorderStroke(1.dp, if (following) Accent else TextSecondary)
                     ) {
                         Text(
-                            if (following) "Segui già" else "Segui",
+                            if (following) tr("Segui già") else tr("Segui"),
                             color = if (following) Accent else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold
                         )
                     }
                 }
                 IconButton(onClick = { viewModel.playArtist(page, shuffle = true) }) {
-                    Icon(com.hybris.app.ui.components.ShuffleGlyph, "Riproduzione casuale", tint = Color.White, modifier = Modifier.size(28.dp))
+                    Icon(com.hybris.app.ui.components.ShuffleGlyph, tr("Riproduzione casuale"), tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                GreenPlayButton("Riproduci ${page.name}") { viewModel.playArtist(page, shuffle = false) }
+                GreenPlayButton(tr("Riproduci {0}", page.name)) { viewModel.playArtist(page, shuffle = false) }
             }
         }
         if (shown.isNotEmpty()) {
-            item { SectionTitle("Popolari") }
+            item { SectionTitle(tr("Popolari")) }
             itemsIndexed(shown, key = { _, t -> "pop-" + t.id }) { index, track ->
                 TrackRow(
                     track = track,
@@ -310,7 +312,7 @@ private fun ArtistContent(
                         modifier = Modifier.padding(start = 8.dp)
                     ) {
                         Text(
-                            if (loadingMore) "Caricamento…" else if (expanded) "Mostra meno" else "Mostra tutto",
+                            if (loadingMore) tr("Caricamento…") else if (expanded) tr("Mostra meno") else tr("Mostra tutto"),
                             color = TextSecondary, fontWeight = FontWeight.Bold
                         )
                     }
@@ -319,7 +321,7 @@ private fun ArtistContent(
         }
 
         if (latest.isNotEmpty()) {
-            item { SectionTitle("Ultime uscite") }
+            item { SectionTitle(tr("Ultime uscite")) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -337,17 +339,17 @@ private fun ArtistContent(
         }
 
         if (page.albums.isNotEmpty() || page.singles.isNotEmpty()) {
-            item { SectionTitle("Discografia") }
+            item { SectionTitle(tr("Discografia")) }
             item {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (page.albums.isNotEmpty()) item {
-                        FilterChip(selected = discographyTab == 0, onClick = { discographyTab = 0 }, label = { Text("Album") }, colors = chipColors())
+                        FilterChip(selected = discographyTab == 0, onClick = { discographyTab = 0 }, label = { Text(tr("Album")) }, colors = chipColors())
                     }
                     if (page.singles.isNotEmpty()) item {
-                        FilterChip(selected = discographyTab == 1, onClick = { discographyTab = 1 }, label = { Text("Singoli ed EP") }, colors = chipColors())
+                        FilterChip(selected = discographyTab == 1, onClick = { discographyTab = 1 }, label = { Text(tr("Singoli ed EP")) }, colors = chipColors())
                     }
                 }
             }
@@ -367,17 +369,17 @@ private fun ArtistContent(
                 if (more != null) {
                     TextButton(
                         onClick = {
-                            val label = if (discographyTab == 0) "Album" else "Singoli ed EP"
+                            val label = if (discographyTab == 0) tr("Album") else tr("Singoli ed EP")
                             nav.open(Detail.Discography(more.browseId, more.params, "${page.name} • $label"))
                         },
                         modifier = Modifier.padding(start = 8.dp)
-                    ) { Text("Mostra tutta la discografia", color = TextSecondary, fontWeight = FontWeight.Bold) }
+                    ) { Text(tr("Mostra tutta la discografia"), color = TextSecondary, fontWeight = FontWeight.Bold) }
                 }
             }
         }
 
         if (page.playlists.isNotEmpty()) {
-            item { SectionTitle("Con ${page.name}") }
+            item { SectionTitle(tr("Con {0}", page.name)) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(page.playlists, key = { it.id }) { pl ->
@@ -388,7 +390,7 @@ private fun ArtistContent(
         }
 
         if (page.related.isNotEmpty()) {
-            item { SectionTitle("Ai fan potrebbe piacere anche") }
+            item { SectionTitle(tr("Ai fan potrebbe piacere anche")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(page.related, key = { it.id }) { artist -> ArtistCircle(artist) { nav.artist(artist) } }
@@ -397,7 +399,7 @@ private fun ArtistContent(
         }
 
         page.description?.let { description ->
-            item { SectionTitle("Informazioni") }
+            item { SectionTitle(tr("Informazioni")) }
             item { AboutCard(page, description) }
         }
     }
@@ -416,9 +418,9 @@ internal fun ReleaseCard(
     onPlay: (Track) -> Unit
 ) {
     val kindLabel = when (r.kind) {
-        com.hybris.app.data.releases.ReleaseKind.ALBUM -> "Album"
-        com.hybris.app.data.releases.ReleaseKind.SINGLE -> r.subtitle.substringBefore(" • ").ifBlank { "Singolo" }
-        com.hybris.app.data.releases.ReleaseKind.FEATURE -> "Featuring"
+        com.hybris.app.data.releases.ReleaseKind.ALBUM -> tr("Album")
+        com.hybris.app.data.releases.ReleaseKind.SINGLE -> r.subtitle.substringBefore(" • ").ifBlank { tr("Singolo") }
+        com.hybris.app.data.releases.ReleaseKind.FEATURE -> tr("Featuring")
     }
     val detail = when {
         r.kind == com.hybris.app.data.releases.ReleaseKind.FEATURE -> r.track?.artist ?: r.subtitle
@@ -483,7 +485,7 @@ private fun AlbumScreen(
                 if (id != null) nav.open(Detail.Artist(id, name))
                 else scope.launch {
                     val a = viewModel.artistByName(name)
-                    if (a == null) viewModel.notify("Pagina artista non trovata per $name") else nav.open(Detail.Artist(a.id, a.name))
+                    if (a == null) viewModel.notify(tr("Pagina artista non trovata per {0}", name)) else nav.open(Detail.Artist(a.id, a.name))
                 }
             },
             meta = listOf(album.typeAndYear, album.info).filter { it.isNotBlank() }.joinToString(" • "),
@@ -582,19 +584,19 @@ private fun CollectionContent(
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { viewModel.saveToLibrary(title, tracks) }, enabled = tracks.isNotEmpty()) {
-                    Icon(Icons.Outlined.AddCircleOutline, "Salva nella libreria", tint = TextSecondary, modifier = Modifier.size(28.dp))
+                    Icon(Icons.Outlined.AddCircleOutline, tr("Salva nella libreria"), tint = TextSecondary, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = { viewModel.playTracks(tracks, 0, sourceLabel, shuffle = true) }, enabled = tracks.isNotEmpty()) {
-                    Icon(com.hybris.app.ui.components.ShuffleGlyph, "Riproduzione casuale", tint = Color.White, modifier = Modifier.size(28.dp))
+                    Icon(com.hybris.app.ui.components.ShuffleGlyph, tr("Riproduzione casuale"), tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.width(8.dp))
-                GreenPlayButton("Riproduci $title") { viewModel.playTracks(tracks, 0, sourceLabel) }
+                GreenPlayButton(tr("Riproduci {0}", title)) { viewModel.playTracks(tracks, 0, sourceLabel) }
                 Spacer(Modifier.width(8.dp))
             }
         }
         if (tracks.isEmpty()) {
-            item { EmptyState("Nessun brano", "Questa raccolta non contiene brani riproducibili.") }
+            item { EmptyState(tr("Nessun brano"), tr("Questa raccolta non contiene brani riproducibili.")) }
         }
         itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { index, track ->
             TrackRow(
@@ -627,7 +629,7 @@ private fun DiscographyScreen(detail: Detail.Discography, viewModel: MainViewMod
                     CoverImage(album.thumbUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 16.dp)
                     Spacer(Modifier.height(6.dp))
                     Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(album.subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(album.subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 }
             }
         }
@@ -654,8 +656,8 @@ fun ArtistCircle(artist: ArtistItem, onClick: () -> Unit) {
     ) {
         CoverImage(artist.thumbUrl, Modifier.size(130.dp), cornerRadius = 65.dp)
         Spacer(Modifier.height(6.dp))
-        Text(artist.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text("Artista", color = TextSecondary, fontSize = 12.sp)
+        Text(artist.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
+        Text(tr("Artista"), color = TextSecondary, fontSize = 12.sp)
     }
 }
 
@@ -669,8 +671,8 @@ fun BrowseRow(thumbUrl: String?, title: String, subtitle: String, round: Boolean
         CoverImage(thumbUrl, Modifier.size(56.dp), cornerRadius = if (round) 28.dp else 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
     }
 }
@@ -679,10 +681,10 @@ fun BrowseRow(thumbUrl: String?, title: String, subtitle: String, round: Boolean
 @Composable
 fun TopResultCard(top: TopResult, isCurrent: Boolean, onOpen: () -> Unit, onPlay: () -> Unit) {
     val (thumb, title, subtitle, round) = when (top) {
-        is TopResult.Artist -> Quad(top.item.thumbUrl, top.item.name, top.item.subtitle.ifBlank { "Artista" }, true)
+        is TopResult.Artist -> Quad(top.item.thumbUrl, top.item.name, top.item.subtitle.ifBlank { tr("Artista") }, true)
         is TopResult.Album -> Quad(top.item.thumbUrl, top.item.title, top.item.subtitle, false)
         is TopResult.Playlist -> Quad(top.item.thumbUrl, top.item.title, top.item.subtitle, false)
-        is TopResult.Song -> Quad(top.track.highResThumbUrl, top.track.title, "Brano • ${top.track.artist}", false)
+        is TopResult.Song -> Quad(top.track.highResThumbUrl, top.track.title, tr("Brano • {0}", top.track.artist), false)
     }
     Box(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth()
@@ -699,9 +701,9 @@ fun TopResultCard(top: TopResult, isCurrent: Boolean, onOpen: () -> Unit, onPlay
                 modifier = Modifier.padding(end = 64.dp)
             )
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 64.dp))
+            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 64.dp).scrollIfLong())
         }
-        Box(Modifier.align(Alignment.BottomEnd)) { GreenPlayButton("Riproduci $title", 48.dp, onPlay) }
+        Box(Modifier.align(Alignment.BottomEnd)) { GreenPlayButton(tr("Riproduci {0}", title), 48.dp, onPlay) }
     }
 }
 

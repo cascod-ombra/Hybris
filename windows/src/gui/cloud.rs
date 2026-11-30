@@ -22,6 +22,7 @@ use super::pages::{Act, Built, Target};
 use super::BlockKind as K;
 use super::{App, DialogState, SettingsPage, with_app};
 use slint::ComponentHandle;
+use crate::i18n::tr;
 
 /// Attesa dopo l'ultima modifica prima del salvataggio automatico.
 const AUTO_DELAY: Duration = Duration::from_secs(30);
@@ -108,7 +109,7 @@ pub(crate) fn stamp(ms: i64) -> String {
     }
     let d = timeutil::local_date(ms);
     let mins = timeutil::local_wall_ms(ms).rem_euclid(86_400_000) / 60_000;
-    format!("{:02}/{:02}/{} alle {:02}:{:02}", d.d, d.m, d.y, mins / 60, mins % 60)
+    tf!("{:02}/{:02}/{} alle {:02}:{:02}", d.d, d.m, d.y, mins / 60, mins % 60)
 }
 
 /// "30/11/2026".
@@ -118,7 +119,7 @@ fn day_label(d: timeutil::Date) -> String {
 
 /// Data di OneDrive ("2026-11-30T10:05:00Z", UTC) come "30/11/2026 alle 11:05" (ora locale).
 fn iso_stamp(iso: &str) -> String {
-    let Some(d) = iso.get(..10).and_then(file::parse_day) else { return "data sconosciuta".into() };
+    let Some(d) = iso.get(..10).and_then(file::parse_day) else { return tr("data sconosciuta").into() };
     let num = |r: std::ops::Range<usize>| iso.get(r).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
     stamp(d.days() * 86_400_000 + num(11..13) * 3_600_000 + num(14..16) * 60_000 + num(17..19) * 1000)
 }
@@ -130,11 +131,11 @@ fn today() -> timeutil::Date {
 /// Stato di Hybris Pro in poche parole (titolo, dettaglio).
 pub(crate) fn pro_status(owner: bool, lic: Lic) -> (&'static str, &'static str) {
     match lic {
-        _ if owner => ("Attivo", "Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app."),
-        Lic::Active => ("Attivo", "Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati."),
-        Lic::Stale => ("Da ricontrollare", "Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive."),
-        Lic::Expired => ("Sospeso", "La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla."),
-        Lic::None => ("Non attivo", "Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più."),
+        _ if owner => (tr("Attivo"), tr("Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app.")),
+        Lic::Active => (tr("Attivo"), tr("Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati.")),
+        Lic::Stale => (tr("Da ricontrollare"), tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")),
+        Lic::Expired => (tr("Sospeso"), tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")),
+        Lic::None => (tr("Non attivo"), tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più.")),
     }
 }
 
@@ -147,14 +148,14 @@ fn numbered(steps: &[&str]) -> String {
 pub(crate) fn cloud_how(owner: bool) -> String {
     let mut steps = Vec::new();
     if !owner {
-        steps.push("Attiva Hybris Pro con il codice di licenza.");
+        steps.push(tr("Attiva Hybris Pro con il codice di licenza."));
     }
-    steps.push("Collega il tuo OneDrive: l'accesso si fa sul sito di Microsoft, Hybris non vede la password.");
-    steps.push("Da lì il backup va da solo dopo ogni modifica.");
+    steps.push(tr("Collega il tuo OneDrive: l'accesso si fa sul sito di Microsoft, Hybris non vede la password."));
+    steps.push(tr("Da lì il backup va da solo dopo ogni modifica."));
     steps.push(if owner {
-        "Su un PC nuovo o sul telefono colleghi lo stesso OneDrive e premi Ripristina."
+        tr("Su un PC nuovo o sul telefono colleghi lo stesso OneDrive e premi Ripristina.")
     } else {
-        "Su un PC nuovo o sul telefono attivi lo stesso codice, colleghi lo stesso OneDrive e premi Ripristina."
+        tr("Su un PC nuovo o sul telefono attivi lo stesso codice, colleghi lo stesso OneDrive e premi Ripristina.")
     });
     numbered(&steps)
 }
@@ -241,23 +242,23 @@ impl App {
         let active = owner || lic.usable();
         out.back_title = "Hybris Pro".into();
         let (state, detail) = pro_status(owner, lic);
-        out.push(B { kind: K::Info, title: format!("Hybris Pro: {state}"), subtitle: detail.into(), ..Default::default() }, Act::None);
-        out.section("Cosa sblocca");
-        out.push(B { kind: K::Info, title: "Backup automatico su OneDrive".into(), subtitle: "Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.".into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Info, title: "Ripristino da OneDrive".into(), subtitle: "Su questo PC, su un PC nuovo o sul telefono: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.".into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Info, title: "Colori riservati".into(), subtitle: "Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).".into(), ..Default::default() }, Act::None);
-        out.section("Cosa resta gratis");
-        out.push(B { kind: K::Text, subtitle: "Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).".into(), ..Default::default() }, Act::None);
-        out.section("Quanto costa");
-        out.push(B { kind: K::Text, subtitle: "9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.".into(), ..Default::default() }, Act::None);
-        out.section("Come si attiva");
-        let first = if buy_url().is_some() { "Acquista il codice con il pulsante Acquista qui sotto." } else { "Procurati un codice di licenza." };
-        let steps = [first, "Apri Backup › Backup OneDrive, premi Inserisci il codice e incollalo.", "Premi Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo."];
+        out.push(B { kind: K::Info, title: tf!("Hybris Pro: {state}"; state = state), subtitle: detail.into(), ..Default::default() }, Act::None);
+        out.section(tr("Cosa sblocca"));
+        out.push(B { kind: K::Info, title: tr("Backup automatico su OneDrive").into(), subtitle: tr("Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: tr("Ripristino da OneDrive").into(), subtitle: tr("Su questo PC, su un PC nuovo o sul telefono: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: tr("Colori riservati").into(), subtitle: tr("Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).").into(), ..Default::default() }, Act::None);
+        out.section(tr("Cosa resta gratis"));
+        out.push(B { kind: K::Text, subtitle: tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).").into(), ..Default::default() }, Act::None);
+        out.section(tr("Quanto costa"));
+        out.push(B { kind: K::Text, subtitle: tr("9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.").into(), ..Default::default() }, Act::None);
+        out.section(tr("Come si attiva"));
+        let first = if buy_url().is_some() { tr("Acquista il codice con il pulsante Acquista qui sotto.") } else { tr("Procurati un codice di licenza.") };
+        let steps = [first, tr("Apri Backup › Backup OneDrive, premi Inserisci il codice e incollalo."), tr("Premi Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo.")];
         out.push(B { kind: K::Text, subtitle: numbered(&steps), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Text, subtitle: "La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online.".into(), ..Default::default() }, Act::None);
-        let mut cards = vec![button(if active { "Apri Backup OneDrive" } else { "Ho già un codice" }, Ic::BackupOutline, 1)];
+        out.push(B { kind: K::Text, subtitle: tr("La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online.").into(), ..Default::default() }, Act::None);
+        let mut cards = vec![button(if active { tr("Apri Backup OneDrive") } else { tr("Ho già un codice") }, Ic::BackupOutline, 1)];
         if !active && buy_url().is_some() {
-            cards.push(button("Acquista", Ic::Favorite, 1));
+            cards.push(button(tr("Acquista"), Ic::Favorite, 1));
         }
         out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Key("pro-go"));
     }
@@ -280,59 +281,59 @@ impl App {
     pub(super) fn cloud_page(&self, out: &mut Built) {
         let c = &self.cloud;
         let now = Self::cloud_now();
-        out.back_title = "Backup OneDrive".into();
-        out.section("Le tue playlist al sicuro");
-        out.push(B { kind: K::Text, subtitle: WHAT.into(), ..Default::default() }, Act::None);
+        out.back_title = tr("Backup OneDrive").into();
+        out.section(tr("Le tue playlist al sicuro"));
+        out.push(B { kind: K::Text, subtitle: tr(WHAT).into(), ..Default::default() }, Act::None);
         let owner = c.st.owner();
         let (state, detail) = pro_status(owner, c.st.lic(now));
-        out.push(B { kind: K::Info, title: format!("Hybris Pro: {state}"), subtitle: detail.into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Buttons, cards: vec![button("Cosa dà Hybris Pro", Ic::Smart, 1)], ..Default::default() }, Act::Key("pro-go"));
+        out.push(B { kind: K::Info, title: tf!("Hybris Pro: {state}"; state = state), subtitle: detail.into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Buttons, cards: vec![button(tr("Cosa dà Hybris Pro"), Ic::Smart, 1)], ..Default::default() }, Act::Key("pro-go"));
         if !(c.ids.license_ready() || owner) || !c.ids.onedrive_ready() {
             out.push(
-                B { kind: K::Info, title: "Non disponibile".into(), subtitle: "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup › Backup manuale) funziona sempre.".into(), ..Default::default() },
+                B { kind: K::Info, title: tr("Non disponibile").into(), subtitle: tr("Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup › Backup manuale) funziona sempre.").into(), ..Default::default() },
                 Act::None,
             );
             return;
         }
-        out.section("Come funziona");
+        out.section(tr("Come funziona"));
         out.push(B { kind: K::Text, subtitle: cloud_how(owner), ..Default::default() }, Act::None);
         if let Some(b) = c.busy {
-            out.push(B { kind: K::Info, title: "In corso".into(), subtitle: b.into(), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Info, title: tr("In corso").into(), subtitle: b.into(), ..Default::default() }, Act::None);
         }
         // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
         if !owner {
-            out.section("Licenza");
+            out.section(tr("Licenza"));
         }
         match c.st.lic(now) {
             _ if owner => {}
             Lic::None => {
-                out.push(B { kind: K::Info, title: "Non attiva".into(), subtitle: "Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.".into(), ..Default::default() }, Act::None);
-                let mut cards = vec![button("Inserisci il codice", Ic::Check, 1)];
+                out.push(B { kind: K::Info, title: tr("Non attiva").into(), subtitle: tr("Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.").into(), ..Default::default() }, Act::None);
+                let mut cards = vec![button(tr("Inserisci il codice"), Ic::Check, 1)];
                 if buy_url().is_some() {
-                    cards.push(button("Acquista", Ic::Favorite, 1));
+                    cards.push(button(tr("Acquista"), Ic::Favorite, 1));
                 }
                 out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Key("cloud-lic"));
             }
             lic => {
                 let (title, sub) = match lic {
                     Lic::Expired => (
-                        "Scaduta",
-                        "Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. Collegati a Internet e premi Ricontrolla: torna attiva da sola, senza reinserire il codice.".to_string(),
+                        tr("Scaduta"),
+                        tr("Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. Collegati a Internet e premi Ricontrolla: torna attiva da sola, senza reinserire il codice.").to_string(),
                     ),
                     Lic::Stale => (
-                        "Da ricontrollare",
-                        format!(
+                        tr("Da ricontrollare"),
+                        tf!(
                             "Collegati a Internet e premi Ricontrolla. Il salvataggio automatico è in pausa; senza un controllo riuscito entro il {} la licenza scade.",
                             day_label(timeutil::local_date(c.st.validated_at + EXPIRE_MS))
                         ),
                     ),
-                    _ => ("Attiva", format!("Attiva su questo PC dal {}", stamp(c.st.activated_at))),
+                    _ => (tr("Attiva"), tf!("Attiva su questo PC dal {}", stamp(c.st.activated_at))),
                 };
                 out.push(B { kind: K::Info, title: title.into(), subtitle: sub, ..Default::default() }, Act::None);
                 if lic != Lic::Active {
-                    out.push(B { kind: K::Buttons, cards: vec![button("Ricontrolla ora", Ic::Check, 1)], ..Default::default() }, Act::Key("cloud-recheck"));
+                    out.push(B { kind: K::Buttons, cards: vec![button(tr("Ricontrolla ora"), Ic::Check, 1)], ..Default::default() }, Act::Key("cloud-recheck"));
                 }
-                out.push(B { kind: K::Buttons, cards: vec![button("Disattiva su questo PC", Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-lic"));
+                out.push(B { kind: K::Buttons, cards: vec![button(tr("Disattiva su questo PC"), Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-lic"));
             }
         }
         if c.st.lic(now) == Lic::None {
@@ -341,25 +342,25 @@ impl App {
         let usable = c.st.lic(now).usable();
         out.section("OneDrive");
         if !c.st.linked() {
-            out.push(B { kind: K::Info, title: "Non collegato".into(), subtitle: "Collega il tuo account Microsoft personale (Outlook, Hotmail, Live).".into(), ..Default::default() }, Act::None);
-            out.push(B { kind: K::Buttons, cards: vec![button("Collega OneDrive", Ic::Link, 1)], ..Default::default() }, Act::Key("cloud-link"));
+            out.push(B { kind: K::Info, title: tr("Non collegato").into(), subtitle: tr("Collega il tuo account Microsoft personale (Outlook, Hotmail, Live).").into(), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Buttons, cards: vec![button(tr("Collega OneDrive"), Ic::Link, 1)], ..Default::default() }, Act::Key("cloud-link"));
         } else {
-            out.push(B { kind: K::Info, title: "Collegato".into(), subtitle: format!("Dal {} · file {}", stamp(c.st.linked_at), c.st.file_name()), ..Default::default() }, Act::None);
-            out.push(B { kind: K::Info, title: "Ultimo backup riuscito".into(), subtitle: stamp(c.st.last_backup_at), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Info, title: tr("Collegato").into(), subtitle: tf!("Dal {} · file {}", stamp(c.st.linked_at), c.st.file_name()), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Info, title: tr("Ultimo backup riuscito").into(), subtitle: stamp(c.st.last_backup_at), ..Default::default() }, Act::None);
             if usable {
                 out.push(
-                    B { kind: K::Buttons, cards: vec![button("Salva su OneDrive", Ic::Upload, 1), button("Ripristina da OneDrive", Ic::Download, 1)], ..Default::default() },
+                    B { kind: K::Buttons, cards: vec![button(tr("Salva su OneDrive"), Ic::Upload, 1), button(tr("Ripristina da OneDrive"), Ic::Download, 1)], ..Default::default() },
                     Act::Key("cloud-drive"),
                 );
             }
-            out.push(B { kind: K::Text, subtitle: "Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.".into(), ..Default::default() }, Act::None);
-            out.section("Salvataggio automatico");
-            out.push(B { kind: K::Radio, title: "Acceso (dopo ogni modifica e una copia al giorno)".into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
-            out.push(B { kind: K::Radio, title: "Spento (salvi tu quando vuoi)".into(), flag: !c.st.auto, ..Default::default() }, Act::Key("cloud-auto-off"));
-            out.push(B { kind: K::Buttons, cards: vec![button("Scollega OneDrive", Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-unlink"));
+            out.push(B { kind: K::Text, subtitle: tr("Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.").into(), ..Default::default() }, Act::None);
+            out.section(tr("Salvataggio automatico"));
+            out.push(B { kind: K::Radio, title: tr("Acceso (dopo ogni modifica e una copia al giorno)").into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
+            out.push(B { kind: K::Radio, title: tr("Spento (salvi tu quando vuoi)").into(), flag: !c.st.auto, ..Default::default() }, Act::Key("cloud-auto-off"));
+            out.push(B { kind: K::Buttons, cards: vec![button(tr("Scollega OneDrive"), Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-unlink"));
         }
         if !c.st.last_error.is_empty() {
-            out.push(B { kind: K::Info, title: format!("Errore del {}", stamp(c.st.last_error_at)), subtitle: c.st.last_error.clone(), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Info, title: tf!("Errore del {}", stamp(c.st.last_error_at)), subtitle: c.st.last_error.clone(), ..Default::default() }, Act::None);
         }
     }
 
@@ -367,45 +368,45 @@ impl App {
     pub(super) fn cloud_restore_page(&self, out: &mut Built) {
         let c = &self.cloud;
         let r = &c.restore;
-        out.back_title = "Ripristina da OneDrive".into();
+        out.back_title = tr("Ripristina da OneDrive").into();
         if let Some(b) = c.busy {
-            out.push(B { kind: K::Info, title: "In corso".into(), subtitle: b.into(), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Info, title: tr("In corso").into(), subtitle: b.into(), ..Default::default() }, Act::None);
         }
-        out.section("Quale copia");
+        out.section(tr("Quale copia"));
         let copies = match &r.copies {
             None => {
-                out.push(B { kind: K::Info, title: "Elenco delle copie in arrivo…".into(), ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: tr("Elenco delle copie in arrivo…").into(), ..Default::default() }, Act::None);
                 return;
             }
             Some(Err(e)) => {
-                out.push(B { kind: K::Info, title: "Elenco non disponibile".into(), subtitle: e.clone(), ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: tr("Elenco non disponibile").into(), subtitle: e.clone(), ..Default::default() }, Act::None);
                 return;
             }
             Some(Ok(v)) if v.is_empty() => {
-                out.push(B { kind: K::Info, title: "Nessun backup".into(), subtitle: "Su OneDrive non c'è ancora nessun backup di Hybris.".into(), ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: tr("Nessun backup").into(), subtitle: tr("Su OneDrive non c'è ancora nessun backup di Hybris.").into(), ..Default::default() }, Act::None);
                 return;
             }
             Some(Ok(v)) => v,
         };
         out.push(
-            B { kind: K::Radio, title: "L'ultima copia di tutti i dispositivi".into(), subtitle: "Dalla più recente".into(), flag: r.pick == 0, ..Default::default() },
+            B { kind: K::Radio, title: tr("L'ultima copia di tutti i dispositivi").into(), subtitle: tr("Dalla più recente").into(), flag: r.pick == 0, ..Default::default() },
             Act::KeyN("cloud-copy", 0),
         );
         let mut day_section = false;
         for (i, cp) in copies.iter().enumerate() {
             if cp.day.is_some() && !day_section {
                 day_section = true;
-                out.section("Copie giornaliere");
+                out.section(tr("Copie giornaliere"));
             }
             let (title, subtitle) = self.copy_label(cp);
             out.push(B { kind: K::Radio, title, subtitle, flag: r.pick == i + 1, ..Default::default() }, Act::KeyN("cloud-copy", i + 1));
         }
-        out.section("Cosa ripristinare");
+        out.section(tr("Cosa ripristinare"));
         for (i, (t, s)) in PART_LABELS.iter().enumerate() {
-            out.push(B { kind: K::Radio, title: (*t).into(), subtitle: (*s).into(), flag: r.parts.get(i), flag2: true, ..Default::default() }, Act::KeyN("cloud-part", i));
+            out.push(B { kind: K::Radio, title: tr(t).into(), subtitle: tr(s).into(), flag: r.parts.get(i), flag2: true, ..Default::default() }, Act::KeyN("cloud-part", i));
         }
-        out.push(B { kind: K::Text, subtitle: "Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC.".into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Buttons, cards: vec![button("Ripristina", Ic::Download, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
+        out.push(B { kind: K::Text, subtitle: tr("Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC.").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Buttons, cards: vec![button(tr("Ripristina"), Ic::Download, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
     }
 
     /// Titolo e sottotitolo di una copia nell'elenco.
@@ -413,14 +414,14 @@ impl App {
         let mine = c.platform == file::PLATFORM && !c.id.is_empty() && self.cloud.st.device_id.starts_with(&c.id);
         let short: String = c.id.chars().take(6).collect();
         let who = match c.platform.as_str() {
-            _ if mine => "Questo PC".to_string(),
-            "windows" => format!("PC Windows {short}"),
-            "android" => format!("Telefono Android {short}"),
-            _ => "Backup messo a mano nella cartella".to_string(),
+            _ if mine => tr("Questo PC").to_string(),
+            "windows" => tf!("PC Windows {short}"; short = short),
+            "android" => tf!("Telefono Android {short}"; short = short),
+            _ => tr("Backup messo a mano nella cartella").to_string(),
         };
         match c.day {
             Some(d) => (day_label(d), who),
-            None => (who, format!("Ultima copia, {}", iso_stamp(&c.modified))),
+            None => (who, tf!("Ultima copia, {}", iso_stamp(&c.modified))),
         }
     }
 
@@ -430,7 +431,7 @@ impl App {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
         let id = self.cloud.ids.ms_client_id.clone();
         self.cloud_spawn(
-            "Elenco delle copie su OneDrive…",
+            tr("Elenco delle copie su OneDrive…"),
             move |http| ops::list_copies(http, &id, &refresh),
             |app, d| {
                 app.cloud_keep_refresh(&d.new_refresh);
@@ -459,7 +460,7 @@ impl App {
             _ => {}
         }
         if self.cloud.busy.is_some() && !matches!(k, "cloud-auto-on" | "cloud-auto-off") {
-            self.toast("Aspetta che finisca l'operazione in corso");
+            self.toast(tr("Aspetta che finisca l'operazione in corso"));
             return;
         }
         match (k, j) {
@@ -493,50 +494,50 @@ impl App {
     pub(super) fn cloud_dialog_parts(&self, d: &Dialog) -> Option<(String, String, bool, &'static str, &'static str, bool, &'static str)> {
         Some(match d {
             Dialog::CloudCode { busy } => (
-                "Attiva il backup OneDrive".into(),
-                "Incolla il codice di licenza che hai ricevuto per email dopo l'acquisto. Un codice vale per due dispositivi: un telefono e un PC.".into(),
+                tr("Attiva il backup OneDrive").into(),
+                tr("Incolla il codice di licenza che hai ricevuto per email dopo l'acquisto. Un codice vale per due dispositivi: un telefono e un PC.").into(),
                 !*busy,
-                "Codice di licenza",
-                if *busy { "" } else { "Attiva" },
+                tr("Codice di licenza"),
+                if *busy { "" } else { tr("Attiva") },
                 false,
-                "Annulla",
+                tr("Annulla"),
             ),
-            Dialog::CloudLink { waiting: false } => ("Collega OneDrive".into(), LINK_BODY.into(), false, "", "Continua nel browser", false, "Annulla"),
+            Dialog::CloudLink { waiting: false } => (tr("Collega OneDrive").into(), tr(LINK_BODY).into(), false, "", tr("Continua nel browser"), false, tr("Annulla")),
             Dialog::CloudLink { waiting: true } => (
-                "Collega OneDrive".into(),
-                "Completa l'accesso nella finestra del browser che si è aperta. Quando Microsoft ti chiede il permesso per Hybris, scegli Sì.".into(),
+                tr("Collega OneDrive").into(),
+                tr("Completa l'accesso nella finestra del browser che si è aperta. Quando Microsoft ti chiede il permesso per Hybris, scegli Sì.").into(),
                 false,
                 "",
                 "",
                 false,
-                "Annulla",
+                tr("Annulla"),
             ),
             Dialog::CloudUnlink => (
-                "Scollegare OneDrive?".into(),
-                "Hybris smette di salvare e dimentica l'accesso. I file già salvati restano nel tuo OneDrive (cartella App › Hybris) e puoi cancellarli da lì. Per togliere del tutto il permesso: account.live.com/consent/Manage.".into(),
+                tr("Scollegare OneDrive?").into(),
+                tr("Hybris smette di salvare e dimentica l'accesso. I file già salvati restano nel tuo OneDrive (cartella App › Hybris) e puoi cancellarli da lì. Per togliere del tutto il permesso: account.live.com/consent/Manage.").into(),
                 false,
                 "",
-                "Scollega",
+                tr("Scollega"),
                 true,
-                "Annulla",
+                tr("Annulla"),
             ),
             Dialog::CloudDeactivate => (
-                "Disattivare la licenza su questo PC?".into(),
-                "Il posto si libera per un altro dispositivo, il backup automatico si ferma e i colori Corallo, Lavanda e Ghiaccio tornano bloccati. Puoi riattivarla qui con lo stesso codice.".into(),
+                tr("Disattivare la licenza su questo PC?").into(),
+                tr("Il posto si libera per un altro dispositivo, il backup automatico si ferma e i colori Corallo, Lavanda e Ghiaccio tornano bloccati. Puoi riattivarla qui con lo stesso codice.").into(),
                 false,
                 "",
-                "Disattiva",
+                tr("Disattiva"),
                 true,
-                "Annulla",
+                tr("Annulla"),
             ),
             Dialog::CloudFirstRestore { label, .. } => (
-                "Ripristinare il backup?".into(),
-                format!("Su OneDrive c'è un backup di Hybris: {label}.\n\nVuoi ripristinarlo su questo PC? Aggiunge le playlist, i preferiti, la cronologia e le impostazioni che qui mancano, senza cancellare niente.\n\nPuoi farlo anche più tardi da Impostazioni › Backup OneDrive › Ripristina da OneDrive."),
+                tr("Ripristinare il backup?").into(),
+                tf!("Su OneDrive c'è un backup di Hybris: {label}.\n\nVuoi ripristinarlo su questo PC? Aggiunge le playlist, i preferiti, la cronologia e le impostazioni che qui mancano, senza cancellare niente.\n\nPuoi farlo anche più tardi da Impostazioni › Backup OneDrive › Ripristina da OneDrive."; label = label),
                 false,
                 "",
-                "Ripristina",
+                tr("Ripristina"),
                 false,
-                "Non ora",
+                tr("Non ora"),
             ),
             _ => return None,
         })
@@ -560,7 +561,7 @@ impl App {
                 self.show_dialog();
                 let ds = self.ui.global::<DialogState>();
                 ds.set_busy(true);
-                ds.set_progress("Controllo del codice…".into());
+                ds.set_progress(tr("Controllo del codice…").into());
                 self.cloud_activate(text.to_string());
             }
             Dialog::CloudLink { waiting: false } => {
@@ -574,7 +575,7 @@ impl App {
                 self.cloud.st.last_error.clear();
                 self.cloud.save();
                 diag::log("OneDrive scollegato");
-                self.toast("OneDrive scollegato");
+                self.toast(tr("OneDrive scollegato"));
                 self.render();
             }
             Dialog::CloudDeactivate => {
@@ -595,10 +596,10 @@ impl App {
 
     fn cloud_activate(&mut self, key: String) {
         let ids = self.cloud.ids.clone();
-        let name = format!("Hybris Windows {}", &self.cloud.st.device_id[..6]);
+        let name = tf!("Hybris Windows {}", &self.cloud.st.device_id[..6]);
         let k2 = key.clone();
         self.cloud_spawn(
-            "Controllo del codice…",
+            tr("Controllo del codice…"),
             move |http| license::activate(http, &ids, &k2, &name),
             move |app, r| {
                 let still_open = matches!(app.dialog, Some(Dialog::CloudCode { .. }));
@@ -606,7 +607,7 @@ impl App {
                     Ok(a) => {
                         let now = Self::cloud_now();
                         if !app.cloud.st.set_license(&key, &a.instance_id, now) {
-                            app.toast("Licenza non salvata: cifratura di Windows non disponibile");
+                            app.toast(tr("Licenza non salvata: cifratura di Windows non disponibile"));
                             return;
                         }
                         app.cloud.st.last_error.clear();
@@ -616,7 +617,7 @@ impl App {
                             app.close_dialog();
                         }
                         app.cloud_licence_changed();
-                        app.toast("Backup OneDrive attivato");
+                        app.toast(tr("Backup OneDrive attivato"));
                     }
                     Err(e) => {
                         diag::log(format!("OneDrive: attivazione non riuscita ({e:?})").replace(&key, "…"));
@@ -645,7 +646,7 @@ impl App {
         };
         let ids = self.cloud.ids.clone();
         self.cloud_spawn(
-            "Disattivazione…",
+            tr("Disattivazione…"),
             move |http| license::deactivate(http, &ids, &key, &inst),
             |app, r| match r {
                 Ok(()) => {
@@ -653,7 +654,7 @@ impl App {
                     app.cloud.save();
                     app.cloud_licence_changed();
                     diag::log("OneDrive: licenza disattivata su questo PC");
-                    app.toast("Licenza disattivata: il posto è libero");
+                    app.toast(tr("Licenza disattivata: il posto è libero"));
                 }
                 Err(e) => {
                     diag::log(format!("OneDrive: disattivazione non riuscita ({e:?})"));
@@ -676,7 +677,7 @@ impl App {
         let inst = self.cloud.st.instance_id.clone();
         let ids = self.cloud.ids.clone();
         self.cloud_spawn(
-            "Controllo della licenza…",
+            tr("Controllo della licenza…"),
             move |http| license::validate(http, &ids, &key, &inst),
             move |app, r| match r {
                 Ok(()) => {
@@ -687,22 +688,22 @@ impl App {
                         app.cloud_licence_changed();
                     }
                     if manual {
-                        app.toast("Licenza controllata: attiva");
+                        app.toast(tr("Licenza controllata: attiva"));
                     }
                 }
                 Err(e) if e.transient() || e == LicErr::NotConfigured => {
                     diag::log(format!("OneDrive: licenza non ricontrollata ({e:?}), riprovo più tardi"));
                     if manual {
-                        app.toast("Controllo non riuscito: verifica la connessione e riprova");
+                        app.toast(tr("Controllo non riuscito: verifica la connessione e riprova"));
                     }
                 }
                 Err(e) => {
                     diag::log(format!("OneDrive: licenza non più valida ({e:?})"));
                     app.cloud.st.clear_license();
-                    app.cloud.st.set_error("La licenza non è più valida (rimborsata, disattivata o di un altro prodotto). Il backup su OneDrive si è fermato.", Self::cloud_now());
+                    app.cloud.st.set_error(tr("La licenza non è più valida (rimborsata, disattivata o di un altro prodotto). Il backup su OneDrive si è fermato."), Self::cloud_now());
                     app.cloud.save();
                     app.cloud_licence_changed();
-                    app.toast("Backup OneDrive: licenza non più valida");
+                    app.toast(tr("Backup OneDrive: licenza non più valida"));
                 }
             },
         );
@@ -715,7 +716,7 @@ impl App {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cloud.link_cancel = cancel.clone();
         self.cloud_spawn(
-            "Accesso a Microsoft nel browser…",
+            tr("Accesso a Microsoft nel browser…"),
             move |http| ops::link(http, &id, |u| std::process::Command::new("explorer.exe").arg(u).spawn().is_ok(), &cancel),
             |app, r| {
                 let open = matches!(app.dialog, Some(Dialog::CloudLink { .. }));
@@ -723,7 +724,7 @@ impl App {
                     Ok(refresh) => {
                         let now = Self::cloud_now();
                         if !app.cloud.st.set_refresh(&refresh) {
-                            app.toast("Accesso non salvato: cifratura di Windows non disponibile");
+                            app.toast(tr("Accesso non salvato: cifratura di Windows non disponibile"));
                             return;
                         }
                         app.cloud.st.linked_at = now;
@@ -734,7 +735,7 @@ impl App {
                         if open {
                             app.close_dialog();
                         }
-                        app.toast("OneDrive collegato: ora puoi salvare o ripristinare");
+                        app.toast(tr("OneDrive collegato: ora puoi salvare o ripristinare"));
                         app.cloud_offer_restore();
                     }
                     Err(e) => {
@@ -783,7 +784,7 @@ impl App {
         let prefs = self.cloud_prefs();
         let n = reduced.playlists.len();
         self.cloud_spawn(
-            "Salvataggio su OneDrive…",
+            tr("Salvataggio su OneDrive…"),
             move |http| ops::upload(http, &id, &refresh, &target, &reduced, &dev, &prefs),
             move |app, d| {
                 app.cloud_keep_refresh(&d.new_refresh);
@@ -805,7 +806,7 @@ impl App {
                             diag::log(format!("OneDrive: pulizia delle copie vecchie non riuscita ({e}), riprovo domani"));
                         }
                         if manual {
-                            app.toast(format!("Salvato su OneDrive: {n} playlist, i preferiti e la cronologia"));
+                            app.toast(tf!("Salvato su OneDrive: {n} playlist, i preferiti e la cronologia"; n = n));
                         }
                     }
                     Err(e) => app.cloud_failed(e, manual),
@@ -818,7 +819,7 @@ impl App {
     fn cloud_restore_go(&mut self) {
         let r = &self.cloud.restore;
         if !r.parts.any() {
-            self.toast("Scegli almeno una cosa da ripristinare");
+            self.toast(tr("Scegli almeno una cosa da ripristinare"));
             return;
         }
         let paths = match (r.pick, &r.copies) {
@@ -837,12 +838,12 @@ impl App {
     fn cloud_restore_paths(&mut self, paths: Option<Vec<String>>, parts: Parts) {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
         if !self.cloud.st.lic(Self::cloud_now()).usable() {
-            self.toast("Il ripristino da OneDrive richiede una licenza attiva");
+            self.toast(tr("Il ripristino da OneDrive richiede una licenza attiva"));
             return;
         }
         let id = self.cloud.ids.ms_client_id.clone();
         self.cloud_spawn(
-            "Ripristino da OneDrive…",
+            tr("Ripristino da OneDrive…"),
             move |http| match paths {
                 Some(p) => ops::fetch(http, &id, &refresh, &p),
                 None => ops::fetch_all(http, &id, &refresh),
@@ -854,7 +855,7 @@ impl App {
                     Err(e) => return app.cloud_failed(e, true),
                 };
                 if files.is_empty() {
-                    app.toast("Su OneDrive non c'è ancora nessun backup di Hybris");
+                    app.toast(tr("Su OneDrive non c'è ancora nessun backup di Hybris"));
                     return;
                 }
                 let msg = app.cloud_apply(files, parts);
@@ -898,8 +899,8 @@ impl App {
                 added.push("impostazioni".into());
             }
         }
-        let tail = if bad > 0 { format!(" ({bad} file illeggibili saltati)") } else { String::new() };
-        if added.is_empty() { format!("Ripristino fatto: qui c'era già tutto{tail}") } else { format!("Ripristinato da OneDrive: {}{tail}", added.join("; ")) }
+        let tail = if bad > 0 { tf!(" ({bad} file illeggibili saltati)"; bad = bad) } else { String::new() };
+        if added.is_empty() { tf!("Ripristino fatto: qui c'era già tutto{tail}"; tail = tail) } else { tf!("Ripristinato da OneDrive: {}{tail}", added.join("; "); tail = tail) }
     }
 
     /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
@@ -939,7 +940,7 @@ impl App {
         let id = self.cloud.ids.ms_client_id.clone();
         let own = self.cloud.st.file_name();
         self.cloud_spawn(
-            "Controllo dei backup su OneDrive…",
+            tr("Controllo dei backup su OneDrive…"),
             move |http| ops::list_copies(http, &id, &refresh),
             move |app, d| {
                 app.cloud_keep_refresh(&d.new_refresh);

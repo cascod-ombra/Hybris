@@ -283,7 +283,7 @@ pub fn big_frame(url: &str, px: u32) -> Option<String> {
 /// Le copertine di YouTube Music (googleusercontent) si chiedono già della misura giusta.
 pub fn sized_url(url: &str, size: u32) -> String {
     let re = regex_lite::Regex::new(r"=w\d+-h\d+[^/]*$").expect("regex");
-    if re.is_match(url) { re.replace(url, format!("=w{size}-h{size}-l90-rj").as_str()).into_owned() } else { url.to_string() }
+    if re.is_match(url) { re.replace(url, format!("=w{size}-h{size}-l90-rj", size = size).as_str()).into_owned() } else { url.to_string() }
 }
 
 /// Ritaglio quadrato al centro. hqdefault/sddefault sono 4:3 con bande nere sopra e sotto il

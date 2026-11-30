@@ -6,6 +6,7 @@ use ab_glyph::{Font, FontRef, PxScale, ScaleFont, VariableFont};
 use image::{Rgba, RgbaImage};
 
 use crate::theme::{Palette, Rgb};
+use crate::i18n::tr;
 
 pub const WIDTH: u32 = 1080;
 pub const HEIGHT: u32 = 1920;
@@ -286,17 +287,17 @@ pub fn render(data: &Data, pal: &Palette) -> RgbaImage {
     draw_text(&mut img, &f.bold, 56.0, (MARGIN + 112 + 20) as f32, 170.0, "Hybris", white, 1.0);
 
     // Piè di pagina.
-    let foot = "Il mio Wrapped, fatto con Hybris";
+    let foot = tr("Il mio Wrapped, fatto con Hybris");
     draw_centered(&mut img, &f.regular, 28.0, WIDTH as f32 / 2.0, HEIGHT as f32 - 84.0, foot, white, 0.6);
 
     if data.empty {
         let mid = HEIGHT as f32 / 2.0;
-        let lines = wrap(&f.bold, 72.0, "Ancora niente da raccontare", inner_w, 3);
+        let lines = wrap(&f.bold, 72.0, tr("Ancora niente da raccontare"), inner_w, 3);
         for (i, l) in lines.iter().enumerate() {
             draw_text(&mut img, &f.bold, 72.0, MARGIN as f32, mid + i as f32 * 88.0, l, white, 1.0);
         }
         let sub_y = mid + lines.len() as f32 * 88.0 + 20.0;
-        draw_text(&mut img, &f.regular, 36.0, MARGIN as f32, sub_y, &fit(&f.regular, 36.0, "Ascolta un po' di musica e torna qui.", inner_w), white, 0.8);
+        draw_text(&mut img, &f.regular, 36.0, MARGIN as f32, sub_y, &fit(&f.regular, 36.0, tr("Ascolta un po' di musica e torna qui."), inner_w), white, 0.8);
         if !data.period.is_empty() {
             draw_text(&mut img, &f.bold, 34.0, MARGIN as f32, mid - 110.0, &fit(&f.bold, 34.0, &data.period, inner_w), white, 0.75);
         }
@@ -328,7 +329,7 @@ pub fn render(data: &Data, pal: &Palette) -> RgbaImage {
     y += 40;
     draw_text(&mut img, &f.bold, 150.0, MARGIN as f32 - 4.0, y as f32 + 120.0, &minutes, pal.cta[0].lerp(white, 0.55), 1.0);
     y += 150;
-    draw_text(&mut img, &f.regular, 36.0, MARGIN as f32, y as f32 + 34.0, "di musica", white, 0.8);
+    draw_text(&mut img, &f.regular, 36.0, MARGIN as f32, y as f32 + 34.0, tr("di musica"), white, 0.8);
     y += 50;
 
     // Tre numeri affiancati.
@@ -346,8 +347,8 @@ pub fn render(data: &Data, pal: &Palette) -> RgbaImage {
         draw_text(&mut img, &f.bold, 36.0, MARGIN as f32 + 28.0, y as f32 + 41.0, &text, white, 1.0);
         y += 100;
     }
-    draw_list(&mut img, &f, &mut y, "I tuoi artisti top", &data.artist_rows, n, true, pal);
-    draw_list(&mut img, &f, &mut y, "Le tue canzoni top", &data.track_rows, n, false, pal);
+    draw_list(&mut img, &f, &mut y, tr("I tuoi artisti top"), &data.artist_rows, n, true, pal);
+    draw_list(&mut img, &f, &mut y, tr("Le tue canzoni top"), &data.track_rows, n, false, pal);
     img
 }
 

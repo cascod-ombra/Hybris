@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::queue::Track;
 use crate::timeutil::{Date, now_ms};
 use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, YtMusic};
+use crate::i18n::tr;
 
 pub const NEW_WINDOW_MS: i64 = 60 * 24 * 60 * 60 * 1000;
 pub const HOME_LIMIT: usize = 20;
@@ -72,9 +73,9 @@ impl Release {
     /// Etichetta della card: "Album", "Singolo"/"EP", "Featuring".
     pub fn kind_label(&self) -> String {
         match self.kind {
-            Kind::Album => "Album".into(),
-            Kind::Single => self.subtitle.split(" • ").next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or("Singolo").to_string(),
-            Kind::Feature => "Featuring".into(),
+            Kind::Album => tr("Album").into(),
+            Kind::Single => self.subtitle.split(" • ").next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(tr("Singolo")).to_string(),
+            Kind::Feature => tr("Featuring").into(),
         }
     }
 }

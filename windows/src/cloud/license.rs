@@ -12,6 +12,7 @@
 use serde::Deserialize;
 
 use super::{Http, Ids, Method};
+use crate::i18n::tr;
 
 pub const API: &str = "https://api.lemonsqueezy.com/v1/licenses";
 
@@ -35,12 +36,12 @@ impl LicErr {
     /// Frase da mostrare all'utente.
     pub fn message(&self) -> String {
         match self {
-            LicErr::Network(_) => "Nessuna connessione: il codice non è stato controllato. Riprova quando sei online.".into(),
-            LicErr::Service(_) => "Il servizio delle licenze non risponde come dovrebbe. Riprova tra qualche minuto.".into(),
-            LicErr::Invalid(_) => "Codice non valido: controlla di averlo copiato tutto, senza spazi.".into(),
-            LicErr::WrongProduct => "Questo codice non è del backup OneDrive di Hybris.".into(),
-            LicErr::Limit => "Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup › Backup OneDrive) e riprova.".into(),
-            LicErr::NotConfigured => "Questa versione di Hybris non ha il backup OneDrive (manca la configurazione della build).".into(),
+            LicErr::Network(_) => tr("Nessuna connessione: il codice non è stato controllato. Riprova quando sei online.").into(),
+            LicErr::Service(_) => tr("Il servizio delle licenze non risponde come dovrebbe. Riprova tra qualche minuto.").into(),
+            LicErr::Invalid(_) => tr("Codice non valido: controlla di averlo copiato tutto, senza spazi.").into(),
+            LicErr::WrongProduct => tr("Questo codice non è del backup OneDrive di Hybris.").into(),
+            LicErr::Limit => tr("Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup › Backup OneDrive) e riprova.").into(),
+            LicErr::NotConfigured => tr("Questa versione di Hybris non ha il backup OneDrive (manca la configurazione della build).").into(),
         }
     }
 
@@ -101,7 +102,7 @@ fn call(http: &dyn Http, op: &str, form: &[(&str, &str)]) -> Result<Answer, LicE
     if r.status == 429 || r.status >= 500 {
         return Err(LicErr::Service(format!("HTTP {}", r.status)));
     }
-    serde_json::from_slice::<Answer>(&r.body).map_err(|_| LicErr::Service(format!("risposta non leggibile (HTTP {})", r.status)))
+    serde_json::from_slice::<Answer>(&r.body).map_err(|_| LicErr::Service(tf!("risposta non leggibile (HTTP {})", r.status)))
 }
 
 fn product_matches(ids: &Ids, meta: Option<&Meta>) -> bool {
@@ -148,7 +149,7 @@ pub fn activate(http: &dyn Http, ids: &Ids, key: &str, instance_name: &str) -> R
         return Err(LicErr::Invalid("stato".into()));
     }
     if id.is_empty() {
-        return Err(LicErr::Service("istanza mancante".into()));
+        return Err(LicErr::Service(tr("istanza mancante").into()));
     }
     Ok(Activation { instance_id: id })
 }

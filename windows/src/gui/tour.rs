@@ -114,7 +114,7 @@ pub fn start(ui: &AppWindow) {
         }));
         steps.push(step(0, |app| app.back()));
     }
-    for (id, title, _) in pages::TRENDS_ITALY.iter().chain(pages::TRENDS_GLOBAL.iter()) {
+    for (id, title, _) in pages::trends_country().1.iter().chain(pages::TRENDS_GLOBAL.iter()) {
         steps.push(step(4, move |app| {
             app.set_tab(0);
             app.open_target(Target::YtList { id: (*id).into(), title: (*title).into() });

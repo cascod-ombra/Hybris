@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.TextButton
 import androidx.activity.compose.BackHandler
@@ -118,6 +119,7 @@ import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.hybris.app.i18n.tr
 
 private enum class PickMode { ADD, MOVE }
 
@@ -209,25 +211,25 @@ internal fun PlaylistDetailScreen(
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
             item(key = "top") {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Indietro", tint = Color.White) }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
                     Spacer(Modifier.weight(1f))
                     if (all.isNotEmpty()) {
                         IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
-                            Icon(Icons.Filled.Search, "Cerca nella playlist", tint = if (searchOpen) Accent else Color.White)
+                            Icon(Icons.Filled.Search, tr("Cerca nella playlist"), tint = if (searchOpen) Accent else Color.White)
                         }
                     }
                     IconButton(onClick = { editMode = !editMode; selection = null }) {
-                        Icon(Icons.Outlined.Edit, "Modifica playlist", tint = if (editMode) Accent else Color.White)
+                        Icon(Icons.Outlined.Edit, tr("Modifica playlist"), tint = if (editMode) Accent else Color.White)
                     }
                     if (all.isNotEmpty()) {
                         IconButton(onClick = {
                             editMode = false
                             selection = if (selection == null) emptySet() else null
                         }) {
-                            Icon(Icons.Outlined.Checklist, "Seleziona brani", tint = if (selection != null) Accent else Color.White)
+                            Icon(Icons.Outlined.Checklist, tr("Seleziona brani"), tint = if (selection != null) Accent else Color.White)
                         }
                     }
-                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Elimina playlist", tint = TextSecondary) }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Outlined.Delete, tr("Elimina playlist"), tint = TextSecondary) }
                 }
             }
             item(key = "header") {
@@ -240,11 +242,11 @@ internal fun PlaylistDetailScreen(
                                 Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp)
                                     .background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
                                 contentAlignment = Alignment.Center
-                            ) { Icon(Icons.Outlined.Edit, "Cambia copertina", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                            ) { Icon(Icons.Outlined.Edit, tr("Cambia copertina"), tint = Color.White, modifier = Modifier.size(16.dp)) }
                         }
                         androidx.compose.material3.DropdownMenu(expanded = coverMenu, onDismissRequest = { coverMenu = false }) {
                             DropdownMenuItem(
-                                text = { Text("Scegli un'immagine") },
+                                text = { Text(tr("Scegli un'immagine")) },
                                 onClick = {
                                     coverMenu = false
                                     pickCover.launch(androidx.activity.result.PickVisualMediaRequest(
@@ -253,7 +255,7 @@ internal fun PlaylistDetailScreen(
                                 }
                             )
                             if (customCover) DropdownMenuItem(
-                                text = { Text("Usa la copertina del primo brano") },
+                                text = { Text(tr("Usa la copertina del primo brano")) },
                                 onClick = { coverMenu = false; viewModel.clearPlaylistCover(uid) }
                             )
                         }
@@ -267,7 +269,7 @@ internal fun PlaylistDetailScreen(
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                             modifier = Modifier.weight(1f, fill = false))
                         Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Outlined.Edit, "Rinomina playlist", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Outlined.Edit, tr("Rinomina playlist"), tint = TextSecondary, modifier = Modifier.size(18.dp))
                     }
                     Text("${sourceName(summary.playlist.source)} • ${countLabel(all.size)}", color = TextSecondary, fontSize = 13.sp)
                     skipped.Button()
@@ -318,10 +320,10 @@ internal fun PlaylistDetailScreen(
             when {
                 tracks == null -> Unit
                 all.isEmpty() -> item(key = "empty") {
-                    EmptyState("Playlist vuota", "Tocca \"Aggiungi a questa playlist\" qui sopra.")
+                    EmptyState(tr("Playlist vuota"), tr("Tocca \"Aggiungi a questa playlist\" qui sopra."))
                 }
                 visible.isEmpty() -> item(key = "no_match") {
-                    EmptyState("Nessun brano trovato", if (query.isNotBlank()) "Nessun titolo, artista o album contiene \"$query\"." else "Cambia i filtri o tocca Azzera.")
+                    EmptyState(tr("Nessun brano trovato"), if (query.isNotBlank()) tr("Nessun titolo, artista o album contiene \"{0}\".", query) else tr("Cambia i filtri o tocca Azzera."))
                 }
                 else -> {
                     val label = if (filtered) "$name · ${if (query.isNotBlank()) "\"$query\"" else filter.describe()}" else name
@@ -383,10 +385,10 @@ internal fun PlaylistDetailScreen(
     pickMode?.let { mode ->
         val targets = playlists.filter { it.playlist.id != playlistId }
         AddToPlaylistDialog(
-            title = if (mode == PickMode.MOVE) "Sposta in playlist" else "Aggiungi a playlist",
+            title = if (mode == PickMode.MOVE) tr("Sposta in playlist") else tr("Aggiungi a playlist"),
             subtitle = countLabel(chosen.size),
             playlists = targets,
-            createLabel = if (mode == PickMode.MOVE) "Crea e sposta" else "Crea e aggiungi",
+            createLabel = if (mode == PickMode.MOVE) tr("Crea e sposta") else tr("Crea e aggiungi"),
             onPick = { target ->
                 if (mode == PickMode.MOVE) viewModel.moveTracks(playlistId, target.playlist.id, target.playlist.name, chosen)
                 else viewModel.addTracksToPlaylist(target.playlist.id, target.playlist.name, chosen)
@@ -404,9 +406,9 @@ internal fun PlaylistDetailScreen(
 
     if (bulkTags) {
         TextInputDialog(
-            title = "Tag per ${countLabel(chosen.size)}",
-            label = "Es. #corsa #chill",
-            confirmLabel = "Aggiungi",
+            title = tr("Tag per {0}", countLabel(chosen.size)),
+            label = tr("Es. #corsa #chill"),
+            confirmLabel = tr("Aggiungi"),
             onConfirm = {
                 viewModel.addTagsToMany(chosen, it)
                 bulkTags = false
@@ -418,9 +420,9 @@ internal fun PlaylistDetailScreen(
 
     if (renameOpen) {
         TextInputDialog(
-            title = "Rinomina playlist",
-            label = "Nome",
-            confirmLabel = "Rinomina",
+            title = tr("Rinomina playlist"),
+            label = tr("Nome"),
+            confirmLabel = tr("Rinomina"),
             initial = name,
             onConfirm = {
                 viewModel.renamePlaylist(playlistId, it)
@@ -433,16 +435,16 @@ internal fun PlaylistDetailScreen(
     if (confirmDelete) {
         com.hybris.app.ui.components.GlassAlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Eliminare la playlist?") },
-            text = { Text("\"$name\" verrà rimossa. I brani scaricati e i preferiti restano.") },
+            title = { Text(tr("Eliminare la playlist?")) },
+            text = { Text(tr("\"{0}\" verrà rimossa. I brani scaricati e i preferiti restano.", name)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
                     onBack()
                     viewModel.deletePlaylist(playlistId)
-                }) { Text("Elimina", color = Accent) }
+                }) { Text(tr("Elimina"), color = Accent) }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Annulla", color = Color.White) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(tr("Annulla"), color = Color.White) } },
         )
     }
 }
@@ -457,7 +459,7 @@ private class SkippedState(
     fun Button() {
         if (items.isEmpty()) return
         TextButton(onClick = { show.value = true }) {
-            Text("${com.hybris.app.model.skippedTitle(items)} · Vedi quali", color = Accent, fontSize = 13.sp)
+            Text(tr("{0} · Vedi quali", com.hybris.app.model.skippedTitle(items)), color = Accent, fontSize = 13.sp)
         }
     }
 
@@ -466,7 +468,7 @@ private class SkippedState(
         if (!show.value || items.isEmpty()) return
         SkippedImportsDialog(
             title = com.hybris.app.model.skippedTitle(items),
-            subtitle = "Rimasti fuori quando hai importato la playlist.",
+            subtitle = tr("Rimasti fuori quando hai importato la playlist."),
             items = items,
             onDismiss = { show.value = false },
             onNeverShow = { show.value = false; onHide() }
@@ -496,10 +498,10 @@ private fun PlaylistSearchField(query: String, onChange: (String) -> Unit) {
         value = query,
         onValueChange = onChange,
         singleLine = true,
-        placeholder = { Text("Cerca titolo, artista o album") },
+        placeholder = { Text(tr("Cerca titolo, artista o album")) },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
         trailingIcon = if (query.isNotEmpty()) {
-            { IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, "Cancella", tint = TextSecondary) } }
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Outlined.Close, tr("Cancella"), tint = TextSecondary) } }
         } else null,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
@@ -530,12 +532,12 @@ private fun SortRow(
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward,
-                    if (sort.descending) "Decrescente" else "Crescente", tint = Accent, modifier = Modifier.size(16.dp)
+                    if (sort.descending) tr("Decrescente") else tr("Crescente"), tint = Accent, modifier = Modifier.size(16.dp)
                 )
             }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(16.dp), containerColor = ElevatedSurface) {
                 Text(
-                    "Ordina per", color = TextSecondary, fontSize = 12.sp,
+                    tr("Ordina per"), color = TextSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
                 PlaylistSortKey.entries.forEach { k ->
@@ -543,7 +545,7 @@ private fun SortRow(
                     DropdownMenuItem(
                         text = { Text(k.label, color = if (current) Accent else Color.White) },
                         trailingIcon = if (current) {
-                            { Icon(if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward, "Inverti", tint = Accent) }
+                            { Icon(if (sort.descending) Icons.Outlined.ArrowDownward else Icons.Outlined.ArrowUpward, tr("Inverti"), tint = Accent) }
                         } else null,
                         onClick = { onPick(k); if (!current) open = false }
                     )
@@ -555,9 +557,9 @@ private fun SortRow(
             progress != null -> {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
                 Spacer(Modifier.width(6.dp))
-                Text("Album e date ${progress.first}/${progress.second}", color = TextSecondary, fontSize = 12.sp)
+                Text(tr("Album e date {0}/{1}", progress.first, progress.second), color = TextSecondary, fontSize = 12.sp)
             }
-            shown != null -> Text("$shown di ${countLabel(total)}", color = TextSecondary, fontSize = 12.sp)
+            shown != null -> Text(tr("{0} di {1}", shown, countLabel(total)), color = TextSecondary, fontSize = 12.sp)
         }
     }
 }
@@ -570,8 +572,8 @@ private fun UndoBar(label: String, onUndo: () -> Unit, onClose: () -> Unit) {
     ) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            TextButton(onClick = onUndo) { Text("Annulla", color = Accent, fontWeight = FontWeight.Bold) }
-            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Chiudi", tint = TextSecondary, modifier = Modifier.size(18.dp)) }
+            TextButton(onClick = onUndo) { Text(tr("Annulla"), color = Accent, fontWeight = FontWeight.Bold) }
+            IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, tr("Chiudi"), tint = TextSecondary, modifier = Modifier.size(18.dp)) }
         }
     }
 }
@@ -583,9 +585,9 @@ private fun EditBar(onAdd: () -> Unit, onDone: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Pill(Icons.Outlined.AddCircleOutline, "Aggiungi brani", primary = true, onClick = onAdd)
-        Text("Tocca − per togliere", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = onDone) { Text("Fine", color = Color.White, fontWeight = FontWeight.Bold) }
+        Pill(Icons.Outlined.AddCircleOutline, tr("Aggiungi brani"), primary = true, onClick = onAdd)
+        Text(tr("Tocca − per togliere"), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = onDone) { Text(tr("Fine"), color = Color.White, fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -608,13 +610,13 @@ private fun PlaylistSelectionBar(
     ) {
         Column(Modifier.padding(vertical = 4.dp)) {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, "Fine selezione", tint = Color.White) }
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, tr("Fine selezione"), tint = Color.White) }
                 Text(
-                    "$selected di ${countLabel(total)}", color = Color.White, fontSize = 14.sp,
+                    tr("{0} di {1}", selected, countLabel(total)), color = Color.White, fontSize = 14.sp,
                     fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = if (selected == total) onNone else onAll) {
-                    Text(if (selected == total) "Nessuno" else "Seleziona tutti", color = Accent)
+                    Text(if (selected == total) tr("Nessuno") else tr("Seleziona tutti"), color = Accent)
                 }
             }
             val on = selected > 0
@@ -625,18 +627,18 @@ private fun PlaylistSelectionBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Pill(Icons.Filled.PlayArrow, "Riproduci", on, primary = true) { onAction(BulkAction.PLAY) }
-                Pill(Icons.AutoMirrored.Outlined.PlaylistPlay, "Riproduci dopo", on) { onAction(BulkAction.PLAY_NEXT) }
-                Pill(Icons.AutoMirrored.Outlined.QueueMusic, "In coda", on) { onAction(BulkAction.QUEUE) }
-                Pill(Icons.AutoMirrored.Outlined.PlaylistAdd, "Aggiungi a playlist", on) { onAction(BulkAction.ADD_TO) }
-                Pill(Icons.Outlined.DriveFileMove, "Sposta", on) { onAction(BulkAction.MOVE_TO) }
-                Pill(Icons.Outlined.Download, "Scarica", on) { onAction(BulkAction.DOWNLOAD) }
+                Pill(Icons.Filled.PlayArrow, tr("Riproduci"), on, primary = true) { onAction(BulkAction.PLAY) }
+                Pill(Icons.AutoMirrored.Outlined.PlaylistPlay, tr("Riproduci dopo"), on) { onAction(BulkAction.PLAY_NEXT) }
+                Pill(Icons.AutoMirrored.Outlined.QueueMusic, tr("In coda"), on) { onAction(BulkAction.QUEUE) }
+                Pill(Icons.AutoMirrored.Outlined.PlaylistAdd, tr("Aggiungi a playlist"), on) { onAction(BulkAction.ADD_TO) }
+                Pill(Icons.Outlined.DriveFileMove, tr("Sposta"), on) { onAction(BulkAction.MOVE_TO) }
+                Pill(Icons.Outlined.Download, tr("Scarica"), on) { onAction(BulkAction.DOWNLOAD) }
                 Pill(
                     if (allFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                    if (allFavorite) "Togli dai preferiti" else "Preferiti", on
+                    if (allFavorite) tr("Togli dai preferiti") else tr("Preferiti"), on
                 ) { onAction(BulkAction.FAVORITE) }
-                Pill(Icons.AutoMirrored.Outlined.Label, "Tag", on) { onAction(BulkAction.TAG) }
-                Pill(Icons.Outlined.RemoveCircleOutline, "Rimuovi", on, danger = true) { onAction(BulkAction.REMOVE) }
+                Pill(Icons.AutoMirrored.Outlined.Label, tr("Tag"), on) { onAction(BulkAction.TAG) }
+                Pill(Icons.Outlined.RemoveCircleOutline, tr("Rimuovi"), on, danger = true) { onAction(BulkAction.REMOVE) }
             }
         }
     }
@@ -816,19 +818,19 @@ private fun AddTracksDialog(
         error = null
         runCatching { viewModel.searchSongs(q) }
             .onSuccess { results = it }
-            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = "Ricerca non riuscita: controlla la connessione" }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; error = tr("Ricerca non riuscita: controlla la connessione") }
         loading = false
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = AppBackground, modifier = Modifier.fillMaxSize()) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, "Chiudi", tint = Color.White) }
+                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, tr("Chiudi"), tint = Color.White) }
                     Text(
-                        "Aggiungi a \"$playlistName\"", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                        tr("Aggiungi a \"{0}\"", playlistName), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onDismiss) { Text("Fine", color = Accent, fontWeight = FontWeight.Bold) }
+                    TextButton(onClick = onDismiss) { Text(tr("Fine"), color = Accent, fontWeight = FontWeight.Bold) }
                 }
                 PlaylistSearchField(query) { query = it }
                 when {
@@ -837,14 +839,14 @@ private fun AddTracksDialog(
                     }
                     error != null -> Text(error.orEmpty(), color = TextSecondary, modifier = Modifier.padding(16.dp))
                     query.trim().length < 2 && suggestions.isEmpty() -> Text(
-                        "Cerca un brano e tocca + per aggiungerlo.", color = TextSecondary, fontSize = 14.sp,
+                        tr("Cerca un brano e tocca + per aggiungerlo."), color = TextSecondary, fontSize = 14.sp,
                         modifier = Modifier.padding(16.dp)
                     )
                     query.trim().length < 2 -> Text(
-                        "Consigliati", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+                        tr("Consigliati"), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)
                     )
-                    results.isEmpty() && !loading -> Text("Nessun brano trovato.", color = TextSecondary, modifier = Modifier.padding(16.dp))
+                    results.isEmpty() && !loading -> Text(tr("Nessun brano trovato."), color = TextSecondary, modifier = Modifier.padding(16.dp))
                 }
                 LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
                     itemsIndexed(if (query.trim().length < 2) suggestions else results, key = { _, t -> t.id }) { _, t ->
@@ -857,7 +859,7 @@ private fun AddTracksDialog(
                             CoverImage(t.lowResThumbUrl, Modifier.size(48.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(t.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(t.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
                                 Text(
                                     if (t.durationSec > 0) "${t.artist} • ${formatTime(t.durationSec * 1000)}" else t.artist,
                                     color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -866,7 +868,7 @@ private fun AddTracksDialog(
                             IconButton(onClick = { if (added) onRemove(t) else onAdd(t) }) {
                                 Icon(
                                     if (added) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
-                                    if (added) "Togli ${t.title}" else "Aggiungi ${t.title}",
+                                    if (added) tr("Togli {0}", t.title) else tr("Aggiungi {0}", t.title),
                                     tint = if (added) Accent else Color.White
                                 )
                             }
@@ -891,7 +893,7 @@ private fun AddToThisPlaylistButton(onClick: () -> Unit) {
     ) {
         Icon(Icons.Outlined.AddCircleOutline, null, tint = Color.White, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Aggiungi a questa playlist", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(tr("Aggiungi a questa playlist"), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -916,10 +918,10 @@ private fun SuggestedTracks(viewModel: MainViewModel, tracks: List<Track>, onAdd
     Column(Modifier.fillMaxWidth().padding(top = 24.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Brani consigliati", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("In base a questa playlist", color = TextSecondary, fontSize = 13.sp)
+                Text(tr("Brani consigliati"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(tr("In base a questa playlist"), color = TextSecondary, fontSize = 13.sp)
             }
-            TextButton(onClick = { round++ }) { Text("Aggiorna", color = Accent, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = { round++ }) { Text(tr("Aggiorna"), color = Accent, fontWeight = FontWeight.Bold) }
         }
         if (shown == null) {
             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
@@ -934,11 +936,11 @@ private fun SuggestedTracks(viewModel: MainViewModel, tracks: List<Track>, onAdd
                 CoverImage(t.lowResThumbUrl, Modifier.size(48.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(t.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t.title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
+                    Text(t.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 }
                 IconButton(onClick = { onAdd(t) }) {
-                    Icon(Icons.Outlined.AddCircleOutline, "Aggiungi ${t.title}", tint = Color.White)
+                    Icon(Icons.Outlined.AddCircleOutline, tr("Aggiungi {0}", t.title), tint = Color.White)
                 }
             }
         }

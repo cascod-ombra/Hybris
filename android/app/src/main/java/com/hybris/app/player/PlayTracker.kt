@@ -8,6 +8,7 @@ import com.hybris.app.data.stats.StatsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.hybris.app.i18n.tr
 
 /**
  * Misura il tempo realmente ascoltato di ogni brano (solo mentre suona, pause escluse)
@@ -89,7 +90,7 @@ class PlayTracker(
         val skipped = !completed && userSkipped && (durationMs <= 0 || listened < durationMs / 2)
         val event = PlayEventEntity(
             trackId = done.mediaId,
-            title = meta.title?.toString().orEmpty().ifBlank { "Brano" },
+            title = meta.title?.toString().orEmpty().ifBlank { tr("Brano") },
             artist = artist,
             primaryArtist = extras?.getString(PlaybackStateStore.EXTRA_MAIN_ARTIST)?.takeIf { it.isNotBlank() }
                 ?: StatsRepository.primaryArtist(artist),

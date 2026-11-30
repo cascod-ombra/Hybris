@@ -16,6 +16,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64URL;
 use serde::Deserialize;
 
 use super::{Http, Method};
+use crate::i18n::tr;
 
 pub const AUTHORITY: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
 pub const SCOPE: &str = "Files.ReadWrite.AppFolder offline_access";
@@ -37,11 +38,11 @@ pub enum OdErr {
 impl OdErr {
     pub fn message(&self) -> String {
         match self {
-            OdErr::Network(_) => "Nessuna connessione con OneDrive. Riprova quando sei online.".into(),
-            OdErr::Unlinked(_) => "OneDrive non è più collegato (accesso scaduto o revocato): collegalo di nuovo.".into(),
-            OdErr::Cancelled => "Accesso a OneDrive annullato.".into(),
-            OdErr::Full => "Lo spazio di OneDrive è pieno.".into(),
-            OdErr::Service(e) => format!("OneDrive ha risposto con un errore ({e}). Riprova più tardi."),
+            OdErr::Network(_) => tr("Nessuna connessione con OneDrive. Riprova quando sei online.").into(),
+            OdErr::Unlinked(_) => tr("OneDrive non è più collegato (accesso scaduto o revocato): collegalo di nuovo.").into(),
+            OdErr::Cancelled => tr("Accesso a OneDrive annullato.").into(),
+            OdErr::Full => tr("Lo spazio di OneDrive è pieno.").into(),
+            OdErr::Service(e) => tf!("OneDrive ha risposto con un errore ({e}). Riprova più tardi."; e = e),
         }
     }
 }
@@ -109,7 +110,7 @@ fn token_call(http: &dyn Http, form: &[(&str, &str)], old_refresh: &str) -> Resu
     }
     let refresh = if a.refresh_token.is_empty() { old_refresh.to_string() } else { a.refresh_token };
     if refresh.is_empty() {
-        return Err(OdErr::Service("token di rinnovo mancante".into()));
+        return Err(OdErr::Service(tr("token di rinnovo mancante").into()));
     }
     Ok(Tokens { access: a.access_token, refresh, expires_at: Instant::now() + Duration::from_secs(a.expires_in.clamp(60, 24 * 3600).saturating_sub(60)) })
 }
@@ -222,7 +223,7 @@ pub fn parse_redirect(target: &str, state: &str) -> Option<Result<String, OdErr>
     }
     let get = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
     if get("state").as_deref() != Some(state) {
-        return if get("code").is_some() || get("error").is_some() { Some(Err(OdErr::Service("state diverso".into()))) } else { None };
+        return if get("code").is_some() || get("error").is_some() { Some(Err(OdErr::Service(tr("state diverso").into()))) } else { None };
     }
     if let Some(e) = get("error") {
         return Some(Err(if e == "access_denied" { OdErr::Cancelled } else { OdErr::Service(e) }));
@@ -313,7 +314,7 @@ impl<'a> Session<'a> {
     /// `path` è il nome di un file nella cartella dell'app o `cartella/nome`.
     pub fn upload(&mut self, path: &str, body: &[u8]) -> Result<(), OdErr> {
         assert!(safe_path(path));
-        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Put(body))?;
+        let r = self.call(&format!("{APPROOT}:/{path}:/content", APPROOT = APPROOT, path = path), Method::Put(body))?;
         if r.ok() { Ok(()) } else { Err(graph_err(r.status, &r.body)) }
     }
 
@@ -321,7 +322,7 @@ impl<'a> Session<'a> {
     pub fn upload_in(&mut self, dir: &str, name: &str, body: &[u8]) -> Result<(), OdErr> {
         let path = format!("{dir}/{name}");
         assert!(safe_path(&path));
-        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Put(body))?;
+        let r = self.call(&format!("{APPROOT}:/{path}:/content", APPROOT = APPROOT, path = path), Method::Put(body))?;
         if r.ok() {
             return Ok(());
         }
@@ -348,7 +349,7 @@ impl<'a> Session<'a> {
     /// File di una sua sottocartella; se la cartella non esiste ancora, nessun file.
     pub fn list_dir(&mut self, dir: &str) -> Result<Vec<Item>, OdErr> {
         assert!(safe_name(dir));
-        self.list_pages(format!("{APPROOT}:/{dir}:/children?$select=name,size,lastModifiedDateTime&$top=200"), true)
+        self.list_pages(format!("{APPROOT}:/{dir}:/children?$select=name,size,lastModifiedDateTime&$top=200", APPROOT = APPROOT, dir = dir), true)
     }
 
     fn list_pages(&mut self, first: String, missing_is_empty: bool) -> Result<Vec<Item>, OdErr> {
@@ -362,7 +363,7 @@ impl<'a> Session<'a> {
             if !r.ok() {
                 return Err(graph_err(r.status, &r.body));
             }
-            let c = serde_json::from_slice::<Children>(&r.body).map_err(|_| OdErr::Service("elenco non leggibile".into()))?;
+            let c = serde_json::from_slice::<Children>(&r.body).map_err(|_| OdErr::Service(tr("elenco non leggibile").into()))?;
             out.extend(c.value);
             // Il link della pagina dopo deve restare su Graph: il token non va mandato altrove.
             match c.next.filter(|n| n.starts_with("https://graph.microsoft.com/")) {
@@ -375,7 +376,7 @@ impl<'a> Session<'a> {
 
     pub fn download(&mut self, path: &str) -> Result<Vec<u8>, OdErr> {
         assert!(safe_path(path));
-        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Get)?;
+        let r = self.call(&format!("{APPROOT}:/{path}:/content", APPROOT = APPROOT, path = path), Method::Get)?;
         if r.ok() { Ok(r.body) } else { Err(graph_err(r.status, &r.body)) }
     }
 

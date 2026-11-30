@@ -3,7 +3,7 @@
 
 import { Theme, Icons, Bridge } from "theme.slint";
 import { Block } from "blocks.slint";
-import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Bar, TextBtn } from "components.slint";
+import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Bar, TextBtn, ScrollText } from "components.slint";
 
 export struct LyricLine {
     text: string,
@@ -88,7 +88,7 @@ component VolumeControl inherits HorizontalLayout {
         alignment: center;
         IconBtn {
             icon: NowPlaying.volume == 0 ? Icons.volume-off : NowPlaying.volume < 0.5 ? Icons.volume-down : Icons.volume;
-            label: NowPlaying.volume > 0 ? "Disattiva l'audio" : "Riattiva l'audio";
+            label: NowPlaying.volume > 0 ? @tr("ui" => "Disattiva l'audio") : @tr("ui" => "Riattiva l'audio");
             tint: root.tint;
             clicked => { NowPlaying.volume-changed(NowPlaying.volume > 0 ? 0 : 1); }
         }
@@ -105,7 +105,7 @@ component VolumeControl inherits HorizontalLayout {
             width: parent.width;
             y: (parent.height - self.height) / 2;
             value: NowPlaying.volume;
-            label: "Volume";
+            label: @tr("ui" => "Volume");
             live: true;
             track: 4px;
             thumb: vb.hovered || vb.dragging ? 12px : 0px;
@@ -135,7 +135,7 @@ export component MiniPlayer inherits Rectangle {
     // Stessa durata e curva del tema Adattivo (FastOutSlowIn, 1,2 s): cambiano insieme.
     animate background { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     accessible-role: button;
-    accessible-label: "Apri il player: " + NowPlaying.title;
+    accessible-label: @tr("ui" => "Apri il player: {}", NowPlaying.title);
     accessible-action-default => { root.open(); }
     TouchArea {
         mouse-cursor: pointer;
@@ -155,18 +155,16 @@ export component MiniPlayer inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
+            ScrollText {
                 text: NowPlaying.title;
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: 700;
-                overflow: elide;
             }
-            Text {
+            ScrollText {
                 text: NowPlaying.artist;
                 color: #FFFFFF.with-alpha(0.72);
                 font-size: 12px;
-                overflow: elide;
             }
         }
         if root.width >= 560px: VolumeControl {
@@ -176,7 +174,7 @@ export component MiniPlayer inherits Rectangle {
             alignment: center;
             GlyphBtn {
                 glyph: Icons.side-glyph;
-                label: root.side-on ? "Nascondi In riproduzione" : "Mostra In riproduzione";
+                label: root.side-on ? @tr("ui" => "Nascondi In riproduzione") : @tr("ui" => "Mostra In riproduzione");
                 icon-size: 22px;
                 stroke: 1.6px;
                 tint: root.side-on ? Theme.accent.mix(#FFFFFF, 0.5) : #FFFFFF;
@@ -207,7 +205,7 @@ export component MiniPlayer inherits Rectangle {
             alignment: center;
             IconBtn {
                 icon: Icons.next;
-                label: "Successivo";
+                label: @tr("ui" => "Successivo");
                 tint: #FFFFFF;
                 enabled: NowPlaying.has-next;
                 clicked => { NowPlaying.next(); }
@@ -309,7 +307,7 @@ component LyricsPanel inherits Rectangle {
         alignment: center;
         spacing: 12px;
         Text {
-            text: NowPlaying.lyrics-state == 3 ? "Brano strumentale" : NowPlaying.lyrics-state == 4 ? "Testo non disponibile per questo brano" : "Testo non caricato: " + NowPlaying.lyrics-error;
+            text: NowPlaying.lyrics-state == 3 ? @tr("ui" => "Brano strumentale") : NowPlaying.lyrics-state == 4 ? @tr("ui" => "Testo non disponibile per questo brano") : @tr("ui" => "Testo non caricato: {}", NowPlaying.lyrics-error);
             color: Theme.text-secondary;
             font-size: 16px;
             horizontal-alignment: center;
@@ -318,14 +316,14 @@ component LyricsPanel inherits Rectangle {
         if NowPlaying.lyrics-state == 5: HorizontalLayout {
             alignment: center;
             TextBtn {
-                text: "Riprova";
+                text: @tr("ui" => "Riprova");
                 clicked => { NowPlaying.lyrics-retry(); }
             }
         }
     }
     if NowPlaying.lyrics-state == 2: VerticalLayout {
         Text {
-            text: "Testo non sincronizzato";
+            text: @tr("ui" => "Testo non sincronizzato");
             color: Theme.text-secondary;
             font-size: 12px;
         }
@@ -357,7 +355,7 @@ component LyricsPanel inherits Rectangle {
         HorizontalLayout {
             spacing: 4px;
             Text {
-                text: "Testo: LRCLIB";
+                text: @tr("ui" => "Testo: LRCLIB");
                 color: Theme.text-secondary;
                 font-size: 11px;
                 vertical-alignment: center;
@@ -371,7 +369,7 @@ component LyricsPanel inherits Rectangle {
                 clicked => { NowPlaying.lyrics-shift(-500); }
             }
             TextBtn {
-                text: NowPlaying.lyrics-offset == "" ? "Sincronia" : NowPlaying.lyrics-offset + "  ↺";
+                text: NowPlaying.lyrics-offset == "" ? @tr("ui" => "Sincronia") : NowPlaying.lyrics-offset + "  ↺";
                 tint: NowPlaying.lyrics-offset == "" ? Theme.text-secondary : Theme.accent;
                 clicked => { NowPlaying.lyrics-shift(0); }
             }
@@ -394,7 +392,7 @@ component ExpressivePlay inherits Rectangle {
     animate border-radius { duration: 250ms; easing: ease-out; }
     background: ta.has-hover ? #E6E6E6 : #FFFFFF;
     accessible-role: button;
-    accessible-label: NowPlaying.playing ? "Pausa" : "Riproduci";
+    accessible-label: NowPlaying.playing ? @tr("ui" => "Pausa") : @tr("ui" => "Riproduci");
     accessible-action-default => { NowPlaying.toggle(); }
     if NowPlaying.loading && !NowPlaying.playing: Spinner {
         x: root.size * 0.275;
@@ -442,7 +440,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: Icons.arrow-down;
-                    label: "Chiudi player";
+                    label: @tr("ui" => "Chiudi player");
                     tint: #FFFFFF;
                     clicked => { root.close(); }
                 }
@@ -451,7 +449,7 @@ component PlayerHero inherits Rectangle {
                 horizontal-stretch: 1;
                 alignment: center;
                 Text {
-                    text: "In riproduzione da";
+                    text: @tr("ui" => "In riproduzione da");
                     color: root.muted;
                     font-size: 11px;
                     horizontal-alignment: center;
@@ -469,7 +467,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 more := IconBtn {
                     icon: Icons.more;
-                    label: "Altre azioni";
+                    label: @tr("ui" => "Altre azioni");
                     tint: #FFFFFF;
                     clicked => { NowPlaying.more-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
                 }
@@ -497,28 +495,24 @@ component PlayerHero inherits Rectangle {
                 horizontal-stretch: 1;
                 spacing: 2px;
                 alignment: center;
-                Text {
+                ScrollText {
                     text: NowPlaying.title;
                     color: #FFFFFF;
                     // headlineSmall di Android: 24, grassetto, spaziatura -0,3.
                     font-size: 24px;
                     font-weight: 700;
                     letter-spacing: -0.3px;
-                    wrap: word-wrap;
-                    max-height: 64px;
-                    overflow: elide;
                 }
                 // Tocco sugli artisti: artisti e album del brano.
                 Rectangle {
                     height: at.preferred-height + 4px;
-                    at := Text {
+                    at := ScrollText {
                         y: 2px;
                         width: parent.width;
                         text: NowPlaying.artist;
                         color: ata.has-hover ? #FFFFFF : root.muted;
                         font-size: 16px;
                         font-weight: 500;
-                        overflow: elide;
                     }
                     ata := TouchArea {
                         mouse-cursor: pointer;
@@ -526,7 +520,7 @@ component PlayerHero inherits Rectangle {
                     }
                 }
                 if NowPlaying.recommended: Text {
-                    text: "Consigliato dallo shuffle intelligente";
+                    text: @tr("ui" => "Consigliato dallo shuffle intelligente");
                     color: Theme.accent;
                     font-size: 12px;
                 }
@@ -536,7 +530,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 GlyphBtn {
                     glyph: Icons.add-circle-glyph;
-                    label: "Aggiungi a una playlist";
+                    label: @tr("ui" => "Aggiungi a una playlist");
                     tint: #FFFFFF;
                     clicked => { NowPlaying.add-to-playlist(); }
                 }
@@ -555,7 +549,7 @@ component PlayerHero inherits Rectangle {
                     }
                     if !NowPlaying.downloading: IconBtn {
                         icon: NowPlaying.offline ? Icons.download-done : Icons.download;
-                        label: NowPlaying.offline ? "Scaricato: elimina download" : "Scarica offline";
+                        label: NowPlaying.offline ? @tr("ui" => "Scaricato: elimina download") : @tr("ui" => "Scarica offline");
                         tint: NowPlaying.offline ? Theme.accent : #FFFFFF;
                         clicked => { NowPlaying.download-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
                     }
@@ -566,7 +560,7 @@ component PlayerHero inherits Rectangle {
                 IconBtn {
                     icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
                     tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
-                    label: NowPlaying.favorite ? "Togli dai preferiti" : "Aggiungi ai preferiti";
+                    label: NowPlaying.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                     clicked => { NowPlaying.favorite-clicked(); }
                 }
             }
@@ -576,7 +570,7 @@ component PlayerHero inherits Rectangle {
             spacing: 2px;
             seek := Bar {
                 value: NowPlaying.progress;
-                label: "Posizione nel brano";
+                label: @tr("ui" => "Posizione nel brano");
                 track: 4px;
                 thumb: 12px;
                 active: #FFFFFF;
@@ -608,13 +602,13 @@ component PlayerHero inherits Rectangle {
                 if NowPlaying.shuffle == 2: IconBtn {
                     icon: Icons.auto-awesome;
                     tint: Theme.accent;
-                    label: "Shuffle intelligente attivo";
+                    label: @tr("ui" => "Shuffle intelligente attivo");
                     clicked => { NowPlaying.shuffle-clicked(); }
                 }
                 if NowPlaying.shuffle != 2: GlyphBtn {
                     glyph: Icons.shuffle-glyph;
                     tint: NowPlaying.shuffle != 0 ? Theme.accent : #FFFFFF;
-                    label: NowPlaying.shuffle == 0 ? "Casuale disattivato" : "Casuale attivo";
+                    label: NowPlaying.shuffle == 0 ? @tr("ui" => "Casuale disattivato") : @tr("ui" => "Casuale attivo");
                     clicked => { NowPlaying.shuffle-clicked(); }
                 }
             }
@@ -622,7 +616,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: Icons.previous;
-                    label: "Precedente";
+                    label: @tr("ui" => "Precedente");
                     size: 56px;
                     icon-size: 40px;
                     tint: #FFFFFF;
@@ -636,7 +630,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: Icons.next;
-                    label: "Successivo";
+                    label: @tr("ui" => "Successivo");
                     size: 56px;
                     icon-size: 40px;
                     tint: NowPlaying.has-next ? #FFFFFF : root.muted.with-alpha(0.4);
@@ -649,7 +643,7 @@ component PlayerHero inherits Rectangle {
                 IconBtn {
                     icon: NowPlaying.repeat == 2 ? Icons.repeat-one : Icons.repeat;
                     tint: NowPlaying.repeat != 0 ? Theme.accent : #FFFFFF;
-                    label: NowPlaying.repeat == 0 ? "Ripeti disattivato" : NowPlaying.repeat == 1 ? "Ripeti la coda" : "Ripeti il brano";
+                    label: NowPlaying.repeat == 0 ? @tr("ui" => "Ripeti disattivato") : NowPlaying.repeat == 1 ? @tr("ui" => "Ripeti la coda") : @tr("ui" => "Ripeti il brano");
                     clicked => { NowPlaying.repeat-clicked(); }
                 }
             }
@@ -661,13 +655,13 @@ component PlayerHero inherits Rectangle {
             alignment: space-between;
             IconBtn {
                 icon: Icons.devices;
-                label: "Connect: dispositivi";
+                label: @tr("ui" => "Connect: dispositivi");
                 tint: root.muted;
                 clicked => { NowPlaying.connect-clicked(); }
             }
             IconBtn {
                 icon: Icons.lyrics;
-                label: "Testo a schermo intero";
+                label: @tr("ui" => "Testo a schermo intero");
                 tint: root.muted;
                 clicked => { NowPlaying.lyrics-toggled(); }
             }
@@ -677,7 +671,7 @@ component PlayerHero inherits Rectangle {
                 border-radius: 24px;
                 background: sta.has-hover ? Theme.hover : transparent;
                 accessible-role: button;
-                accessible-label: NowPlaying.sleep-label != "" ? "Timer di spegnimento: " + NowPlaying.sleep-label : "Timer di spegnimento";
+                accessible-label: NowPlaying.sleep-label != "" ? @tr("ui" => "Timer di spegnimento: {}", NowPlaying.sleep-label) : @tr("ui" => "Timer di spegnimento");
                 sleep-row := HorizontalLayout {
                     x: 12px;
                     spacing: 6px;
@@ -706,13 +700,13 @@ component PlayerHero inherits Rectangle {
             }
             IconBtn {
                 icon: Icons.share;
-                label: "Condividi brano";
+                label: @tr("ui" => "Condividi brano");
                 tint: root.muted;
                 clicked => { NowPlaying.share-clicked(); }
             }
             IconBtn {
                 icon: Icons.queue;
-                label: "Coda";
+                label: @tr("ui" => "Coda");
                 tint: root.muted;
                 clicked => { root.show-queue(); }
             }
@@ -791,17 +785,17 @@ component UpNextRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             horizontal-stretch: 1;
-            Text {
+            ScrollText {
                 text: root.b.title;
+                active: ta.has-hover;
                 color: #FFFFFF;
                 font-size: 16px;
-                overflow: elide;
             }
-            Text {
+            ScrollText {
                 text: root.b.subtitle;
+                active: ta.has-hover;
                 color: #FFFFFF.with-alpha(0.72);
                 font-size: 14px;
-                overflow: elide;
             }
         }
     }
@@ -932,7 +926,7 @@ component FullScreenLyrics inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: Icons.arrow-down;
-                    label: "Chiudi testo";
+                    label: @tr("ui" => "Chiudi testo");
                     tint: #FFFFFF;
                     clicked => { NowPlaying.lyrics-toggled(); }
                 }
@@ -940,18 +934,16 @@ component FullScreenLyrics inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Text {
+                ScrollText {
                     text: NowPlaying.title;
                     color: #FFFFFF;
                     font-size: 16px;
                     font-weight: 700;
-                    overflow: elide;
                 }
-                Text {
+                ScrollText {
                     text: NowPlaying.artist;
                     color: root.muted;
                     font-size: 12px;
-                    overflow: elide;
                 }
             }
         }
@@ -968,7 +960,7 @@ component FullScreenLyrics inherits Rectangle {
             spacing: 2px;
             Bar {
                 value: NowPlaying.progress;
-                label: "Posizione nel brano";
+                label: @tr("ui" => "Posizione nel brano");
                 track: 4px;
                 thumb: 12px;
                 active: #FFFFFF;
@@ -1008,10 +1000,10 @@ component UpNextCard inherits VerticalLayout {
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.72);
     PlayerCard {
-        title: "In coda";
+        title: @tr("ui" => "In coda");
         clicked => { root.show-queue(); }
         if NowPlaying.up-next.length == 0: Text {
-            text: "Nessun brano dopo questo";
+            text: @tr("ui" => "Nessun brano dopo questo");
             color: root.muted;
             font-size: 14px;
         }
@@ -1020,7 +1012,7 @@ component UpNextCard inherits VerticalLayout {
             clicked => { Bridge.act("upnext", "play", i, 0); }
         }
         if NowPlaying.up-next-count > NowPlaying.up-next.length: Text {
-            text: "Mostra tutta la coda (" + NowPlaying.up-next-count + ")";
+            text: @tr("ui" => "Mostra tutta la coda ({})", NowPlaying.up-next-count);
             color: Theme.accent;
             font-size: 14px;
             font-weight: 500;
@@ -1040,7 +1032,7 @@ component PlayerCards inherits VerticalLayout {
     callback open-lyrics();
     // Anteprima del testo sul colore della copertina; tocco = testo al posto della copertina.
     PlayerCard {
-        title: "Testo";
+        title: @tr("ui" => "Testo");
         bg: root.tint.mix(#FFFFFF, 0.94);
         clickable: NowPlaying.lyrics-state == 5 || NowPlaying.lyrics-preview.length > 0;
         clicked => {
@@ -1051,18 +1043,18 @@ component PlayerCards inherits VerticalLayout {
             }
         }
         if NowPlaying.lyrics-state == 0: Text {
-            text: "Cerco il testo…";
+            text: @tr("ui" => "Cerco il testo…");
             color: root.muted;
             font-size: 16px;
         }
         if NowPlaying.lyrics-state == 5: Text {
-            text: "Testo non caricato. Tocca per riprovare.";
+            text: @tr("ui" => "Testo non caricato. Tocca per riprovare.");
             color: root.muted;
             font-size: 16px;
             wrap: word-wrap;
         }
         if NowPlaying.lyrics-state != 0 && NowPlaying.lyrics-state != 5 && NowPlaying.lyrics-preview.length == 0: Text {
-            text: NowPlaying.lyrics-state == 3 ? "Brano strumentale" : "Testo non disponibile per questo brano";
+            text: NowPlaying.lyrics-state == 3 ? @tr("ui" => "Brano strumentale") : @tr("ui" => "Testo non disponibile per questo brano");
             color: root.muted;
             font-size: 16px;
             wrap: word-wrap;
@@ -1092,7 +1084,7 @@ component PlayerCards inherits VerticalLayout {
                 border-radius: 18px;
                 background: #FFFFFF;
                 pill := Text {
-                    text: "Testo a schermo intero";
+                    text: @tr("ui" => "Testo a schermo intero");
                     color: #000000;
                     font-size: 14px;
                     font-weight: 500;
@@ -1106,7 +1098,7 @@ component PlayerCards inherits VerticalLayout {
         show-queue => { root.show-queue(); }
     }
     PlayerCard {
-        title: "Artisti e album";
+        title: @tr("ui" => "Artisti e album");
         clickable: false;
         if NowPlaying.links-state == 0: HorizontalLayout {
             alignment: center;
@@ -1117,14 +1109,14 @@ component PlayerCards inherits VerticalLayout {
                 height: 22px;
             }
             Text {
-                text: "Cerco artisti e album…";
+                text: @tr("ui" => "Cerco artisti e album…");
                 color: root.muted;
                 font-size: 14px;
                 vertical-alignment: center;
             }
         }
         if NowPlaying.links-state == 2: Text {
-            text: "Nessun artista o album trovato per questo brano.";
+            text: @tr("ui" => "Nessun artista o album trovato per questo brano.");
             color: root.muted;
             font-size: 14px;
             wrap: word-wrap;
@@ -1139,10 +1131,10 @@ component PlayerCards inherits VerticalLayout {
         show-queue => { root.show-queue(); }
     }
     if root.tags: PlayerCard {
-        title: "Tag";
+        title: @tr("ui" => "Tag");
         clicked => { NowPlaying.tags-clicked(); }
         Text {
-            text: NowPlaying.tags != "" ? NowPlaying.tags : "+ Aggiungi tag";
+            text: NowPlaying.tags != "" ? NowPlaying.tags : @tr("ui" => "+ Aggiungi tag");
             color: NowPlaying.tags != "" ? Theme.accent.with-alpha(0.85) : root.muted;
             font-size: 14px;
             wrap: word-wrap;
@@ -1218,7 +1210,7 @@ export component FullPlayer inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: Icons.arrow-down;
-                    label: "Chiudi player";
+                    label: @tr("ui" => "Chiudi player");
                     tint: #FFFFFF;
                     clicked => { root.close(); }
                 }
@@ -1238,25 +1230,23 @@ export component FullPlayer inherits Rectangle {
             VerticalLayout {
                 alignment: center;
                 horizontal-stretch: 1;
-                Text {
+                ScrollText {
                     text: NowPlaying.title;
                     color: #FFFFFF;
                     font-size: 14px;
                     font-weight: 700;
-                    overflow: elide;
                 }
-                Text {
+                ScrollText {
                     text: NowPlaying.artist;
                     color: root.muted;
                     font-size: 12px;
-                    overflow: elide;
                 }
             }
             VerticalLayout {
                 alignment: center;
                 IconBtn {
                     icon: NowPlaying.playing ? Icons.pause : Icons.play;
-                    label: NowPlaying.playing ? "Pausa" : "Riproduci";
+                    label: NowPlaying.playing ? @tr("ui" => "Pausa") : @tr("ui" => "Riproduci");
                     tint: #FFFFFF;
                     clicked => { NowPlaying.toggle(); }
                 }
@@ -1296,7 +1286,7 @@ export component NowPlayingPanel inherits Rectangle {
     // Fondo piatto e un po' più chiaro della pagina, come la colonna di Spotify (#121212 su nero).
     background: Theme.background.mix(#FFFFFF, 0.95);
     accessible-role: groupbox;
-    accessible-label: "In riproduzione";
+    accessible-label: @tr("ui" => "In riproduzione");
     TouchArea { }
     Flickable {
         // Solo per la prova visiva (HYBRIS_SHOTS): scorre fino alle schede.
@@ -1321,7 +1311,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     GlyphBtn {
                         glyph: Icons.side-glyph;
-                        label: "Nascondi In riproduzione";
+                        label: @tr("ui" => "Nascondi In riproduzione");
                         size: 40px;
                         icon-size: 22px;
                         stroke: 1.6px;
@@ -1331,7 +1321,7 @@ export component NowPlayingPanel inherits Rectangle {
                 }
                 Text {
                     horizontal-stretch: 1;
-                    text: NowPlaying.source != "" ? NowPlaying.source : "In riproduzione";
+                    text: NowPlaying.source != "" ? NowPlaying.source : @tr("ui" => "In riproduzione");
                     color: #FFFFFF;
                     font-size: 16px;
                     font-weight: 700;
@@ -1342,7 +1332,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     IconBtn {
                         icon: Icons.more-horiz;
-                        label: "Altre azioni";
+                        label: @tr("ui" => "Altre azioni");
                         size: 40px;
                         tint: root.muted;
                         clicked => { NowPlaying.more-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
@@ -1352,7 +1342,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     IconBtn {
                         icon: Icons.open-full;
-                        label: "Apri il player";
+                        label: @tr("ui" => "Apri il player");
                         size: 40px;
                         icon-size: 18px;
                         tint: root.muted;
@@ -1390,14 +1380,13 @@ export component NowPlayingPanel inherits Rectangle {
                     spacing: 2px;
                     Rectangle {
                         height: tt.preferred-height;
-                        tt := Text {
+                        tt := ScrollText {
                             width: parent.width;
                             text: NowPlaying.title;
                             color: #FFFFFF;
                             font-size: 24px;
                             font-weight: 700;
                             letter-spacing: -0.3px;
-                            overflow: elide;
                         }
                         TouchArea {
                             mouse-cursor: pointer;
@@ -1406,12 +1395,11 @@ export component NowPlayingPanel inherits Rectangle {
                     }
                     Rectangle {
                         height: ar.preferred-height;
-                        ar := Text {
+                        ar := ScrollText {
                             width: parent.width;
                             text: NowPlaying.artist;
                             color: ata.has-hover ? #FFFFFF : root.muted;
                             font-size: 14px;
-                            overflow: elide;
                         }
                         ata := TouchArea {
                             mouse-cursor: pointer;
@@ -1423,7 +1411,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     GlyphBtn {
                         glyph: Icons.add-circle-glyph;
-                        label: "Aggiungi a una playlist";
+                        label: @tr("ui" => "Aggiungi a una playlist");
                         tint: #FFFFFF;
                         clicked => { NowPlaying.add-to-playlist(); }
                     }
@@ -1433,7 +1421,7 @@ export component NowPlayingPanel inherits Rectangle {
                     IconBtn {
                         icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
                         tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
-                        label: NowPlaying.favorite ? "Togli dai preferiti" : "Aggiungi ai preferiti";
+                        label: NowPlaying.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                         clicked => { NowPlaying.favorite-clicked(); }
                     }
                 }

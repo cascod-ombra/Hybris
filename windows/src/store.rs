@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::diag;
 use crate::extractor::{AudioQuality, Extractor};
+use crate::i18n::tr;
 
 pub const DEFAULT_MB: u64 = 100;
 pub const MIN_MB: u64 = 0;
@@ -322,7 +323,7 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
         Ok(n) if n > 0 => n,
         Ok(_) => {
             let _ = std::fs::remove_file(&tmp);
-            return Err("il file scaricato è vuoto".into());
+            return Err(tr("il file scaricato è vuoto").into());
         }
         Err(e) => {
             let _ = std::fs::remove_file(&tmp);
@@ -342,7 +343,7 @@ fn fetch_to(http: &ureq::Agent, url: &str, path: &Path) -> Result<u64, String> {
     let mut buf = vec![0u8; 64 * 1024];
     while total.is_none_or(|t| pos < t) {
         let end = pos + CHUNK - 1;
-        let mut resp = match http.get(url).header("Range", &format!("bytes={pos}-{end}")).call() {
+        let mut resp = match http.get(url).header("Range", &format!("bytes={pos}-{end}", pos = pos, end = end)).call() {
             Ok(r) => r,
             Err(e) => {
                 retries += 1;
@@ -381,7 +382,7 @@ fn fetch_to(http: &ureq::Agent, url: &str, path: &Path) -> Result<u64, String> {
                 Err(e) => {
                     retries += 1;
                     if retries > 5 {
-                        return Err(format!("download interrotto: {e}"));
+                        return Err(tf!("download interrotto: {e}"; e = e));
                     }
                     break;
                 }

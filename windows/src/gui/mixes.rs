@@ -28,6 +28,7 @@ use crate::songswap::normalize;
 use crate::stats::primary_artist;
 use crate::timeutil::now_ms;
 use crate::ytmusic::PlaylistPage;
+use crate::i18n::tr;
 
 /// I profili delle categorie si rileggono dopo una settimana.
 const PROFILE_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
@@ -268,9 +269,9 @@ impl Taste {
 
 pub fn subtitle(pick: &Pick, c: &Category) -> String {
     match pick.artists.as_slice() {
-        [] => format!("Dalle playlist {}", c.title),
-        [a] => format!("Con {a} e altri"),
-        [a, b, ..] => format!("Con {a}, {b} e altri"),
+        [] => tf!("Dalle playlist {}", tr(c.title)),
+        [a] => tf!("Con {a} e altri"; a = a),
+        [a, b, ..] => tf!("Con {a}, {b} e altri"; a = a, b = b),
     }
 }
 
@@ -405,7 +406,7 @@ impl Mixes {
 fn card(c: &Category, pick: &Pick) -> C {
     let cover = pick.seeds.first().map(|s| if s.thumb.is_empty() { format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", s.id) } else { s.thumb.clone() });
     C {
-        title: format!("Mix {}", c.title),
+        title: tf!("Mix {}", tr(c.title)),
         subtitle: subtitle(pick, c),
         cover: cover.map(|u| duo_url(c.color, &u)).unwrap_or_default(),
         color: Some(rgb_of(c.color)),
@@ -432,7 +433,7 @@ impl App {
         }
         picks.sort_by(|a, b| b.1.score.cmp(&a.1.score));
         picks.truncate(8);
-        out.section("Mix per te");
+        out.section(tr("Mix per te"));
         out.push(
             B { kind: K::Cards, value: 156.0, cards: picks.iter().map(|(c, p)| card(c, p)).collect(), ..Default::default() },
             Act::Cards(Rc::new(picks.iter().map(|(c, _)| Act::Mix(c.key)).collect())),
@@ -456,7 +457,7 @@ impl App {
         if pick.seeds.is_empty() {
             return;
         }
-        out.section("Mix per te");
+        out.section(tr("Mix per te"));
         out.push(B { kind: K::Cards, value: 156.0, cards: vec![card(c, &pick)], ..Default::default() }, Act::Cards(Rc::new(vec![Act::Mix(c.key)])));
     }
 
@@ -558,7 +559,7 @@ impl App {
     /// Suona il Mix: pronto da meno di un'ora, subito; se no si prepara.
     pub(crate) fn play_mix(&mut self, key: &'static str) {
         let Some(c) = category(key) else { return };
-        let source = format!("Mix {}", c.title);
+        let source = tf!("Mix {}", tr(c.title));
         if let Some((list, at)) = self.mixes.ready.get(key) {
             if at.elapsed() < MIX_TTL && !list.is_empty() {
                 let list = list.clone();
@@ -569,12 +570,12 @@ impl App {
         if !self.mixes.building.insert(key.to_string()) {
             return;
         }
-        self.toast(format!("Preparo il {source}…"));
+        self.toast(tf!("Preparo il {source}…"; source = source));
         self.prepare_mix(key, move |app, mix| {
             app.mixes.building.remove(key);
             if mix.tracks.len() <= 1 {
                 crate::diag::log(format!("UI: {source} non pronto ({} brani)", mix.tracks.len()));
-                app.toast("Mix non disponibile ora, riprova tra poco");
+                app.toast(tr("Mix non disponibile ora, riprova tra poco"));
                 return;
             }
             let mine = mix.mine.iter().filter(|m| **m).count();

@@ -21,6 +21,7 @@ use crate::stats;
 use crate::timeutil::now_ms;
 use crate::tracker::{Now, Reason, Tracker};
 use crate::win::MediaKey;
+use crate::i18n::tr;
 
 /// I brani ascoltati nelle ultime 24 ore non tornano tra i consigli.
 const RECENT_EXCLUDE_MS: i64 = 24 * 60 * 60 * 1000;
@@ -142,7 +143,7 @@ impl App {
                     self.player.send(Cmd::Toggle);
                 }
                 diag::log("Timer di spegnimento: pausa");
-                self.toast("Timer di spegnimento: musica in pausa");
+                self.toast(tr("Timer di spegnimento: musica in pausa"));
             }
         }
         let np = self.np();
@@ -197,7 +198,7 @@ impl App {
             np.set_downloading(!id.is_empty() && crate::store::is_downloading(id));
         }
         if matches!(s.state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !s.codec.is_empty() {
-            self.now.last_source = format!("{} · {} {} kbps · {} kHz", s.client, s.codec, s.kbps, s.rate as f32 / 1000.0);
+            self.now.last_source = tf!("{} · {} {} kbps · {} kHz", s.client, s.codec, s.kbps, s.rate as f32 / 1000.0);
         }
         // Ascolti: si registrano quando finiscono (come PlayTracker su Android).
         let mono = self.now.mono();
@@ -396,7 +397,7 @@ impl App {
         let empty = Default::default();
         if let Some(c) = qv.current {
             let t = &qv.items[c].track;
-            blocks.push(B::titled(K::Section, "In riproduzione"));
+            blocks.push(B::titled(K::Section, tr("In riproduzione")));
             acts.push(Act::None);
             let mut b = track_block(t, true, self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
             b.meta = String::new();
@@ -405,7 +406,7 @@ impl App {
         }
         let start = qv.current.map(|c| c + 1).unwrap_or(0);
         let upcoming: Vec<Track> = qv.items.iter().skip(start).map(|q| q.track.clone()).collect();
-        blocks.push(B::titled(K::Section, if upcoming.is_empty() { "Nessun brano dopo questo".to_string() } else { format!("Prossimi · {}", count_label(upcoming.len())) }));
+        blocks.push(B::titled(K::Section, if upcoming.is_empty() { tr("Nessun brano dopo questo").to_string() } else { tf!("Prossimi · {}", count_label(upcoming.len())) }));
         acts.push(Act::None);
         let list = Rc::new(upcoming);
         let src: Rc<str> = qv.source.as_str().into();
@@ -436,7 +437,7 @@ impl App {
         }
         // File solo sull'altro dispositivo: restano fuori; si parte dal primo suonabile da `index`.
         let Some((here, index)) = playable_here(list, index) else {
-            self.toast("Questi file sono solo sull'altro dispositivo");
+            self.toast(tr("Questi file sono solo sull'altro dispositivo"));
             return;
         };
         let list = here.as_slice();
@@ -453,7 +454,7 @@ impl App {
             return;
         }
         let Some((here, _)) = playable_here(list, 0) else {
-            self.toast("Questi file sono solo sull'altro dispositivo");
+            self.toast(tr("Questi file sono solo sull'altro dispositivo"));
             return;
         };
         let list = here.as_slice();
@@ -514,11 +515,11 @@ impl App {
                 diag::log(format!("Shuffle intelligente: {} brani, {n_rec} consigli", upcoming.len()));
                 app.player.send(Cmd::Smart(current.id.clone(), len, upcoming));
                 app.toast(if no_rec {
-                    "Shuffle intelligente sui soli brani filtrati".to_string()
+                    tr("Shuffle intelligente sui soli brani filtrati").to_string()
                 } else if n_rec == 0 {
-                    "Shuffle intelligente attivo (nessun consiglio disponibile ora)".to_string()
+                    tr("Shuffle intelligente attivo (nessun consiglio disponibile ora)").to_string()
                 } else {
-                    format!("Shuffle intelligente: {n_rec} brani consigliati aggiunti")
+                    tf!("Shuffle intelligente: {n_rec} brani consigliati aggiunti"; n_rec = n_rec)
                 });
             },
         );
@@ -651,7 +652,7 @@ impl App {
                 np.set_lyrics(ModelRc::new(VecModel::from(model)));
                 np.set_lyrics_offset(offset_text(offset_ms).into());
                 if version_diff_sec > 1.5 {
-                    np.set_lyrics_hint("Il testo è di un'altra versione del brano: il tempo può non tornare.".into());
+                    np.set_lyrics_hint(tr("Il testo è di un'altra versione del brano: il tempo può non tornare.").into());
                 }
                 self.set_lyrics_preview(super::playercards::preview_synced(&lines, -1));
                 self.now.lyrics.lines = lines;
@@ -784,7 +785,7 @@ pub fn wire(ui: &AppWindow) {
             let text = format!("{} – {}
 https://music.youtube.com/watch?v={}", t.title, t.artists, t.id);
             let ok = crate::win::copy_text(&text);
-            app.toast(if ok { "Link del brano copiato" } else { "Impossibile copiare il link" });
+            app.toast(if ok { tr("Link del brano copiato") } else { tr("Impossibile copiare il link") });
         })
     });
     np.on_connect_clicked(|| with_app(|app| app.open_devices()));

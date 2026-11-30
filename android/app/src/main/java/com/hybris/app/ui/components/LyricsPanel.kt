@@ -42,6 +42,8 @@ import com.hybris.app.ui.LyricsUi
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
+import com.hybris.app.i18n.tr
+import com.hybris.app.i18n.I18n
 
 /** Pannello testo del player: righe sincronizzate che seguono la musica, o testo semplice. */
 @Composable
@@ -58,14 +60,14 @@ fun LyricsPanel(
         when (state) {
             LyricsUi.Hidden, LyricsUi.Loading -> CircularProgressIndicator(Modifier.size(32.dp), color = Accent)
             is LyricsUi.Failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Message("Testo non caricato: ${state.message}")
-                TextButton(onClick = onRetry) { Text("Riprova", color = Accent) }
+                Message(tr("Testo non caricato: {0}", state.message))
+                TextButton(onClick = onRetry) { Text(tr("Riprova"), color = Accent) }
             }
             is LyricsUi.Ready -> when (val r = state.result) {
                 is LyricsResult.Synced -> SyncedLyrics(r, positionMs, isPlaying, onSeek, onShift)
                 is LyricsResult.Plain -> Column(Modifier.fillMaxSize()) {
                     Text(
-                        "Testo non sincronizzato",
+                        tr("Testo non sincronizzato"),
                         color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp)
                     )
                     Text(
@@ -74,8 +76,8 @@ fun LyricsPanel(
                     )
                     Source()
                 }
-                LyricsResult.Instrumental -> Message("Brano strumentale")
-                LyricsResult.NotFound -> Message("Testo non disponibile per questo brano")
+                LyricsResult.Instrumental -> Message(tr("Brano strumentale"))
+                LyricsResult.NotFound -> Message(tr("Testo non disponibile per questo brano"))
             }
         }
     }
@@ -88,7 +90,7 @@ private fun Message(text: String) {
 
 @Composable
 private fun Source() {
-    Text("Testo: LRCLIB", color = TextSecondary.copy(alpha = 0.6f), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+    Text(tr("Testo: LRCLIB"), color = TextSecondary.copy(alpha = 0.6f), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
 }
 
 @Composable
@@ -160,8 +162,7 @@ private fun SyncedLyrics(
         }
         if (offset == 0L && lyrics.versionDiffSec >= VERSION_HINT_SEC) {
             Text(
-                "La versione del testo dura ${secondsLabel(lyrics.versionDiffSec)} più o meno del brano: " +
-                    "se è fuori tempo, usa − se arriva in ritardo, + se arriva in anticipo.",
+                tr("La versione del testo dura {0} più o meno del brano: se è fuori tempo, usa − se arriva in ritardo, + se arriva in anticipo.", secondsLabel(lyrics.versionDiffSec)),
                 color = TextSecondary, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
             )
         }
@@ -174,12 +175,12 @@ private fun SyncedLyrics(
 private fun SyncControls(offsetMs: Long, onShift: (Long) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            "Testo: LRCLIB", color = TextSecondary.copy(alpha = 0.6f), fontSize = 11.sp,
+            tr("Testo: LRCLIB"), color = TextSecondary.copy(alpha = 0.6f), fontSize = 11.sp,
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = { onShift(-SHIFT_STEP_MS) }) { Text("− 0,5 s", color = Color.White, fontSize = 13.sp) }
         Text(
-            if (offsetMs == 0L) "Sincronia" else "${offsetLabel(offsetMs)}  ↺",
+            if (offsetMs == 0L) tr("Sincronia") else "${offsetLabel(offsetMs)}  ↺",
             color = if (offsetMs == 0L) TextSecondary else Accent,
             fontSize = 13.sp,
             modifier = Modifier
@@ -191,10 +192,10 @@ private fun SyncControls(offsetMs: Long, onShift: (Long) -> Unit) {
 }
 
 private fun offsetLabel(ms: Long): String =
-    String.format(java.util.Locale.ITALY, "%+.1f s", ms / 1000.0)
+    String.format(I18n.locale, "%+.1f s", ms / 1000.0)
 
 private fun secondsLabel(sec: Double): String =
-    if (sec < 10) String.format(java.util.Locale.ITALY, "%.1f s", sec) else "${sec.toLong()} s"
+    if (sec < 10) String.format(I18n.locale, "%.1f s", sec) else "${sec.toLong()} s"
 
 private const val SHIFT_STEP_MS = 500L
 /** Oltre questa differenza di durata si avvisa che il testo può non tornare. */

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backup::{self, BackupSnapshot};
 use crate::timeutil::Date;
+use crate::i18n::tr;
 
 pub const KIND: &str = "onedrive";
 pub const PREFIX: &str = "hybris-";
@@ -68,7 +69,7 @@ fn short_id(device_id: &str) -> String {
 }
 
 pub fn file_name(platform: &str, device_id: &str) -> String {
-    format!("{PREFIX}{platform}-{}.json", short_id(device_id))
+    format!("{PREFIX}{platform}-{}.json", short_id(device_id), PREFIX = PREFIX, platform = platform)
 }
 
 /// È un file di backup di Hybris (di qualsiasi dispositivo)?
@@ -93,7 +94,7 @@ pub fn parse_day(s: &str) -> Option<Date> {
 
 /// Nome della copia del giorno (dentro `versions/`).
 pub fn version_name(platform: &str, device_id: &str, day: Date) -> String {
-    format!("{PREFIX}{platform}-{}-{}.json", short_id(device_id), day_string(day))
+    format!("{PREFIX}{platform}-{}-{}.json", short_id(device_id), day_string(day), PREFIX = PREFIX, platform = platform)
 }
 
 /// Piattaforma, id e giorno di una copia giornaliera.
@@ -190,7 +191,7 @@ pub fn encode(reduced: &BackupSnapshot, device: &Device, prefs: &Prefs) -> Vec<u
 
 /// Legge un file scaricato (anche un backup manuale caricato a mano nella cartella).
 pub fn decode(bytes: &[u8]) -> Result<Decoded, String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| "Il file non è un backup di Hybris.".to_string())?;
+    let text = std::str::from_utf8(bytes).map_err(|_| tr("Il file non è un backup di Hybris.").to_string())?;
     let snap = backup::parse(text)?;
     let v = serde_json::from_str::<serde_json::Value>(text.trim_start_matches('\u{feff}')).ok();
     let device = v.as_ref().and_then(|v| serde_json::from_value::<Device>(v.get("device")?.clone()).ok()).unwrap_or_default();

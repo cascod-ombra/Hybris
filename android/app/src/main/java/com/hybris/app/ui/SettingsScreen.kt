@@ -78,6 +78,8 @@ import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
+import com.hybris.app.i18n.tr
+import com.hybris.app.i18n.I18n
 
 /**
  * Pagine delle impostazioni: in alto l'elenco delle categorie, ognuna apre la sua pagina.
@@ -85,10 +87,10 @@ import kotlin.math.roundToInt
  * OneDrive): l'elenco mostra solo le categorie, la categoria mostra le sue pagine.
  */
 internal enum class SettingsPage(
-    val title: String,
-    val subtitle: String,
+    private val titleIt: String,
+    private val subtitleIt: String,
     val icon: ImageVector,
-    val group: String,
+    private val groupIt: String,
     val hub: String? = null,
 ) {
     AUDIO("Audio", "Qualità audio e suono", Icons.Outlined.GraphicEq, "Ascolto"),
@@ -105,6 +107,11 @@ internal enum class SettingsPage(
     PRO("Hybris Pro", "Cosa sblocca, quanto costa e come si attiva", Icons.Outlined.WorkspacePremium, "Hybris"),
     ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris");
 
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val title: String get() = tr(titleIt)
+    val subtitle: String get() = tr(subtitleIt)
+    val group: String get() = tr(groupIt)
+
     /** Pagine dentro questa categoria (vuoto se è una pagina normale). */
     val children: List<SettingsPage> get() = entries.filter { it.hub == name }
     val parent: SettingsPage? get() = hub?.let { valueOf(it) }
@@ -120,7 +127,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
 
     if (page == null) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
-            item { com.hybris.app.ui.components.ScreenHeader("Impostazioni") }
+            item { com.hybris.app.ui.components.ScreenHeader(tr("Impostazioni")) }
             item { AppCard() }
             item(key = "update") { UpdateRow() }
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
@@ -194,7 +201,7 @@ const val KOFI_URL = "https://ko-fi.com/cascodombra"
 private fun KofiRow() {
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     Text(
-        "Supporta Hybris", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+        tr("Supporta Hybris"), color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 4.dp)
     )
     Row(
@@ -207,8 +214,8 @@ private fun KofiRow() {
         Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
         Spacer(Modifier.width(18.dp))
         Column(Modifier.weight(1f)) {
-            Text("Sostienimi su Ko-fi", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere", color = TextSecondary, fontSize = 13.sp)
+            Text(tr("Sostienimi su Ko-fi"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(tr("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere"), color = TextSecondary, fontSize = 13.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
     }
@@ -230,7 +237,7 @@ private fun AppCard() {
         Column(Modifier.weight(1f)) {
             Text("Hybris", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Versione ${BuildConfig.VERSION_NAME} • Tema ${com.hybris.app.ui.theme.HybrisThemeState.effective.label}",
+                tr("Versione {0} • Tema {1}", BuildConfig.VERSION_NAME, com.hybris.app.ui.theme.HybrisThemeState.effective.label),
                 color = TextSecondary, fontSize = 13.sp
             )
         }
@@ -241,7 +248,7 @@ private fun AppCard() {
 private fun PageHeader(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Indietro", tint = Color.White)
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = tr("Indietro"), tint = Color.White)
         }
         Spacer(Modifier.width(4.dp))
         Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
@@ -266,7 +273,7 @@ private fun Divider() {
 @Composable
 private fun AudioPage(viewModel: MainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    SectionTitle("Qualità in streaming", "Vale subito, anche per il brano in ascolto e per la coda, e per i download. Più alta = più dati.")
+    SectionTitle(tr("Qualità in streaming"), tr("Vale subito, anche per il brano in ascolto e per la coda, e per i download. Più alta = più dati."))
     Spacer(Modifier.height(6.dp))
     AudioQuality.entries.forEach { q ->
         Row(
@@ -297,8 +304,8 @@ private fun PlaybackPage(viewModel: MainViewModel) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             SectionTitle(
-                "Riprendi dopo le interruzioni",
-                "Se un video, un vocale o una chiamata di un'altra app ferma la musica, riparte da sola quando finiscono (entro 30 minuti). Le chiamate normali la riprendono sempre."
+                tr("Riprendi dopo le interruzioni"),
+                tr("Se un video, un vocale o una chiamata di un'altra app ferma la musica, riparte da sola quando finiscono (entro 30 minuti). Le chiamate normali la riprendono sempre.")
             )
         }
         Switch(
@@ -323,9 +330,9 @@ private fun PlaybackPage(viewModel: MainViewModel) {
     }
 
     SectionTitle(
-        "Riproduzione in background",
-        if (exempt) "Hybris è escluso dal risparmio energetico: il sistema non lo chiuderà mentre suona."
-        else "Se la musica si ferma a schermo spento, escludi Hybris dal risparmio energetico."
+        tr("Riproduzione in background"),
+        if (exempt) tr("Hybris è escluso dal risparmio energetico: il sistema non lo chiuderà mentre suona.")
+        else tr("Se la musica si ferma a schermo spento, escludi Hybris dal risparmio energetico.")
     )
     if (!exempt) {
         Spacer(Modifier.height(10.dp))
@@ -342,7 +349,7 @@ private fun PlaybackPage(viewModel: MainViewModel) {
                 }
             },
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent)
-        ) { Text("Escludi dal risparmio energetico", fontWeight = FontWeight.Bold) }
+        ) { Text(tr("Escludi dal risparmio energetico"), fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -369,11 +376,11 @@ private fun StoragePage(viewModel: MainViewModel) {
         onDispose { if (latestLimit != savedLimit) viewModel.setCacheLimitMb(latestLimit) }
     }
 
-    SectionTitle("Cache audio", "I brani ascoltati restano qui e non consumano più dati. Quando è piena si eliminano quelli ascoltati meno di recente.")
+    SectionTitle(tr("Cache audio"), tr("I brani ascoltati restano qui e non consumano più dati. Quando è piena si eliminano quelli ascoltati meno di recente."))
     Spacer(Modifier.height(10.dp))
     Text(
-        if (limitMb == 0) "Solo streaming: l'audio resta in RAM, sul disco non si salva niente"
-        else "In uso ${formatBytes(storage.cacheBytes)} di $limitMb MB",
+        if (limitMb == 0) tr("Solo streaming: l'audio resta in RAM, sul disco non si salva niente")
+        else tr("In uso {0} di {1} MB", formatBytes(storage.cacheBytes), limitMb),
         color = Color.White, fontSize = 14.sp
     )
     LinearProgressIndicator(
@@ -383,7 +390,7 @@ private fun StoragePage(viewModel: MainViewModel) {
         trackColor = ElevatedSurface,
         drawStopIndicator = {}
     )
-    Text(if (limitMb == 0) "Spazio massimo: 0 MB (solo RAM)" else "Spazio massimo: $limitMb MB", color = TextSecondary, fontSize = 13.sp)
+    Text(if (limitMb == 0) tr("Spazio massimo: 0 MB (solo RAM)") else tr("Spazio massimo: {0} MB", limitMb), color = TextSecondary, fontSize = 13.sp)
     Slider(
         value = limit,
         onValueChange = { limit = it },
@@ -393,25 +400,25 @@ private fun StoragePage(viewModel: MainViewModel) {
         colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = ElevatedSurface)
     )
     Row {
-        Text("0 MB (solo RAM)", color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(tr("0 MB (solo RAM)"), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
         Text("${UserSettings.MAX_CACHE_MB} MB", color = TextSecondary, fontSize = 12.sp)
     }
     if (storage.cacheBytes > limitBytes) {
         Spacer(Modifier.height(4.dp))
-        Text("Con questo limite si libera subito lo spazio in eccesso.", color = TextSecondary, fontSize = 12.sp)
+        Text(tr("Con questo limite si libera subito lo spazio in eccesso."), color = TextSecondary, fontSize = 12.sp)
     }
     Spacer(Modifier.height(10.dp))
-    OutlinedButton(onClick = viewModel::clearAudioCache) { Text("Svuota cache audio", color = Color.White) }
+    OutlinedButton(onClick = viewModel::clearAudioCache) { Text(tr("Svuota cache audio"), color = Color.White) }
 
     Divider()
-    SectionTitle("Brani offline", "Scaricati sul telefono: non contano nella cache e non vengono mai eliminati da soli.")
+    SectionTitle(tr("Brani offline"), tr("Scaricati sul telefono: non contano nella cache e non vengono mai eliminati da soli."))
     Spacer(Modifier.height(6.dp))
-    Text("Occupano ${formatBytes(storage.offlineBytes)}", color = Color.White, fontSize = 14.sp)
+    Text(tr("Occupano {0}", formatBytes(storage.offlineBytes)), color = Color.White, fontSize = 14.sp)
 
     Divider()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            SectionTitle("Copertine grandi solo su Wi-Fi", "Su rete cellulare usa miniature leggere. Il player resta sempre a piena risoluzione.")
+            SectionTitle(tr("Copertine grandi solo su Wi-Fi"), tr("Su rete cellulare usa miniature leggere. Il player resta sempre a piena risoluzione."))
         }
         Switch(
             checked = settings.wifiOnlyHighResCovers,
@@ -424,18 +431,18 @@ private fun StoragePage(viewModel: MainViewModel) {
 @Composable
 private fun StatsPage(viewModel: MainViewModel) {
     var confirm by remember { mutableStateOf(false) }
-    SectionTitle("Statistiche e Wrapped", "Gli ascolti restano solo su questo telefono e servono anche allo shuffle intelligente. Nessun account, nessun invio.")
+    SectionTitle(tr("Statistiche e Wrapped"), tr("Gli ascolti restano solo su questo telefono e servono anche allo shuffle intelligente. Nessun account, nessun invio."))
     Spacer(Modifier.height(10.dp))
-    OutlinedButton(onClick = { confirm = true }) { Text("Azzera statistiche", color = Color.White) }
+    OutlinedButton(onClick = { confirm = true }) { Text(tr("Azzera statistiche"), color = Color.White) }
     if (confirm) {
         com.hybris.app.ui.components.GlassAlertDialog(
             onDismissRequest = { confirm = false },
-            title = { Text("Azzerare le statistiche?") },
-            text = { Text("Cancella tutti gli ascolti registrati: classifiche e Wrapped ripartono da zero. Non si può annullare.") },
+            title = { Text(tr("Azzerare le statistiche?")) },
+            text = { Text(tr("Cancella tutti gli ascolti registrati: classifiche e Wrapped ripartono da zero. Non si può annullare.")) },
             confirmButton = {
-                TextButton(onClick = { confirm = false; viewModel.clearStats() }) { Text("Azzera", color = Accent) }
+                TextButton(onClick = { confirm = false; viewModel.clearStats() }) { Text(tr("Azzera"), color = Accent) }
             },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text("Annulla", color = TextSecondary) } }
+            dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Annulla"), color = TextSecondary) } }
         )
     }
 }
@@ -447,21 +454,21 @@ private fun AboutPage(viewModel: MainViewModel) {
     val source = remember { viewModel.lastAudioSource() }
     val chain = remember { viewModel.playerChainSummary() }
 
-    SectionTitle("Hybris ${BuildConfig.VERSION_NAME}", "Solo audio, nessun account.")
+    SectionTitle("Hybris ${BuildConfig.VERSION_NAME}", tr("Solo audio, nessun account."))
     Divider()
-    SectionTitle("Sorgente audio")
+    SectionTitle(tr("Sorgente audio"))
     Spacer(Modifier.height(4.dp))
     Text(
-        if (source == null) "Nessun brano caricato da YouTube in questa sessione." else "Ultimo brano da: $source",
+        if (source == null) tr("Nessun brano caricato da YouTube in questa sessione.") else tr("Ultimo brano da: {0}", source),
         color = Color.White, fontSize = 14.sp
     )
-    Text("Ordine di prova: $chain › NewPipe", color = TextSecondary, fontSize = 13.sp)
+    Text(tr("Ordine di prova: {0} › NewPipe", chain), color = TextSecondary, fontSize = 13.sp)
     Text(
-        "Se YouTube blocca un client si passa da solo al successivo. I client si aggiornano da remoto con un file firmato.",
+        tr("Se YouTube blocca un client si passa da solo al successivo. I client si aggiornano da remoto con un file firmato."),
         color = TextSecondary, fontSize = 12.sp
     )
     Divider()
-    SectionTitle("Diagnostica riproduzione", "Registra errori di rete, buffering e pause decise dal sistema. Condividila se l'audio si interrompe.")
+    SectionTitle(tr("Diagnostica riproduzione"), tr("Registra errori di rete, buffering e pause decise dal sistema. Condividila se l'audio si interrompe."))
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = {
@@ -472,20 +479,20 @@ private fun AboutPage(viewModel: MainViewModel) {
                     putExtra(android.content.Intent.EXTRA_SUBJECT, "Diagnostica Hybris")
                     putExtra(android.content.Intent.EXTRA_TEXT, text.takeLast(90_000))
                 }
-                context.startActivity(android.content.Intent.createChooser(send, "Condividi diagnostica"))
+                context.startActivity(android.content.Intent.createChooser(send, tr("Condividi diagnostica")))
             }
-        }) { Text("Condividi", color = Color.White) }
-        TextButton(onClick = viewModel::clearDiagnostics) { Text("Azzera", color = TextSecondary) }
+        }) { Text(tr("Condividi"), color = Color.White) }
+        TextButton(onClick = viewModel::clearDiagnostics) { Text(tr("Azzera"), color = TextSecondary) }
     }
     Divider()
-    SectionTitle("Licenze", "Hybris è software libero (GNU GPL v3 o successiva). Usa componenti open source, ognuno con la sua licenza.")
+    SectionTitle(tr("Licenze"), tr("Hybris è software libero (GNU GPL v3 o successiva). Usa componenti open source, ognuno con la sua licenza."))
     Spacer(Modifier.height(10.dp))
     LicensesButton()
 }
 
 internal fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024L * 1024 * 1024 -> String.format(Locale.ITALY, "%.2f GB", bytes / (1024.0 * 1024 * 1024))
-    bytes >= 1024L * 1024 -> String.format(Locale.ITALY, "%.1f MB", bytes / (1024.0 * 1024))
-    bytes >= 1024L -> String.format(Locale.ITALY, "%.0f KB", bytes / 1024.0)
+    bytes >= 1024L * 1024 * 1024 -> String.format(I18n.locale, tr("%.2f GB"), bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024L * 1024 -> String.format(I18n.locale, tr("%.1f MB"), bytes / (1024.0 * 1024))
+    bytes >= 1024L -> String.format(I18n.locale, tr("%.0f KB"), bytes / 1024.0)
     else -> "$bytes B"
 }

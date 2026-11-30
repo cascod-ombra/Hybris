@@ -19,6 +19,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.security.MessageDigest
+import com.hybris.app.i18n.tr
 
 /**
  * I tuoi file audio: cartelle seguite e file singoli scelti dal telefono.
@@ -84,7 +85,7 @@ class PersonalFiles(private val context: Context, private val dao: () -> MusicDa
                     runCatching {
                         context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }.getOrElse { return@mapNotNull null }
-                    Source(uri.toString(), folder, displayName(uri, folder) ?: if (folder) "Cartella" else "File")
+                    Source(uri.toString(), folder, displayName(uri, folder) ?: if (folder) tr("Cartella") else tr("File"))
                 }
             }
             val sources = (_index.value.sources + added).distinctBy { it.uri }
@@ -210,7 +211,7 @@ class PersonalFiles(private val context: Context, private val dao: () -> MusicDa
                 name = f.name,
                 size = f.size,
                 title = title.ifEmpty { titleFromName(f.name) },
-                artist = artist.ifEmpty { "File personale" },
+                artist = artist.ifEmpty { tr("File personale") },
                 durationSec = ms / 1000,
                 art = art,
                 source = source

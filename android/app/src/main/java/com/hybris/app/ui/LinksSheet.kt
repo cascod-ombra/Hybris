@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
@@ -74,6 +75,7 @@ import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import com.hybris.app.i18n.tr
 
 /**
  * Pannello che si apre toccando gli artisti di un brano: un riquadro di vetro sospeso con gli
@@ -199,10 +201,10 @@ fun TrackLinksList(
             ) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Accent)
                 Spacer(Modifier.width(12.dp))
-                Text("Cerco artisti e album…", color = TextSecondary, fontSize = 14.sp)
+                Text(tr("Cerco artisti e album…"), color = TextSecondary, fontSize = 14.sp)
             }
             l.artists.isEmpty() && l.album == null -> Text(
-                "Nessun artista o album trovato per questo brano.",
+                tr("Nessun artista o album trovato per questo brano."),
                 color = TextSecondary, fontSize = 14.sp,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)
             )
@@ -213,7 +215,7 @@ fun TrackLinksList(
                         imageUrl = page?.imageUrl ?: a.thumbUrl,
                         round = true,
                         title = a.name,
-                        subtitle = "Artista",
+                        subtitle = tr("Artista"),
                         onClick = { onArtist(a) },
                         padding = rowPadding
                     ) {
@@ -230,14 +232,14 @@ fun TrackLinksList(
                         imageUrl = album.thumbUrl ?: track.lowResThumbUrl,
                         round = false,
                         title = album.title,
-                        subtitle = "Album",
+                        subtitle = tr("Album"),
                         onClick = { onAlbum(album) },
                         padding = rowPadding
                     ) {
                         IconButton(onClick = { if (!saved) viewModel.saveAlbum(album) }) {
                             Icon(
                                 if (saved) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
-                                contentDescription = if (saved) "Album già in libreria" else "Salva l'album in libreria",
+                                contentDescription = if (saved) tr("Album già in libreria") else tr("Salva l'album in libreria"),
                                 tint = if (saved) Accent else Color.White,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -269,7 +271,7 @@ private fun LinkRow(
         CoverImage(imageUrl, Modifier.size(56.dp), cornerRadius = if (round) 28.dp else 10.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
@@ -291,6 +293,6 @@ private fun FollowPill(following: Boolean, enabled: Boolean, onClick: () -> Unit
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 7.dp)
     ) {
-        Text(if (following) "Segui già" else "Segui", color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(if (following) tr("Segui già") else tr("Segui"), color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }

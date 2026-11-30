@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.io.InputStream
+import com.hybris.app.i18n.tr
 
 /**
  * Copertine scelte a mano per le playlist, come file in una cartella dell'app.
@@ -25,7 +26,7 @@ class PlaylistCoverStore(private val dir: File) {
     /** Salva la copertina da un'immagine qualsiasi: ritaglio quadrato centrale, al massimo 1080 px. */
     @Synchronized
     fun set(uid: String, open: () -> InputStream?, now: Long = System.currentTimeMillis()) {
-        require(uid.isNotBlank()) { "playlist senza uid" }
+        require(uid.isNotBlank()) { tr("playlist senza uid") }
         val bitmap = decodeSquare(open) ?: error("immagine non leggibile")
         dir.mkdirs()
         val dest = File(dir, fileName(uid, now))

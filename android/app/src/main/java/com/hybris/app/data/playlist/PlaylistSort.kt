@@ -4,15 +4,19 @@ import com.hybris.app.model.Track
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
+import com.hybris.app.i18n.tr
 
 /** Criteri di ordinamento di una playlist. [descendingFirst]: verso al primo tocco. */
-enum class PlaylistSortKey(val label: String, val descendingFirst: Boolean = false, val needsMeta: Boolean = false) {
+enum class PlaylistSortKey(private val labelIt: String, val descendingFirst: Boolean = false, val needsMeta: Boolean = false) {
     ADDED("Data di aggiunta"),
     TITLE("Titolo"),
     ARTIST("Artista"),
     ALBUM("Album", needsMeta = true),
     RELEASE("Data di uscita", descendingFirst = true, needsMeta = true),
-    TAG("Tag")
+    TAG("Tag");
+
+    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
+    val label: String get() = tr(labelIt)
 }
 
 data class PlaylistSortState(val key: PlaylistSortKey = PlaylistSortKey.ADDED, val descending: Boolean = false) {
@@ -73,9 +77,9 @@ object PlaylistSort {
         PlaylistSortKey.ADDED -> null
         PlaylistSortKey.TITLE -> initial(t.title)
         PlaylistSortKey.ARTIST -> initial(artistOf(t))
-        PlaylistSortKey.ALBUM -> extras[t.id]?.album?.takeIf { it.isNotBlank() } ?: "Senza album"
-        PlaylistSortKey.RELEASE -> extras[t.id]?.year?.toString() ?: "Senza data"
-        PlaylistSortKey.TAG -> tags[t.id]?.minWithOrNull { a, b -> collator.compare(a, b) }?.let { "#$it" } ?: "Senza tag"
+        PlaylistSortKey.ALBUM -> extras[t.id]?.album?.takeIf { it.isNotBlank() } ?: tr("Senza album")
+        PlaylistSortKey.RELEASE -> extras[t.id]?.year?.toString() ?: tr("Senza data")
+        PlaylistSortKey.TAG -> tags[t.id]?.minWithOrNull { a, b -> collator.compare(a, b) }?.let { "#$it" } ?: tr("Senza tag")
     }
 
     private fun initial(s: String): String {

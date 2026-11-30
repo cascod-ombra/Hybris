@@ -88,6 +88,7 @@ import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Copertina ridimensionata da Coil alla dimensione esatta del componente. */
 @Composable
@@ -197,7 +198,7 @@ fun TrackRow(
                 onClick = if (elsewhere && plain) {
                     {
                         android.widget.Toast.makeText(
-                            context, "Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\"",
+                            context, tr("Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\""),
                             android.widget.Toast.LENGTH_LONG
                         ).show()
                     }
@@ -208,7 +209,7 @@ fun TrackRow(
                         menuOpen = true
                     }
                 } else null,
-                onLongClickLabel = if (plain) "Altre azioni" else null
+                onLongClickLabel = if (plain) tr("Altre azioni") else null
             )
             .padding(start = if (onRemove != null) 4.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
             .graphicsLayer { alpha = if (elsewhere) 0.4f else 1f },
@@ -216,7 +217,7 @@ fun TrackRow(
     ) {
         if (onRemove != null) {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.RemoveCircle, contentDescription = "Togli ${track.title}", tint = com.hybris.app.ui.ExcludeRed)
+                Icon(Icons.Rounded.RemoveCircle, contentDescription = tr("Togli {0}", track.title), tint = com.hybris.app.ui.ExcludeRed)
             }
         }
         if (selected != null) {
@@ -244,23 +245,23 @@ fun TrackRow(
                 color = if (isCurrent) Accent else Color.White,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                modifier = Modifier.scrollIfLong()
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.isOffline) {
                     Icon(
-                        Icons.Rounded.DownloadDone, contentDescription = "Offline",
+                        Icons.Rounded.DownloadDone, contentDescription = tr("Offline"),
                         tint = Accent, modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    if (elsewhere) "Solo sull'altro dispositivo • ${track.artist}"
+                    if (elsewhere) tr("Solo sull'altro dispositivo • {0}", track.artist)
                     else subtitle ?: if (track.durationSec > 0) "${track.artist} • ${formatTime(track.durationSec * 1000)}" else track.artist,
                     color = TextSecondary,
                     fontSize = 13.sp,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    modifier = Modifier.scrollIfLong()
                 )
             }
             com.hybris.app.ui.TagLine(LocalTrackTags.current[track.id].orEmpty())
@@ -272,24 +273,24 @@ fun TrackRow(
         IconButton(onClick = { actions.onToggleFavorite(track) }) {
             Icon(
                 if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                contentDescription = "Preferito",
+                contentDescription = tr("Preferito"),
                 tint = if (track.isFavorite) Accent else TextSecondary
             )
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = "Altre azioni", tint = TextSecondary)
+                Icon(Icons.Rounded.MoreVert, contentDescription = tr("Altre azioni"), tint = TextSecondary)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 if (track.isOffline) {
                     DropdownMenuItem(
-                        text = { Text("Elimina download") },
+                        text = { Text(tr("Elimina download")) },
                         leadingIcon = { Icon(Icons.Rounded.Delete, null) },
                         onClick = { menuOpen = false; actions.onDeleteDownload(track) }
                     )
                 } else {
                     DropdownMenuItem(
-                        text = { Text(if (isDownloading) "Download in corso…" else "Scarica offline") },
+                        text = { Text(if (isDownloading) tr("Download in corso…") else tr("Scarica offline")) },
                         leadingIcon = { Icon(Icons.Rounded.Download, null) },
                         enabled = !isDownloading,
                         onClick = { menuOpen = false; actions.onDownload(track) }
@@ -297,21 +298,21 @@ fun TrackRow(
                 }
                 actions.onPlayNext?.let { next ->
                     DropdownMenuItem(
-                        text = { Text("Riproduci dopo") },
+                        text = { Text(tr("Riproduci dopo")) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
                         onClick = { menuOpen = false; next(track) }
                     )
                 }
                 actions.onAddToQueue?.let { add ->
                     DropdownMenuItem(
-                        text = { Text("Aggiungi in coda") },
+                        text = { Text(tr("Aggiungi in coda")) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
                         onClick = { menuOpen = false; add(track) }
                     )
                 }
                 actions.onShowLinks?.let { show ->
                     DropdownMenuItem(
-                        text = { Text("Vai all'artista o all'album") },
+                        text = { Text(tr("Vai all'artista o all'album")) },
                         leadingIcon = { Icon(Icons.Rounded.Person, null) },
                         onClick = { menuOpen = false; show(track) }
                     )
@@ -321,14 +322,14 @@ fun TrackRow(
                     val names = remember(track.artist) { ArtistNames.parts(track.artist) }
                     if (names.size <= 1) {
                         DropdownMenuItem(
-                            text = { Text("Vai all'artista") },
+                            text = { Text(tr("Vai all'artista")) },
                             leadingIcon = { Icon(Icons.Rounded.Person, null) },
                             onClick = { menuOpen = false; open(track, names.firstOrNull()?.name ?: track.artist, null) }
                         )
                     } else {
                         names.forEach { p ->
                             DropdownMenuItem(
-                                text = { Text("Vai a ${p.name}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                text = { Text(tr("Vai a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(Icons.Rounded.Person, null) },
                                 onClick = { menuOpen = false; open(track, p.name, null) }
                             )
@@ -337,19 +338,19 @@ fun TrackRow(
                 }
                 actions.onEditTags?.let { edit ->
                     DropdownMenuItem(
-                        text = { Text("Tag…") },
+                        text = { Text(tr("Tag…")) },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) },
                         onClick = { menuOpen = false; edit(track) }
                     )
                 }
                 DropdownMenuItem(
-                    text = { Text("Aggiungi a playlist") },
+                    text = { Text(tr("Aggiungi a playlist")) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
                     onClick = { menuOpen = false; actions.onAddToPlaylist(track) }
                 )
                 actions.onRemoveFromPlaylist?.let { remove ->
                     DropdownMenuItem(
-                        text = { Text("Rimuovi dalla playlist") },
+                        text = { Text(tr("Rimuovi dalla playlist")) },
                         leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, null) },
                         onClick = { menuOpen = false; remove(track) }
                     )
@@ -437,7 +438,7 @@ fun SwipeToQueue(
                     contentDescription = null, tint = tint
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(if (isRight) "In coda" else "Riproduci dopo", color = tint, fontWeight = FontWeight.Medium)
+                Text(if (isRight) tr("In coda") else tr("Riproduci dopo"), color = tint, fontWeight = FontWeight.Medium)
             }
         }
         Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(offset.value.roundToInt(), 0) }) {
@@ -476,8 +477,8 @@ fun MiniPlayer(
             CoverImage(track.lowResThumbUrl, Modifier.size(44.dp))
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text(track.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(track.artist, color = Color.White.copy(alpha = 0.72f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                Text(track.title, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(track.artist, color = Color.White.copy(alpha = 0.72f), maxLines = 1, modifier = Modifier.scrollIfLong(forever = true), fontSize = 12.sp)
             }
             // Connect come in Spotify: apre i dispositivi; col colore del tema quando collegato al PC.
             IconButton(onClick = onConnect) {
@@ -485,7 +486,7 @@ fun MiniPlayer(
             }
             PlayPauseIcon(state, onPlayPause, size = 40.dp, filled = false)
             IconButton(onClick = onNext, enabled = state.hasNext) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = "Successivo", tint = Color.White)
+                Icon(Icons.Rounded.SkipNext, contentDescription = tr("Successivo"), tint = Color.White)
             }
         }
         val progress = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
@@ -508,7 +509,7 @@ private fun PlayPauseIcon(state: PlayerUiState, onClick: () -> Unit, size: Dp, f
         return
     }
     val icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
-    val label = if (state.isPlaying) "Pausa" else "Riproduci"
+    val label = if (state.isPlaying) tr("Pausa") else tr("Riproduci")
     if (filled) {
         Box(
             Modifier

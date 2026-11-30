@@ -40,6 +40,7 @@ use crate::theme::{self, Rgb};
 use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, BrowseRef, PlaylistPage, SearchFilter, YtMusic};
 
 use model::List;
+use crate::i18n::tr;
 
 slint::include_modules!();
 
@@ -66,11 +67,11 @@ pub(crate) fn date_utc(unix: i64) -> String {
 pub(crate) fn friendly(e: &str) -> String {
     let l = e.to_lowercase();
     if l.contains("dns") || l.contains("resolve") || l.contains("connection refused") || l.contains("unreachable") || l.contains("no such host") {
-        "nessuna connessione a Internet".into()
+        tr("nessuna connessione a Internet").into()
     } else if l.contains("timed out") || l.contains("timeout") {
-        "la rete è troppo lenta, riprova".into()
+        tr("la rete è troppo lenta, riprova").into()
     } else if l.contains("429") || l.contains("captcha") || l.contains("bot") {
-        "YouTube ha chiesto una verifica (troppe richieste): riprova più tardi".into()
+        tr("YouTube ha chiesto una verifica (troppe richieste): riprova più tardi").into()
     } else {
         e.to_string()
     }
@@ -744,13 +745,20 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
         ui.window().set_size(slint::LogicalSize::new(1280.0, 860.0));
     }
+    // HYBRIS_SHOTS_SIZE=1000x1800: misura libera, per vedere le sezioni in fondo alla Home.
+    if let Some((w, h)) = std::env::var("HYBRIS_SHOTS_SIZE").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+    }) {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     // Con HYBRIS_SHOTS_PLAY si carica l'ultimo brano ascoltato (e si mette subito in pausa), per
     // vedere mini player e colore Adattivo.
     if std::env::var_os("HYBRIS_SHOTS_PLAY").is_some() {
         slint::Timer::single_shot(Duration::from_secs(2), || {
             with_app(|app| {
                 let recent = app.lib.recent(40);
-                app.play_tracks(&recent, 0, "Ascoltati di recente", false, false);
+                app.play_tracks(&recent, 0, tr("Ascoltati di recente"), false, false);
             })
         });
         // In pausa e a metà brano: il testo ha una riga accesa, senza suonare (né contare ascolti).
@@ -783,10 +791,25 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 }
                 Err(e) => diag::log(format!("shots: {e}")),
             }
+            // HYBRIS_SHOTS_BURST=<schermata>: altri 4 fotogrammi di quella schermata a 0,9 s l'uno
+            // dall'altro, per vedere le animazioni (es. i titoli lunghi che scorrono).
+            if std::env::var("HYBRIS_SHOTS_BURST").is_ok_and(|v| v == name) {
+                for k in 1..=4u64 {
+                    let (weak, dir) = (ui.as_weak(), dir.clone());
+                    slint::Timer::single_shot(Duration::from_millis(900 * k), move || {
+                        let Some(ui) = weak.upgrade() else { return };
+                        if let Ok(buf) = ui.window().take_snapshot() {
+                            if let Some(img) = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec()) {
+                                let _ = img.save(dir.join(format!("{name}-{k}.png")));
+                            }
+                        }
+                    });
+                }
+            }
             // Prepara la schermata successiva.
             match steps.get(i + 1).map(|s| s.0) {
                 Some("cerca") => with_app(|app| app.set_tab(1)),
-                Some("categoria") => with_app(|app| app.open_target(pages::Target::Category { key: "pop".into(), title: "Pop".into() })),
+                Some("categoria") => with_app(|app| app.open_target(pages::Target::Category { key: "pop".into(), title: tr("Pop").into() })),
                 Some("ricerca") => with_app(|app| {
                     app.set_tab(1);
                     app.search_for("lucio dalla");

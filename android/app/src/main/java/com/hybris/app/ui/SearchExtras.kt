@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,13 +62,14 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.i18n.tr
 
 /** Voce aperta dai risultati o dai suggerimenti, da salvare tra le ricerche recenti. */
 fun recentOf(item: Any): RecentSearch? = when (item) {
-    is Track -> RecentSearch(RecentKind.SONG, item.id, item.title, "Brano • ${item.artist}", item.lowResThumbUrl.ifBlank { null }, item.artist, item.durationSec)
-    is ArtistItem -> RecentSearch(RecentKind.ARTIST, item.id, item.name, "Artista", item.thumbUrl)
-    is AlbumItem -> RecentSearch(RecentKind.ALBUM, item.id, item.title, item.subtitle.ifBlank { "Album" }, item.thumbUrl)
-    is PlaylistItem -> RecentSearch(RecentKind.PLAYLIST, item.id, item.title, item.subtitle.ifBlank { "Playlist" }, item.thumbUrl)
+    is Track -> RecentSearch(RecentKind.SONG, item.id, item.title, tr("Brano • {0}", item.artist), item.lowResThumbUrl.ifBlank { null }, item.artist, item.durationSec)
+    is ArtistItem -> RecentSearch(RecentKind.ARTIST, item.id, item.name, tr("Artista"), item.thumbUrl)
+    is AlbumItem -> RecentSearch(RecentKind.ALBUM, item.id, item.title, item.subtitle.ifBlank { tr("Album") }, item.thumbUrl)
+    is PlaylistItem -> RecentSearch(RecentKind.PLAYLIST, item.id, item.title, item.subtitle.ifBlank { tr("Playlist") }, item.thumbUrl)
     else -> null
 }
 
@@ -109,7 +111,7 @@ private fun SearchRow(
                 title, color = if (highlight) Accent else Color.White, fontWeight = FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
         trailing()
     }
@@ -126,8 +128,8 @@ fun RecentSearchesList(
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Ricerche recenti", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                TextButton(onClick = onClear) { Text("Cancella", color = TextSecondary) }
+                Text(tr("Ricerche recenti"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClear) { Text(tr("Cancella"), color = TextSecondary) }
             }
         }
         items(list, key = { it.kind.name + it.id }) { r ->
@@ -140,7 +142,7 @@ fun RecentSearchesList(
                 onClick = { onOpen(r) }
             ) {
                 IconButton(onClick = { onRemove(r) }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "Togli ${r.title}", tint = TextSecondary)
+                    Icon(Icons.Outlined.Close, contentDescription = tr("Togli {0}", r.title), tint = TextSecondary)
                 }
             }
         }

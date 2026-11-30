@@ -83,6 +83,7 @@ import java.io.File
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.random.Random
+import com.hybris.app.i18n.tr
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
@@ -206,13 +207,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .map { e -> (states[e.id] ?: e.toTrack()).toDomain() }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun addPersonalFolder(tree: android.net.Uri) = personalJob("Cartella aggiunta") { app.personalFiles.addFolder(tree) }
+    fun addPersonalFolder(tree: android.net.Uri) = personalJob(tr("Cartella aggiunta")) { app.personalFiles.addFolder(tree) }
 
     fun addPersonalFiles(files: List<android.net.Uri>) =
-        personalJob(if (files.size == 1) "File aggiunto" else "${files.size} file aggiunti") { app.personalFiles.addFiles(files) }
+        personalJob(if (files.size == 1) tr("File aggiunto") else tr("{0} file aggiunti", files.size)) { app.personalFiles.addFiles(files) }
 
     fun removePersonalSource(source: com.hybris.app.data.personal.PersonalFiles.Source) =
-        personalJob("\"${source.name}\" tolta dai tuoi file") { app.personalFiles.remove(source) }
+        personalJob(tr("\"{0}\" tolta dai tuoi file", source.name)) { app.personalFiles.remove(source) }
 
     fun rescanPersonal() = personalJob(null) { app.personalFiles.rescan() }
 
@@ -220,7 +221,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             runCatching { block() }
                 .onSuccess { if (done != null) message(done) }
-                .onFailure { message("I tuoi file: ${it.message ?: "errore di lettura"}") }
+                .onFailure { message(tr("I tuoi file: {0}", it.message ?: tr("errore di lettura"))) }
         }
     }
 
@@ -280,7 +281,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PlayerUiState())
 
     private fun trackOfW(id: String, title: String, artists: String, durSec: Long, thumb: String) = knownTracks[id] ?: Track(
-        id = id, title = title.ifBlank { "Brano" }, artist = artists, durationSec = durSec,
+        id = id, title = title.ifBlank { tr("Brano") }, artist = artists, durationSec = durSec,
         lowResThumbUrl = thumb.ifBlank { YouTubeAudioExtractor.lowResThumb(id) },
         highResThumbUrl = YouTubeAudioExtractor.highResThumb(id)
     )
@@ -409,7 +410,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 syncFromController()
             }.onFailure { e ->
                 if (e is CancellationException) throw e
-                message("Player non disponibile: ${e.message}")
+                message(tr("Player non disponibile: {0}", e.message))
             }
         }
     }
@@ -448,7 +449,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val meta = item.mediaMetadata
         return trackStates.value[id]?.toDomain() ?: Track(
             id = id,
-            title = meta.title?.toString() ?: "Brano",
+            title = meta.title?.toString() ?: tr("Brano"),
             artist = meta.artist?.toString() ?: "",
             durationSec = meta.extras?.getLong(EXTRA_DURATION) ?: 0L,
             lowResThumbUrl = YouTubeAudioExtractor.lowResThumb(id),
@@ -471,14 +472,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (tracks.isEmpty()) return
         val c = controller ?: run {
-            message("Player non ancora pronto, riprova tra un attimo")
+            message(tr("Player non ancora pronto, riprova tra un attimo"))
             return
         }
         // File personali che su questo telefono non ci sono: restano fuori dalla coda, che parte
         // dal brano scelto o dal primo suonabile dopo di lui.
         val playable = tracks.filter(::isPlayableHere)
         if (playable.isEmpty()) {
-            message("Questi file sono solo sull'altro dispositivo")
+            message(tr("Questi file sono solo sull'altro dispositivo"))
             return
         }
         val firstHere = tracks.drop(startIndex.coerceAtLeast(0)).firstOrNull(::isPlayableHere)
@@ -538,13 +539,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     tracks.forEach { knownTracks.putIfAbsent(it.id, it) }
                     val quality = settings.value.audioQuality
                     val hi = shouldUseHighResCovers()
-                    val src = m.src.ifBlank { "Dal PC" }
+                    val src = m.src.ifBlank { tr("Dal PC") }
                     c.shuffleModeEnabled = false
                     heardInQueue.clear()
                     c.setMediaItems(tracks.map { it.toMediaItem(quality, hi, src) }, m.start, m.pos)
                     c.prepare()
                     if (m.play) c.play()
-                    message("Ora suona su questo telefono")
+                    message(tr("Ora suona su questo telefono"))
                 }
             }
         }
@@ -567,7 +568,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (l !is com.hybris.app.data.connect.ConnectLink.Online || l.pc != pc) {
             connect.connect(pc)
             connect.setOutput(pc)
-            message("Collegamento al PC… la musica che avvii suonerà lì")
+            message(tr("Collegamento al PC… la musica che avvii suonerà lì"))
             return
         }
         val playing = controller?.isPlaying == true
@@ -658,7 +659,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private suspend fun queueItemFor(c: MediaController, track: Track): MediaItem {
         dao.insertTrackIfAbsent(track.toEntity())
         knownTracks[track.id] = track
-        val source = c.currentMediaItem?.mediaMetadata?.extras?.getString(EXTRA_SOURCE) ?: "Coda"
+        val source = c.currentMediaItem?.mediaMetadata?.extras?.getString(EXTRA_SOURCE) ?: tr("Coda")
         val noRec = c.currentMediaItem?.mediaMetadata?.extras?.getBoolean(EXTRA_NO_RECOMMENDATIONS) == true
         val item = track.toMediaItem(settings.value.audioQuality, shouldUseHighResCovers(), source, noRecommendations = noRec)
         // Segno "messo in coda da te": i prossimi "Aggiungi in coda" vanno dopo questi, non in fondo.
@@ -687,22 +688,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Sul PC (Connect) decide il PC; qui restano fuori i file che il telefono non ha.
         val tracks = if (routed.value) all else all.filter(::isPlayableHere)
         if (tracks.isEmpty()) {
-            if (all.isNotEmpty()) message("Questo file è solo sull'altro dispositivo")
+            if (all.isNotEmpty()) message(tr("Questo file è solo sull'altro dispositivo"))
             return
         }
         if (routed.value) {
             tracks.forEach { knownTracks[it.id] = it }
             app.connect.add(tracks.map(::wTrack), next)
-            message(if (tracks.size == 1) "In coda sul PC: ${tracks.first().title}" else "In coda sul PC: ${tracks.size} brani")
+            message(if (tracks.size == 1) tr("In coda sul PC: {0}", tracks.first().title) else tr("In coda sul PC: {0} brani", tracks.size))
             return
         }
         val c = controller ?: run {
-            message("Player non ancora pronto, riprova tra un attimo")
+            message(tr("Player non ancora pronto, riprova tra un attimo"))
             return
         }
         viewModelScope.launch {
             if (c.mediaItemCount == 0) {
-                startQueue(c, tracks, 0, "Coda", shuffle = false)
+                startQueue(c, tracks, 0, tr("Coda"), shuffle = false)
                 return@launch
             }
             fixShuffleOrder(c)
@@ -714,13 +715,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             c.addMediaItems(at, items)
             if (c.playbackState == Player.STATE_ENDED || c.playbackState == Player.STATE_IDLE) c.prepare()
-            val what = if (tracks.size == 1) tracks.first().title else "${tracks.size} brani"
+            val what = if (tracks.size == 1) tracks.first().title else tr("{0} brani", tracks.size)
             val ahead = at - first
             message(
                 when {
-                    ahead == 0 -> "Dopo questo: $what"
-                    ahead == 1 -> "In coda: $what, dopo 1 brano che avevi messo in coda"
-                    else -> "In coda: $what, dopo $ahead brani che avevi messo in coda"
+                    ahead == 0 -> tr("Dopo questo: {0}", what)
+                    ahead == 1 -> tr("In coda: {0}, dopo 1 brano che avevi messo in coda", what)
+                    else -> tr("In coda: {0}, dopo {1} brani che avevi messo in coda", what, ahead)
                 }
             )
         }
@@ -841,7 +842,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             loadAlbum(album.id)
                 .onSuccess { saveToLibrary(it.title, it.tracks) }
-                .onFailure { message("Album non disponibile: ${friendlyError(it)}") }
+                .onFailure { message(tr("Album non disponibile: {0}", friendlyError(it))) }
         }
     }
 
@@ -858,11 +859,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             !com.hybris.app.data.personal.PersonalFiles.isPersonal(t.id) && !t.isOffline && offline[t.id]?.localFilePath.isNullOrBlank() && t.id !in _downloading.value
         }
         if (todo.isEmpty()) {
-            message("Sono già tutti offline")
+            message(tr("Sono già tutti offline"))
             return
         }
         if (bulkJob?.isActive == true) {
-            message("C'è già un download in corso: aspetta o annullalo")
+            message(tr("C'è già un download in corso: aspetta o annullalo"))
             return
         }
         _downloading.update { it + todo.map(Track::id) }
@@ -892,9 +893,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 val ok = todo.size - failed.get()
-                message(if (failed.get() == 0) "Scaricati $ok brani" else "Scaricati $ok brani, ${failed.get()} non riusciti")
+                message(if (failed.get() == 0) tr("Scaricati {0} brani", ok) else tr("Scaricati {0} brani, {1} non riusciti", ok, failed.get()))
             } catch (e: CancellationException) {
-                message("Download annullato")
+                message(tr("Download annullato"))
                 throw e
             } finally {
                 _downloading.update { it - todo.map(Track::id).toSet() }
@@ -1047,7 +1048,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val tracks = all.filter(::isPlayableHere)
         if (tracks.isEmpty()) return
         val c = controller ?: run {
-            message("Player non ancora pronto, riprova tra un attimo")
+            message(tr("Player non ancora pronto, riprova tra un attimo"))
             return
         }
         if (smartJob?.isActive == true) return
@@ -1108,7 +1109,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 // La coda può essere cambiata mentre si scaricavano i consigli.
                 if (c.mediaItemCount != count || c.currentMediaItem?.mediaId != current.mediaId) {
-                    message("La coda è cambiata, riprova lo shuffle intelligente")
+                    message(tr("La coda è cambiata, riprova lo shuffle intelligente"))
                     return@launch
                 }
                 dao.insertTracksIfAbsent(recommended.map { it.toEntity() })
@@ -1131,15 +1132,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         "${history.size} già sentiti tenuti prima"
                 )
                 message(
-                    if (noRec) "Shuffle intelligente sui soli brani filtrati"
-                    else if (recItems.isEmpty()) "Shuffle intelligente attivo (nessun consiglio disponibile ora)"
-                    else "Shuffle intelligente: ${recItems.size} brani consigliati aggiunti"
+                    if (noRec) tr("Shuffle intelligente sui soli brani filtrati")
+                    else if (recItems.isEmpty()) tr("Shuffle intelligente attivo (nessun consiglio disponibile ora)")
+                    else tr("Shuffle intelligente: {0} brani consigliati aggiunti", recItems.size)
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 PlaybackDiagnostics.error("Shuffle intelligente non riuscito", e)
-                message("Shuffle intelligente non riuscito: ${friendlyError(e)}")
+                message(tr("Shuffle intelligente non riuscito: {0}", friendlyError(e)))
             } finally {
                 _smartShuffleBusy.value = false
                 syncFromController()
@@ -1165,7 +1166,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         c.replaceMediaItem(0, current.withExtras(strip))
         if (before.isNotEmpty()) c.addMediaItems(0, before.map { it.withExtras(strip) })
         if (after.isNotEmpty()) c.addMediaItems(after.map { it.withExtras(strip) })
-        message("Shuffle disattivato, consigli rimossi")
+        message(tr("Shuffle disattivato, consigli rimossi"))
     }
 
     private fun MediaItem.isRecommended(): Boolean =
@@ -1263,20 +1264,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dao.insertTrackIfAbsent(track.toEntity())
             val nowFavorite = !(dao.getTrack(track.id)?.isFavorite ?: false)
             dao.setFavorite(track.id, nowFavorite)
-            message(if (nowFavorite) "Aggiunto ai preferiti" else "Rimosso dai preferiti")
+            message(if (nowFavorite) tr("Aggiunto ai preferiti") else tr("Rimosso dai preferiti"))
         }
     }
 
     fun downloadTrack(track: Track) {
-        if (com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id)) return message("È già un file sul telefono")
+        if (com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id)) return message(tr("È già un file sul telefono"))
         if (track.isOffline || track.id in _downloading.value) return
         _downloading.update { it + track.id }
         viewModelScope.launch {
             app.offlineDownloadManager.downloadTrack(track, settings.value.audioQuality)
-                .onSuccess { message("Disponibile offline: ${track.title}") }
+                .onSuccess { message(tr("Disponibile offline: {0}", track.title)) }
                 .onFailure { e ->
                     if (e is CancellationException) throw e
-                    message("Download non riuscito: ${friendlyError(e)}")
+                    message(tr("Download non riuscito: {0}", friendlyError(e)))
                 }
             _downloading.update { it - track.id }
             refreshStorage()
@@ -1294,8 +1295,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteDownload(track: Track) {
         viewModelScope.launch {
             app.offlineDownloadManager.deleteDownload(track)
-                .onSuccess { message("Download eliminato") }
-                .onFailure { message("Impossibile eliminare: ${it.message}") }
+                .onSuccess { message(tr("Download eliminato")) }
+                .onFailure { message(tr("Impossibile eliminare: {0}", it.message)) }
             refreshStorage()
         }
     }
@@ -1306,7 +1307,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun addTags(track: Track, raw: String) {
         val tags = Tags.parseMany(raw)
         if (tags.isEmpty()) {
-            message("Tag non valido: usa lettere, numeri, - o _")
+            message(tr("Tag non valido: usa lettere, numeri, - o _"))
             return
         }
         viewModelScope.launch {
@@ -1398,7 +1399,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .onStart {
                 // Aperta una playlist importata da YouTube: si controlla se online è cambiata.
                 viewModelScope.launch {
-                    if (runCatching { app.ytPlaylistSync.syncOne(playlistId) }.getOrDefault(false)) message("Playlist aggiornata da YouTube")
+                    if (runCatching { app.ytPlaylistSync.syncOne(playlistId) }.getOrDefault(false)) message(tr("Playlist aggiornata da YouTube"))
                 }
             }
 
@@ -1410,14 +1411,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 PlaylistEntity(name = clean, source = "local"),
                 listOfNotNull(firstTrack?.toEntity())
             )
-            message("Playlist \"$clean\" creata")
+            message(tr("Playlist \"{0}\" creata", clean))
         }
     }
 
     fun addToPlaylist(playlistId: Long, playlistName: String, track: Track) {
         viewModelScope.launch {
             dao.addTrackToPlaylist(playlistId, track.toEntity())
-            message("Aggiunto a \"$playlistName\"")
+            message(tr("Aggiunto a \"{0}\"", playlistName))
         }
     }
 
@@ -1445,7 +1446,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val all = (prev?.refs.orEmpty() + refs).distinctBy { it.trackId }
             _lastRemoved.value = RemovedTracks(
                 playlistId, all,
-                if (all.size == 1) "Rimosso \"${tracks.first().title}\"" else "Rimossi ${all.size} brani"
+                if (all.size == 1) tr("Rimosso \"{0}\"", tracks.first().title) else tr("Rimossi {0} brani", all.size)
             )
         }
     }
@@ -1455,7 +1456,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lastRemoved.value = null
         viewModelScope.launch {
             dao.restoreCrossRefs(r.playlistId, r.refs)
-            message(if (r.refs.size == 1) "Brano rimesso" else "${r.refs.size} brani rimessi")
+            message(if (r.refs.size == 1) tr("Brano rimesso") else tr("{0} brani rimessi", r.refs.size))
         }
     }
 
@@ -1470,9 +1471,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (quiet) return@launch
             message(
                 when {
-                    added == 0 -> "Già presenti in \"$playlistName\""
-                    added == 1 -> "1 brano aggiunto a \"$playlistName\""
-                    else -> "$added brani aggiunti a \"$playlistName\""
+                    added == 0 -> tr("Già presenti in \"{0}\"", playlistName)
+                    added == 1 -> tr("1 brano aggiunto a \"{0}\"", playlistName)
+                    else -> tr("{0} brani aggiunti a \"{1}\"", added, playlistName)
                 }
             )
         }
@@ -1483,7 +1484,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             dao.moveTracks(fromId, toId, tracks.map { it.toEntity() })
             _lastRemoved.value = null
-            message(if (tracks.size == 1) "Spostato in \"$toName\"" else "${tracks.size} brani spostati in \"$toName\"")
+            message(if (tracks.size == 1) tr("Spostato in \"{0}\"", toName) else tr("{0} brani spostati in \"{1}\"", tracks.size, toName))
         }
     }
 
@@ -1494,7 +1495,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val id = dao.createPlaylistWithTracks(PlaylistEntity(name = clean, source = "local"), tracks.map { it.toEntity() })
             if (moveFrom != null) dao.removeManyFromPlaylist(moveFrom, tracks.map { it.id })
-            if (id > 0) message("Playlist \"$clean\" creata con ${countText(tracks.size)}")
+            if (id > 0) message(tr("Playlist \"{0}\" creata con {1}", clean, countText(tracks.size)))
         }
     }
 
@@ -1503,27 +1504,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             dao.insertTracksIfAbsent(tracks.map { it.toEntity() })
             tracks.forEach { dao.setFavorite(it.id, favorite) }
-            message(if (favorite) "${countText(tracks.size)} nei preferiti" else "${countText(tracks.size)} tolti dai preferiti")
+            message(if (favorite) tr("{0} nei preferiti", countText(tracks.size)) else tr("{0} tolti dai preferiti", countText(tracks.size)))
         }
     }
 
     fun addTagsToMany(tracks: List<Track>, raw: String) {
         val tags = Tags.parseMany(raw)
         if (tags.isEmpty()) {
-            message("Tag non valido: usa lettere, numeri, - o _")
+            message(tr("Tag non valido: usa lettere, numeri, - o _"))
             return
         }
         if (tracks.isEmpty()) return
         viewModelScope.launch {
             dao.insertTracksIfAbsent(tracks.map { it.toEntity() })
             tagDao.insert(tracks.flatMap { t -> tags.map { TrackTagEntity(t.id, it) } })
-            message("Tag aggiunti a ${countText(tracks.size)}")
+            message(tr("Tag aggiunti a {0}", countText(tracks.size)))
         }
     }
 
     fun playNextAll(tracks: List<Track>) = enqueue(tracks, next = true)
 
-    private fun countText(n: Int) = if (n == 1) "1 brano" else "$n brani"
+    private fun countText(n: Int) = if (n == 1) tr("1 brano") else tr("{0} brani", n)
 
     /** Album e anno dei brani di una playlist (tabella track_meta). */
     fun playlistMeta(playlistId: Long) = app.trackMeta.observeForPlaylist(playlistId)
@@ -1548,7 +1549,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // Solo per la lettura completa: le durate si correggono in silenzio.
                     if (all && total > 0) _metaProgress.value = done to total
                 }
-                if (all && failed > 0) message("Album e date: $failed brani non letti, riprova con la rete")
+                if (all && failed > 0) message(tr("Album e date: {0} brani non letti, riprova con la rete", failed))
             } finally {
                 _metaProgress.value = null
             }
@@ -1586,7 +1587,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             dao.deletePlaylist(playlistId)
             if (!uid.isNullOrBlank()) withContext(Dispatchers.IO) { app.playlistCovers.clear(uid) }
             withContext(Dispatchers.IO) { skippedFile(playlistId).delete() }
-            message("Playlist eliminata")
+            message(tr("Playlist eliminata"))
         }
     }
 
@@ -1595,7 +1596,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (clean.isEmpty()) return
         viewModelScope.launch {
             dao.renamePlaylist(playlistId, clean)
-            message("Playlist rinominata")
+            message(tr("Playlist rinominata"))
         }
     }
 
@@ -1606,10 +1607,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     app.playlistCovers.set(uid, { app.contentResolver.openInputStream(image) })
                 }
-            }.onSuccess { message("Copertina cambiata") }
+            }.onSuccess { message(tr("Copertina cambiata")) }
                 .onFailure {
-                    android.util.Log.w("Hybris", "Copertina della playlist non salvata", it)
-                    message("Immagine non usabile come copertina")
+                    android.util.Log.w("Hybris", tr("Copertina della playlist non salvata"), it)
+                    message(tr("Immagine non usabile come copertina"))
                 }
         }
     }
@@ -1617,7 +1618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearPlaylistCover(uid: String) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { app.playlistCovers.clear(uid) }
-            message("Copertina automatica")
+            message(tr("Copertina automatica"))
         }
     }
 
@@ -1637,12 +1638,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _backupBusy.value = true
             try {
                 val n = app.backup.exportTo(uri)
-                message("Backup salvato: ${n} playlist, cuori, tag e ascolti")
+                message(tr("Backup salvato: {0} playlist, cuori, tag e ascolti", n))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 PlaybackDiagnostics.error("Backup non salvato", e)
-                message("Backup non salvato: ${e.message ?: friendlyError(e)}")
+                message(tr("Backup non salvato: {0}", e.message ?: friendlyError(e)))
             } finally {
                 _backupBusy.value = false
             }
@@ -1655,12 +1656,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _backupBusy.value = true
             try {
                 val plan = app.backup.importFrom(uri)
-                message("Backup importato: ${plan.describe()}")
+                message(tr("Backup importato: {0}", plan.describe()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 PlaybackDiagnostics.error("Backup non importato", e)
-                message("Backup non importato: ${e.message ?: friendlyError(e)}")
+                message(tr("Backup non importato: {0}", e.message ?: friendlyError(e)))
             } finally {
                 _backupBusy.value = false
             }
@@ -1721,11 +1722,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val (artists, tracks) = app.stats.searchCandidates()
                 val list = artists.map {
                     com.hybris.app.data.search.LocalSuggestion(
-                        com.hybris.app.data.search.RecentKind.ARTIST, it.name, it.name, "Artista • ascoltato ${it.plays} ${if (it.plays == 1) "volta" else "volte"}", it.thumbUrl.ifBlank { null }, "", it.plays
+                        com.hybris.app.data.search.RecentKind.ARTIST, it.name, it.name, if (it.plays == 1) tr("Artista • ascoltato 1 volta") else tr("Artista • ascoltato {0} volte", it.plays), it.thumbUrl.ifBlank { null }, "", it.plays
                     )
                 } + tracks.map {
                     com.hybris.app.data.search.LocalSuggestion(
-                        com.hybris.app.data.search.RecentKind.SONG, it.trackId, it.title, "Brano • ${it.artist}", it.thumbUrl.ifBlank { null }, it.artist, it.plays
+                        com.hybris.app.data.search.RecentKind.SONG, it.trackId, it.title, tr("Brano • {0}", it.artist), it.thumbUrl.ifBlank { null }, it.artist, it.plays
                     )
                 }
                 list to artists.map { it.name }
@@ -1839,11 +1840,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // Il testo cercato va tra le recenti con l'immagine del risultato principale.
                 val top = found.top
                 val (thumb, what) = when (top) {
-                    is TopResult.Artist -> top.item.thumbUrl to "Artista"
-                    is TopResult.Album -> top.item.thumbUrl to "Album"
-                    is TopResult.Playlist -> top.item.thumbUrl to "Playlist"
-                    is TopResult.Song -> top.track.lowResThumbUrl to "Brano • ${top.track.artist}"
-                    null -> found.results.firstOrNull()?.lowResThumbUrl to "Ricerca"
+                    is TopResult.Artist -> top.item.thumbUrl to tr("Artista")
+                    is TopResult.Album -> top.item.thumbUrl to tr("Album")
+                    is TopResult.Playlist -> top.item.thumbUrl to tr("Playlist")
+                    is TopResult.Song -> top.track.lowResThumbUrl to tr("Brano • {0}", top.track.artist)
+                    null -> found.results.firstOrNull()?.lowResThumbUrl to tr("Ricerca")
                 }
                 if (!found.isEmpty) {
                     rememberSearch(
@@ -1883,10 +1884,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleFollow(page: ArtistPage) {
         if (page.id in followedIds.value) {
             app.releases.unfollow(page.id)
-            message("Non segui più ${page.name}")
+            message(tr("Non segui più {0}", page.name))
         } else {
             app.releases.follow(page)
-            message("Segui ${page.name}: le sue nuove uscite compariranno in Home")
+            message(tr("Segui {0}: le sue nuove uscite compariranno in Home", page.name))
         }
     }
 
@@ -2017,7 +2018,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val all = page.allSongs?.let { ref -> loadPlaylist(ref.browseId, ref.params).getOrNull()?.tracks }
             val tracks = all?.takeIf { it.isNotEmpty() } ?: page.topSongs
             if (tracks.isEmpty()) {
-                message("Nessun brano disponibile per ${page.name}")
+                message(tr("Nessun brano disponibile per {0}", page.name))
                 return@launch
             }
             playTracks(tracks, 0, page.name, shuffle)
@@ -2036,13 +2037,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 is TopResult.Artist -> loadArtist(top.item.id)
                     .onSuccess { playArtist(it, shuffle = false) }
-                    .onFailure { message("Artista non disponibile: ${friendlyError(it)}") }
+                    .onFailure { message(tr("Artista non disponibile: {0}", friendlyError(it))) }
                 is TopResult.Album -> loadAlbum(top.item.id)
                     .onSuccess { playTracks(it.tracks, 0, it.title) }
-                    .onFailure { message("Album non disponibile: ${friendlyError(it)}") }
+                    .onFailure { message(tr("Album non disponibile: {0}", friendlyError(it))) }
                 is TopResult.Playlist -> loadPlaylist(top.item.id)
                     .onSuccess { playTracks(it.tracks, 0, it.title) }
-                    .onFailure { message("Playlist non disponibile: ${friendlyError(it)}") }
+                    .onFailure { message(tr("Playlist non disponibile: {0}", friendlyError(it))) }
             }
         }
     }
@@ -2053,11 +2054,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val existing = playlists.value.firstOrNull { it.playlist.name == name }
             if (existing != null) {
-                message("\"$name\" è già nella libreria")
+                message(tr("\"{0}\" è già nella libreria", name))
                 return@launch
             }
             dao.createPlaylistWithTracks(PlaylistEntity(name = name, source = "youtube"), tracks.map { it.toEntity() })
-            message("\"$name\" salvato nella libreria")
+            message(tr("\"{0}\" salvato nella libreria", name))
         }
     }
 
@@ -2090,7 +2091,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Nome con date assolute: "Questa settimana" in una playlist salvata diventerebbe falso. */
     fun wrappedPlaylistName(summary: StatsSummary): String =
-        "Wrapped · ${summary.range.fixedLabel()}"
+        tr("Wrapped · {0}", summary.range.fixedLabel())
 
     fun playWrapped(summary: StatsSummary) {
         playTracks(topTracksOf(summary), 0, wrappedPlaylistName(summary))
@@ -2103,7 +2104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearStats() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { app.stats.clear() }
-            message("Statistiche azzerate")
+            message(tr("Statistiche azzerate"))
         }
     }
 
@@ -2113,7 +2114,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearDiagnostics() {
         PlaybackDiagnostics.clear()
-        message("Diagnostica azzerata")
+        message(tr("Diagnostica azzerata"))
     }
 
     // ------------------------------------------------------------ Importazione
@@ -2130,10 +2131,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _importSucceeded.tryEmit(Unit)
                 val skipped = when {
                     it.skipped.isEmpty() -> ""
-                    it.skipped.any { s -> s.count <= 0 } -> " (alcuni non importati)"
-                    else -> " (${it.skippedCount} non importati)"
+                    it.skipped.any { s -> s.count <= 0 } -> tr(" (alcuni non importati)")
+                    else -> tr(" ({0} non importati)", it.skippedCount)
                 }
-                message("Importata \"${it.playlistName}\": ${it.importedCount} brani$skipped")
+                message(tr("Importata \"{0}\": {1} brani{2}", it.playlistName, it.importedCount, skipped))
                 if (it.skipped.isNotEmpty()) {
                     saveSkippedImports(it.playlistId, it.skipped)
                     _importReport.value = ImportReport(it.playlistId, it.playlistName, it.skipped)
@@ -2159,7 +2160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_importReport.value?.playlistId == playlistId) _importReport.value = null
         viewModelScope.launch {
             withContext(Dispatchers.IO) { skippedFile(playlistId).delete() }
-            message("Elenco dei brani non importati nascosto per questa playlist")
+            message(tr("Elenco dei brani non importati nascosto per questa playlist"))
         }
     }
 
@@ -2193,7 +2194,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelImport() {
         importJob?.cancel()
         _import.value = ImportUiState()
-        message("Importazione annullata")
+        message(tr("Importazione annullata"))
     }
 
     // ------------------------------------------------------------ Impostazioni
@@ -2259,7 +2260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { app.audioCacheProvider.clearCache() }
             refreshStorage()
-            message("Cache audio svuotata")
+            message(tr("Cache audio svuotata"))
         }
     }
 
@@ -2298,10 +2299,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun friendlyError(e: Throwable): String {
         val root = generateSequence(e) { it.cause }.toList()
         return when {
-            root.any { it is UnknownHostException } -> "nessuna connessione a Internet"
-            root.any { it is SocketTimeoutException } -> "la rete è troppo lenta, riprova"
+            root.any { it is UnknownHostException } -> tr("nessuna connessione a Internet")
+            root.any { it is SocketTimeoutException } -> tr("la rete è troppo lenta, riprova")
             root.any { it is InnerTubeBotCheckException } ->
-                "YouTube ha chiesto una verifica (troppe richieste): riprova più tardi"
+                tr("YouTube ha chiesto una verifica (troppe richieste): riprova più tardi")
             else -> e.message ?: e.javaClass.simpleName
         }
     }

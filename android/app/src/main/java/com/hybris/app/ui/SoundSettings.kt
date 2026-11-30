@@ -49,6 +49,7 @@ import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.OnAccent
 import com.hybris.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
+import com.hybris.app.i18n.tr
 
 /** Impostazioni > Suono: normalizzazione, equalizzatore a 10 bande e crossfade (come su Windows). */
 @Composable
@@ -56,14 +57,14 @@ internal fun SoundPage(viewModel: MainViewModel) {
     val s by viewModel.settings.collectAsStateWithLifecycle()
 
     SwitchRow(
-        "Normalizzazione del volume",
-        "Porta i brani allo stesso volume percepito, con i dati di volume di YouTube: niente salti tra un brano forte e uno piano.",
+        tr("Normalizzazione del volume"),
+        tr("Porta i brani allo stesso volume percepito, con i dati di volume di YouTube: niente salti tra un brano forte e uno piano."),
         s.normalize, viewModel::setNormalize
     )
     Gap()
     SwitchRow(
-        "Equalizzatore",
-        "10 bande, da -12 a +12 dB. Le bande alzate abbassano un po' il volume generale, così il suono non distorce.",
+        tr("Equalizzatore"),
+        tr("10 bande, da -12 a +12 dB. Le bande alzate abbassano un po' il volume generale, così il suono non distorce."),
         s.eqOn, viewModel::setEqOn
     )
     Spacer(Modifier.height(10.dp))
@@ -73,22 +74,22 @@ internal fun SoundPage(viewModel: MainViewModel) {
             // Un preset accende l'equalizzatore (Piatto lo lascia com'è).
             Chip(p.name, preset == i) { viewModel.setEqGains(p.gains, on = if (i == 0) null else true) }
         }
-        if (preset == null) Chip("Personalizzato", true) {}
+        if (preset == null) Chip(tr("Personalizzato"), true) {}
     }
     Spacer(Modifier.height(12.dp))
     EqBands(s.eqGains, s.eqOn) { band, db ->
         viewModel.setEqGains(s.eqGains.toMutableList().also { it[band] = db }, on = true)
     }
     Gap()
-    Text("Crossfade", color = Color.White, fontWeight = FontWeight.Bold)
+    Text(tr("Crossfade"), color = Color.White, fontWeight = FontWeight.Bold)
     Text(
-        "Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu.",
+        tr("Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu."),
         color = TextSecondary, fontSize = 13.sp
     )
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AudioFx.CROSSFADE_STEPS.forEach { sec ->
-            Chip(if (sec == 0) "Spento" else "$sec s", s.crossfadeS == sec) { viewModel.setCrossfade(sec) }
+            Chip(if (sec == 0) tr("Spento") else "$sec s", s.crossfadeS == sec) { viewModel.setCrossfade(sec) }
         }
     }
 }
@@ -138,7 +139,7 @@ private fun EqBands(gains: List<Float>, enabled: Boolean, onSet: (Int, Float) ->
         AudioFx.BANDS.forEachIndexed { i, f ->
             val saved = gains.getOrElse(i) { 0f }
             var drag by remember(saved) { mutableFloatStateOf(saved) }
-            val label = if (f >= 1000f) "${(f / 1000).let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }}k" else f.toInt().toString()
+            val label = if (f >= 1000f) tr("{0}k", (f / 1000).let { if (it % 1f == 0f) it.toInt().toString() else it.toString() }) else f.toInt().toString()
             val dbText = if (drag == 0f) "0" else (if (drag > 0) "+" else "") + (if (drag % 1f == 0f) drag.toInt().toString() else drag.toString())
             Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(dbText, color = TextSecondary, fontSize = 11.sp)
@@ -148,7 +149,7 @@ private fun EqBands(gains: List<Float>, enabled: Boolean, onSet: (Int, Float) ->
                         .width(36.dp)
                         .height(trackH)
                         .semantics {
-                            contentDescription = "Banda $label Hz"
+                            contentDescription = tr("Banda {0} Hz", label)
                             stateDescription = "$dbText dB"
                         }
                         .pointerInput(i, saved) {

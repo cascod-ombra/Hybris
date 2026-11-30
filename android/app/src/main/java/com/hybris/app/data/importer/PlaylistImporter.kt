@@ -24,6 +24,7 @@ import java.io.IOException
 import java.text.Normalizer
 import kotlin.math.abs
 import kotlin.random.Random
+import com.hybris.app.i18n.tr
 
 private data class SpotifyTrackSeed(
     val title: String,
@@ -88,9 +89,9 @@ class PlaylistImporter(
         url: String,
         onProgress: (PlaylistImportProgress) -> Unit
     ): Result<PlaylistImportResult> = runCatchingNonCancel {
-        onProgress(PlaylistImportProgress("YouTube", "Lettura playlist…", 0, 0, 0, ""))
+        onProgress(PlaylistImportProgress("YouTube", tr("Lettura playlist…"), 0, 0, 0, ""))
         val extracted = youtubeExtractor.extractYouTubePlaylist(url, maxTracks = Int.MAX_VALUE) { name, count ->
-            onProgress(PlaylistImportProgress("YouTube", name, count, 0, count, "Pagine lette: $count brani"))
+            onProgress(PlaylistImportProgress("YouTube", name, count, 0, count, tr("Pagine lette: {0} brani", count)))
         }.getOrThrow()
 
         val playlistId = dao.createPlaylistWithTracks(
@@ -101,7 +102,7 @@ class PlaylistImporter(
         onProgress(
             PlaylistImportProgress(
                 "YouTube", extracted.title, extracted.tracks.size, extracted.tracks.size,
-                extracted.tracks.size, "Completato"
+                extracted.tracks.size, tr("Completato")
             )
         )
         PlaylistImportResult(playlistId, extracted.title, extracted.tracks.size, extracted.skipped.sumOf { it.count }, extracted.skipped)
@@ -115,13 +116,13 @@ class PlaylistImporter(
     ): Result<PlaylistImportResult> = runCatchingNonCancel {
         val playlistId = spotifyPlaylistId(url)
             ?: throw IllegalArgumentException("ID playlist Spotify non valido")
-        onProgress(PlaylistImportProgress("Spotify", "Lettura playlist…", 0, 0, 0, ""))
+        onProgress(PlaylistImportProgress("Spotify", tr("Lettura playlist…"), 0, 0, 0, ""))
 
         val embed = fetchSpotifyEmbed(playlistId)
         if (embed.tracks.isEmpty()) throw IOException("La playlist Spotify è vuota o non pubblica")
         val parsed = try {
             fetchSpotifyAllTracks(playlistId, embed) { done, total ->
-                onProgress(PlaylistImportProgress("Spotify", embed.name, 0, total, 0, "Lettura brani: $done di $total"))
+                onProgress(PlaylistImportProgress("Spotify", embed.name, 0, total, 0, tr("Lettura brani: {0} di {1}", done, total)))
             }
         } catch (e: CancellationException) {
             throw e
@@ -129,7 +130,7 @@ class PlaylistImporter(
             // Il servizio completo non risponde: si importano almeno i brani della pagina embed.
             com.hybris.app.player.PlaybackDiagnostics.error("Elenco completo Spotify non letto", e)
             if (embed.tracks.size >= SPOTIFY_PAGE) {
-                embed.copy(dropped = listOf(SkippedImport("Brani dopo il ${SPOTIFY_PAGE}°", "elenco completo Spotify non letto: riprova più tardi", count = 0)))
+                embed.copy(dropped = listOf(SkippedImport(tr("Brani dopo il {0}°", SPOTIFY_PAGE), tr("elenco completo Spotify non letto: riprova più tardi"), count = 0)))
             } else embed
         }
 
@@ -151,10 +152,10 @@ class PlaylistImporter(
             val label = "${seed.displayArtist} – ${seed.title}"
             val sameVideo = match?.let { labelById[it.id] }
             when {
-                match == null -> skipped += SkippedImport(label, "non trovato su YouTube")
+                match == null -> skipped += SkippedImport(label, tr("non trovato su YouTube"))
                 sameVideo != null -> skipped += SkippedImport(
                     label,
-                    if (sameVideo == label) "doppione nella playlist" else "abbinato allo stesso video di «$sameVideo»"
+                    if (sameVideo == label) tr("doppione nella playlist") else tr("abbinato allo stesso video di «{0}»", sameVideo)
                 )
                 else -> {
                     labelById[match.id] = label
@@ -176,7 +177,7 @@ class PlaylistImporter(
         )
         onProgress(
             PlaylistImportProgress(
-                "Spotify", parsed.name, parsed.tracks.size, parsed.tracks.size, matched.size, "Completato"
+                "Spotify", parsed.name, parsed.tracks.size, parsed.tracks.size, matched.size, tr("Completato")
             )
         )
         PlaylistImportResult(newId, parsed.name, matched.size, skipped.sumOf { it.count }, skipped)
@@ -238,7 +239,7 @@ class PlaylistImporter(
             }
         }.awaitAll().toMap()
         val unread = trackUris.filter { known[it] == null && fetched[it] == null }
-            .map { SkippedImport("Brano Spotify ${it.substringAfterLast(':')}", "dati del brano non letti da Spotify") }
+            .map { SkippedImport(tr("Brano Spotify {0}", it.substringAfterLast(':')), tr("dati del brano non letti da Spotify")) }
         embed.copy(tracks = trackUris.mapNotNull { known[it] ?: fetched[it] }, dropped = notTracks + unread)
     }
 
@@ -251,12 +252,12 @@ class PlaylistImporter(
             val artist = parts.getOrNull(0).orEmpty()
             val title = parts.getOrNull(2).orEmpty()
             SkippedImport(
-                listOf(artist, title).filter { it.isNotEmpty() }.joinToString(" – ").ifEmpty { "File locale" },
-                "file locale di Spotify"
+                listOf(artist, title).filter { it.isNotEmpty() }.joinToString(" – ").ifEmpty { tr("File locale") },
+                tr("file locale di Spotify")
             )
         }
-        uri.startsWith("spotify:episode:") -> SkippedImport("Episodio ${uri.substringAfterLast(':')}", "episodio di podcast")
-        else -> SkippedImport(uri, "voce non supportata")
+        uri.startsWith("spotify:episode:") -> SkippedImport(tr("Episodio {0}", uri.substringAfterLast(':')), tr("episodio di podcast"))
+        else -> SkippedImport(uri, tr("voce non supportata"))
     }
 
     private fun fetchSpotifyTrack(uri: String, token: String): SpotifyTrackSeed? {
@@ -305,7 +306,7 @@ class PlaylistImporter(
             ?: throw IOException("Formato della pagina Spotify cambiato: elenco brani assente")
 
         val name = entity.optString("name").ifBlank { entity.optString("title") }
-            .ifBlank { "Playlist Spotify" }
+            .ifBlank { tr("Playlist Spotify") }
         val token = root.optJSONObject("props")?.optJSONObject("pageProps")?.optJSONObject("state")
             ?.optJSONObject("settings")?.optJSONObject("session")?.optString("accessToken")
             ?.takeIf { it.isNotBlank() }
@@ -433,10 +434,7 @@ class PlaylistImporter(
         )
 
         private const val SPOTIFY_PAGE = 100
-        const val SPOTIFY_NOT_PUBLIC =
-            "Spotify non mostra questa playlist senza il tuo account: è privata o creata " +
-                "solo per te. In Spotify aprila, tocca ⋯ e scegli \"Rendi pubblica\" (o copiala " +
-                "in una tua playlist pubblica), poi riprova."
+        val SPOTIFY_NOT_PUBLIC: String get() = tr("Spotify non mostra questa playlist senza il tuo account: è privata o creata solo per te. In Spotify aprila, tocca ⋯ e scegli \"Rendi pubblica\" (o copiala in una tua playlist pubblica), poi riprova.")
         private const val BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
         /** Id base62 di Spotify ("6naxalm…") → gid esadecimale di 32 cifre usato dai metadati. */
@@ -445,7 +443,7 @@ class PlaylistImporter(
             val radix = java.math.BigInteger.valueOf(62)
             for (c in base62) {
                 val digit = BASE62.indexOf(c)
-                require(digit >= 0) { "Id Spotify non valido" }
+                require(digit >= 0) { tr("Id Spotify non valido") }
                 n = n.multiply(radix).add(java.math.BigInteger.valueOf(digit.toLong()))
             }
             return n.toString(16).padStart(32, '0')

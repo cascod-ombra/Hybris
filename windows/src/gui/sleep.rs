@@ -2,6 +2,7 @@
 //! I tempi si misurano con l'orologio monotono (Instant), che non salta se cambia l'ora.
 
 use std::time::{Duration, Instant};
+use crate::i18n::tr;
 
 /// Durate offerte nel player, in minuti.
 pub const PRESETS: [u64; 6] = [5, 15, 30, 45, 60, 90];
@@ -43,7 +44,7 @@ impl Sleep {
         match self {
             Sleep::Off => String::new(),
             Sleep::At(end) => countdown(end.saturating_duration_since(now).as_millis() as u64),
-            Sleep::EndOfTrack(_) => "Fine brano".into(),
+            Sleep::EndOfTrack(_) => tr("Fine brano").into(),
         }
     }
 }
@@ -51,11 +52,11 @@ impl Sleep {
 /// "5 minuti", "1 ora", "1 ora e 30 minuti", "2 ore".
 pub fn preset_label(minutes: u64) -> String {
     let (h, m) = (minutes / 60, minutes % 60);
-    let hours = if h == 1 { "1 ora".to_string() } else { format!("{h} ore") };
+    let hours = if h == 1 { tr("1 ora").to_string() } else { tf!("{h} ore"; h = h) };
     match (h, m) {
-        (0, _) => format!("{m} minuti"),
+        (0, _) => tf!("{m} minuti"; m = m),
         (_, 0) => hours,
-        _ => format!("{hours} e {m} minuti"),
+        _ => tf!("{hours} e {m} minuti"; hours = hours, m = m),
     }
 }
 

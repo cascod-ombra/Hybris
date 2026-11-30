@@ -15,6 +15,7 @@ use super::pages::{Act, Built, Target};
 use super::BlockKind as K;
 use super::{spawn, App};
 use crate::timeutil::now_ms;
+use crate::i18n::tr;
 
 pub struct Category {
     pub key: &'static str,
@@ -202,14 +203,14 @@ impl App {
         let cards = CATEGORIES
             .iter()
             .map(|c| C {
-                title: c.title.into(),
+                title: tr(c.title).into(),
                 cover: self.browse.get(c.playlists[0].0).map(|u| duo_url(c.color, u)).unwrap_or_default(),
                 color: Some(rgb_of(c.color)),
                 ..Default::default()
             })
             .collect();
-        let acts = CATEGORIES.iter().map(|c| Act::Open(Target::Category { key: c.key.into(), title: c.title.into() })).collect();
-        out.push(B { kind: K::Tiles, title: "Sfoglia tutto".into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
+        let acts = CATEGORIES.iter().map(|c| Act::Open(Target::Category { key: c.key.into(), title: tr(c.title).into() })).collect();
+        out.push(B { kind: K::Tiles, title: tr("Sfoglia tutto").into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
     }
 
     /// Una volta per sessione, con Cerca aperta: le copertine dei riquadri mancanti o vecchie,
@@ -274,11 +275,11 @@ impl App {
         let mut out = Built::new();
         let Some(c) = category(key) else { return out };
         out.halo = Some(rgb_of(c.color));
-        out.push(B { kind: K::Hero, title: title.into(), subtitle: "Playlist".into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Hero, title: title.into(), subtitle: tr("Playlist").into(), ..Default::default() }, Act::None);
         let before = out.blocks.len();
         self.category_mix(c, &mut out);
         if out.blocks.len() > before {
-            out.section("Playlist");
+            out.section(tr("Playlist"));
         }
         let cards = c
             .playlists
@@ -287,7 +288,7 @@ impl App {
                 let page = self.yt_lists.get(*id);
                 C {
                     title: (*name).into(),
-                    subtitle: page.map(|p| format!("YouTube Music · {} brani", p.tracks.len())).unwrap_or_else(|| "YouTube Music".into()),
+                    subtitle: page.map(|p| tf!("YouTube Music · {} brani", p.tracks.len())).unwrap_or_else(|| "YouTube Music".into()),
                     cover: page.map(|p| p.thumb.clone()).unwrap_or_default(),
                     ..Default::default()
                 }

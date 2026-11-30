@@ -8,6 +8,7 @@ import androidx.room.Transaction
 import com.hybris.app.data.local.PlaylistEntity
 import com.hybris.app.data.local.PlaylistTrackCrossRef
 import com.hybris.app.data.local.TrackEntity
+import com.hybris.app.i18n.tr
 
 /** Letture e scritture della libreria per Connect (solo playlist, preferiti e dati dei brani). */
 @Dao
@@ -134,7 +135,7 @@ object ConnectLibraryLogic {
             val room = minOf(ConnectProtocol.MAX_IDS_PER_PLAYLIST, ConnectProtocol.MAX_IDS_TOTAL - total)
             val ids = p.ids.filter { ConnectProtocol.isSyncId(it, v) }.distinct().take(room)
             total += ids.size
-            val name = ConnectProtocol.clean(p.name.trim(), 200).ifBlank { "Playlist" }
+            val name = ConnectProtocol.clean(p.name.trim(), 200).ifBlank { tr("Playlist") }
             playlists += SPlaylist(
                 uid = p.uid,
                 name = name,
