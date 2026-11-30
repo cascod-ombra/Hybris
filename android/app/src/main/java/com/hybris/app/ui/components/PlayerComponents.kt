@@ -136,6 +136,9 @@ fun formatTime(ms: Long): String {
 /** Tag di ogni brano, forniti dalla schermata principale: TrackRow li mostra ovunque. */
 val LocalTrackTags = androidx.compose.runtime.staticCompositionLocalOf<Map<String, Set<String>>> { emptyMap() }
 
+/** Id dei file personali presenti su questo telefono: gli altri file personali si vedono grigi. */
+val LocalPersonalHere = androidx.compose.runtime.staticCompositionLocalOf<Set<String>> { emptySet() }
+
 data class TrackActions(
     val onToggleFavorite: (Track) -> Unit,
     val onDownload: (Track) -> Unit,
@@ -170,6 +173,9 @@ fun TrackRow(
     var menuOpen by remember { mutableStateOf(false) }
     val plain = selected == null && onRemove == null
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    // File personale che c'è solo sull'altro dispositivo: in elenco ma grigio.
+    val elsewhere = com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id) && track.id !in LocalPersonalHere.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     SwipeToQueue(
         // A destra: in coda. A sinistra: subito dopo. Niente gesti in modalità selezione.
         onSwipeRight = actions.onAddToQueue?.takeIf { plain }?.let { add -> { add(track) } },
@@ -181,7 +187,14 @@ fun TrackRow(
             .background(com.hybris.app.ui.theme.AppBackground)
             // Tenendo premuto si apre lo stesso menu dei tre puntini (non in modalità selezione).
             .combinedClickable(
-                onClick = onClick,
+                onClick = if (elsewhere && plain) {
+                    {
+                        android.widget.Toast.makeText(
+                            context, "Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\"",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                    }
+                } else onClick,
                 onLongClick = if (plain) {
                     {
                         haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
@@ -190,7 +203,8 @@ fun TrackRow(
                 } else null,
                 onLongClickLabel = if (plain) "Altre azioni" else null
             )
-            .padding(start = if (onRemove != null) 4.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
+            .padding(start = if (onRemove != null) 4.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
+            .graphicsLayer { alpha = if (elsewhere) 0.4f else 1f },
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onRemove != null) {
@@ -234,7 +248,8 @@ fun TrackRow(
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    subtitle ?: if (track.durationSec > 0) "${track.artist} • ${formatTime(track.durationSec * 1000)}" else track.artist,
+                    if (elsewhere) "Solo sull'altro dispositivo • ${track.artist}"
+                    else subtitle ?: if (track.durationSec > 0) "${track.artist} • ${formatTime(track.durationSec * 1000)}" else track.artist,
                     color = TextSecondary,
                     fontSize = 13.sp,
                     maxLines = 1,

@@ -224,6 +224,7 @@ class MusicPlaybackService : MediaSessionService() {
             val resolved = mediaItems.map { item ->
                 val uri = item.localConfiguration?.uri
                     ?: item.requestMetadata.mediaUri
+                    ?: (application as MusicApp).personalFiles.uriFor(item.mediaId)
                     ?: AudioCacheProvider.buildUri(item.mediaId, AudioQuality.HIGH)
                 item.buildUpon().setUri(uri).build()
             }.toMutableList()
@@ -566,6 +567,17 @@ class MusicPlaybackService : MediaSessionService() {
         PlaybackDiagnostics.error(
             "ERRORE ${error.errorCodeName} su $mediaId pos=${player.currentPosition} online=$online", error
         )
+
+        // File personale spostato o cancellato: niente rete da riprovare, si passa al successivo.
+        if (mediaId != null && com.hybris.app.data.personal.PersonalFiles.isPersonal(mediaId)) {
+            PlaybackEventBus.emit("\"$title\" non si apre più: il file è stato spostato o cancellato.")
+            if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                player.prepare()
+                player.play()
+            }
+            return
+        }
 
         // Download eliminato mentre il brano era in coda: si passa allo streaming, stessa posizione.
         val current = player.currentMediaItem

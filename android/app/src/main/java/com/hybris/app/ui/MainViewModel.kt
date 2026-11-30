@@ -19,6 +19,7 @@ import com.hybris.app.data.extractor.SongLookRule
 import com.hybris.app.data.local.PlaylistEntity
 import com.hybris.app.data.local.PlaylistSummary
 import com.hybris.app.data.local.TrackEntity
+import com.hybris.app.data.personal.toTrack
 import com.hybris.app.data.local.toEntity
 import com.hybris.app.data.prefs.UserSettings
 import com.hybris.app.data.ytmusic.AlbumItem
@@ -184,6 +185,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val favorites: StateFlow<List<Track>> = dao.observeFavorites()
         .map { list -> list.map(TrackEntity::toDomain) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    // ------------------------------------------------------------ I tuoi file
+
+    val personalIndex: StateFlow<com.hybris.app.data.personal.PersonalFiles.Index> get() = app.personalFiles.index
+    val personalScanning: StateFlow<Boolean> get() = app.personalFiles.scanning
+
+    /** Id dei file personali presenti su questo telefono (gli altri si vedono grigi). */
+    val personalHere: StateFlow<Set<String>> = app.personalFiles.index
+        .map { idx -> idx.entries.mapTo(HashSet()) { it.id } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    /** I tuoi file, in ordine di artista e titolo, con il cuore aggiornato. */
+    val personalTracks: StateFlow<List<Track>> = combine(app.personalFiles.index, trackStates) { idx, states ->
+        idx.entries
+            .sortedWith(
+                compareBy<com.hybris.app.data.personal.PersonalFiles.Entry, String>(String.CASE_INSENSITIVE_ORDER) { it.artist }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+            )
+            .map { e -> (states[e.id] ?: e.toTrack()).toDomain() }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun addPersonalFolder(tree: android.net.Uri) = personalJob("Cartella aggiunta") { app.personalFiles.addFolder(tree) }
+
+    fun addPersonalFiles(files: List<android.net.Uri>) =
+        personalJob(if (files.size == 1) "File aggiunto" else "${files.size} file aggiunti") { app.personalFiles.addFiles(files) }
+
+    fun removePersonalSource(source: com.hybris.app.data.personal.PersonalFiles.Source) =
+        personalJob("\"${source.name}\" tolta dai tuoi file") { app.personalFiles.remove(source) }
+
+    fun rescanPersonal() = personalJob(null) { app.personalFiles.rescan() }
+
+    private fun personalJob(done: String?, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            runCatching { block() }
+                .onSuccess { if (done != null) message(done) }
+                .onFailure { message("I tuoi file: ${it.message ?: "errore di lettura"}") }
+        }
+    }
 
     val recent: StateFlow<List<Track>> = dao.observeRecent()
         .map { list -> list.map(TrackEntity::toDomain) }
@@ -432,6 +471,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             message("Player non ancora pronto, riprova tra un attimo")
             return
         }
+        // File personali che su questo telefono non ci sono: restano fuori dalla coda, che parte
+        // dal brano scelto o dal primo suonabile dopo di lui.
+        val playable = tracks.filter(::isPlayableHere)
+        if (playable.isEmpty()) {
+            message("Questi file sono solo sull'altro dispositivo")
+            return
+        }
+        val firstHere = tracks.drop(startIndex.coerceAtLeast(0)).firstOrNull(::isPlayableHere)
+        val startIndex = firstHere?.let { f -> playable.indexOfFirst { it.id == f.id } }?.coerceAtLeast(0) ?: 0
+        val tracks = playable
         viewModelScope.launch {
             val start = if (shuffle) Random.nextInt(tracks.size) else startIndex.coerceIn(0, tracks.lastIndex)
             startQueue(c, tracks, start, sourceLabel, shuffle, filtered)
@@ -627,8 +676,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun addAllToQueue(tracks: List<Track>) = enqueue(tracks, next = false)
 
-    private fun enqueue(tracks: List<Track>, next: Boolean) {
-        if (tracks.isEmpty()) return
+    /** Un file personale si suona solo se è anche su questo telefono; gli altri brani sempre. */
+    private fun isPlayableHere(track: Track): Boolean =
+        !com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id) || app.personalFiles.isAvailable(track.id)
+
+    private fun enqueue(all: List<Track>, next: Boolean) {
+        // Sul PC (Connect) decide il PC; qui restano fuori i file che il telefono non ha.
+        val tracks = if (routed.value) all else all.filter(::isPlayableHere)
+        if (tracks.isEmpty()) {
+            if (all.isNotEmpty()) message("Questo file è solo sull'altro dispositivo")
+            return
+        }
         if (routed.value) {
             tracks.forEach { knownTracks[it.id] = it }
             app.connect.add(tracks.map(::wTrack), next)
@@ -794,7 +852,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadTracks(tracks: List<Track>) {
         val offline = trackStates.value
         val todo = tracks.distinctBy { it.id }.filter { t ->
-            !t.isOffline && offline[t.id]?.localFilePath.isNullOrBlank() && t.id !in _downloading.value
+            !com.hybris.app.data.personal.PersonalFiles.isPersonal(t.id) && !t.isOffline && offline[t.id]?.localFilePath.isNullOrBlank() && t.id !in _downloading.value
         }
         if (todo.isEmpty()) {
             message("Sono già tutti offline")
@@ -975,7 +1033,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Pulsante dello shuffle intelligente nelle playlist: se sta già suonando questa lista in
      * shuffle intelligente lo spegne (come nel player), altrimenti la avvia così.
      */
-    fun playSmartShuffle(tracks: List<Track>, sourceLabel: String, filtered: Boolean = false) {
+    fun playSmartShuffle(all: List<Track>, sourceLabel: String, filtered: Boolean = false) {
+        val tracks = all.filter(::isPlayableHere)
         if (tracks.isEmpty()) return
         val c = controller ?: run {
             message("Player non ancora pronto, riprova tra un attimo")
@@ -1162,7 +1221,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         noRecommendations: Boolean = false
     ): MediaItem {
         val localFile = localFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
-        val uri = localFile?.let { Uri.fromFile(it) } ?: AudioCacheProvider.buildUri(id, quality)
+        val uri = app.personalFiles.uriFor(id)
+            ?: localFile?.let { Uri.fromFile(it) }
+            ?: AudioCacheProvider.buildUri(id, quality)
         val extras = Bundle().apply {
             putString(EXTRA_SOURCE, sourceLabel)
             putLong(EXTRA_DURATION, durationSec)
@@ -1197,6 +1258,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun downloadTrack(track: Track) {
+        if (com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id)) return message("È già un file sul telefono")
         if (track.isOffline || track.id in _downloading.value) return
         _downloading.update { it + track.id }
         viewModelScope.launch {
@@ -1466,7 +1528,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * solo quelli senza durata, al massimo [DURATION_FIX_MAX] (correzione delle durate a 0:00).
      */
     fun fetchTrackMeta(tracks: List<Track>, all: Boolean) {
-        val todo = if (all) tracks else tracks.filter { it.durationSec <= 0 }.take(DURATION_FIX_MAX)
+        // I file personali hanno già titolo, artista e durata dai loro tag: niente YouTube.
+        val online = tracks.filterNot { com.hybris.app.data.personal.PersonalFiles.isPersonal(it.id) }
+        val todo = if (all) online else online.filter { it.durationSec <= 0 }.take(DURATION_FIX_MAX)
         if (todo.isEmpty() || metaJob?.isActive == true) return
         metaJob = viewModelScope.launch {
             try {
