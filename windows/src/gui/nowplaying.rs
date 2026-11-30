@@ -9,7 +9,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::model::{self, CoverEntry, B};
 use super::pages::{track_block, Act, Origin, TrackAct};
-use super::{friendly, mmss, spawn, with_app, App, AppWindow, BlockKind as K, LyricLine, NowPlaying};
+use super::{friendly, mmss, spawn, with_app, App, AppWindow, BlockKind as K, LyricLine, ListNow, NowPlaying};
 use crate::audio::{Cmd, PlayState, QueueView, Repeat, ShuffleMode};
 use crate::covers;
 use crate::diag;
@@ -34,6 +34,10 @@ pub struct NowState {
     pub source: String,
     pub smart: bool,
     pub smart_busy: bool,
+    /// Stato già mostrato dai pulsanti delle liste (Pausa, Casuale acceso): si ridisegna la
+    /// pagina solo quando cambia.
+    pub list_playing: bool,
+    pub list_shuffle: ShuffleMode,
     /// Lo shuffle intelligente da avviare appena la nuova coda (con questa provenienza) è pronta.
     pub pending_smart: Option<String>,
     /// "{client} · {codec} {kbps} kbps · {kHz} kHz" dell'ultimo brano caricato.
@@ -107,6 +111,8 @@ impl NowState {
             started: Instant::now(),
             lyrics: LyricsView::default(),
             sleep: Default::default(),
+            list_playing: false,
+            list_shuffle: ShuffleMode::Off,
         }
     }
 
@@ -185,6 +191,7 @@ impl App {
         let np = self.np();
         np.set_playing(s.state == PlayState::Playing);
         np.set_loading(s.state == PlayState::Loading);
+        self.ui.global::<ListNow>().set_playing(matches!(s.state, PlayState::Playing | PlayState::Loading));
         // Durata non ancora letta dal flusso (copia su disco senza intestazione, primo istante):
         // quella del brano, come Android. Senza nessuna delle due la barra resta vuota, non piena.
         let known = if s.duration_ms > 0 { s.duration_ms } else { self.now.queue.current_track().map_or(0, |t| t.duration_sec() * 1000) };
@@ -196,6 +203,14 @@ impl App {
             let id = self.now.current_id.as_str();
             np.set_offline(!id.is_empty() && crate::store::is_offline(id));
             np.set_downloading(!id.is_empty() && crate::store::is_downloading(id));
+        }
+        // Anche mentre carica: il pulsante della lista diventa subito Pausa, come su Android.
+        let playing = matches!(s.state, PlayState::Playing | PlayState::Loading);
+        if playing != self.now.list_playing {
+            self.now.list_playing = playing;
+            if !self.stack.is_empty() {
+                self.render();
+            }
         }
         if matches!(s.state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !s.codec.is_empty() {
             self.now.last_source = tf!("{} · {} {} kbps · {} kHz", s.client, s.codec, s.kbps, s.rate as f32 / 1000.0);
@@ -278,6 +293,10 @@ impl App {
             ShuffleMode::On => 1,
             ShuffleMode::Smart => 2,
         });
+        let ln = self.ui.global::<ListNow>();
+        ln.set_has_current(cur.is_some());
+        ln.set_source(qv.source.as_str().into());
+        ln.set_shuffle(np.get_shuffle());
         np.set_repeat(match qv.repeat {
             Repeat::Off => 0,
             Repeat::All => 1,
@@ -285,6 +304,12 @@ impl App {
         });
         self.now.smart = qv.shuffle == ShuffleMode::Smart;
         self.now.source = qv.source.clone();
+        if qv.shuffle != self.now.list_shuffle {
+            self.now.list_shuffle = qv.shuffle;
+            if !self.stack.is_empty() {
+                self.render();
+            }
+        }
         let id = cur.as_ref().map(|t| t.id.clone()).unwrap_or_default();
         let changed = id != self.now.current_id;
         self.now.current_id = id;
@@ -466,6 +491,30 @@ impl App {
         self.now.tracker.mark(Reason::Replace, mono);
         self.now.pending_smart = Some(source.to_string());
         self.player.send(Cmd::Play { tracks: list.to_vec(), start: fastrand::usize(..list.len()), source: source.to_string(), shuffle: false, no_rec: filtered });
+    }
+
+    /// La lista `source` è quella in coda adesso (pulsanti Riproduci e Casuale delle pagine).
+    pub fn list_is_current(&self, source: &str) -> bool {
+        !source.is_empty() && self.now.queue.source == source && self.now.queue.current.is_some()
+    }
+
+    /// Riproduci di una lista: se è già in coda mette in pausa o riprende, altrimenti la avvia.
+    pub fn list_play(&mut self, list: &[Track], source: &str) {
+        if self.list_is_current(source) {
+            self.player.send(Cmd::Toggle);
+        } else {
+            self.play_tracks(list, 0, source, false, false);
+        }
+    }
+
+    /// Casuale di una lista: se è già in coda accende o spegne lo shuffle normale (senza passare
+    /// da quello intelligente), altrimenti la avvia mescolata.
+    pub fn list_shuffle(&mut self, list: &[Track], source: &str) {
+        if !self.list_is_current(source) {
+            self.play_tracks(list, 0, source, true, false);
+        } else if !self.now.smart_busy {
+            self.player.send(Cmd::Shuffle(self.now.queue.shuffle == ShuffleMode::Off));
+        }
     }
 
     /// Pulsante dello shuffle del player: spento → casuale → intelligente → spento.

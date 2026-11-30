@@ -473,7 +473,12 @@ impl App {
     }
 
     fn play_buttons(&self, out: &mut Built, list: &Rc<Vec<Track>>, source: &str, filtered: bool, smart: bool) {
-        let mut cards = vec![button(tr("Riproduci"), Ic::Play, 0), button(tr("Casuale"), Ic::Shuffle, 1)];
+        // La lista in ascolto: Riproduci diventa Pausa e Casuale si accende, come nel player.
+        let mine = self.list_is_current(source);
+        let play = if mine && self.now.list_playing { button(tr("Pausa"), Ic::Pause, 0) } else { button(tr("Riproduci"), Ic::Play, 0) };
+        let mut shuffle = button(tr("Casuale"), Ic::Shuffle, 1);
+        shuffle.selected = mine && self.now.queue.shuffle == crate::audio::ShuffleMode::On;
+        let mut cards = vec![play, shuffle];
         if smart {
             let active = self.now.smart && self.now.source == source;
             cards.push(icon_card(if active { tr("Shuffle intelligente attivo") } else { tr("Shuffle intelligente") }, Ic::Smart, active));

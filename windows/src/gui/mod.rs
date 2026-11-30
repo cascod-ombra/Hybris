@@ -734,7 +734,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -815,6 +815,19 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     app.search_for("lucio dalla");
                 }),
                 Some("libreria") => with_app(|app| app.set_tab(2)),
+                // Pulsanti di una playlist: normali, poi Pausa e Casuale accesi mentre suona, poi in pausa.
+                Some("lista") => with_app(|app| {
+                    if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
+                        app.open_target(pages::Target::Local(p.uid));
+                    }
+                }),
+                Some("lista-attiva") => with_app(|app| {
+                    if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
+                        let list = app.lib.playlist_tracks(&p.uid);
+                        app.list_shuffle(&list, &p.name);
+                    }
+                }),
+                Some("lista-pausa") => with_app(|app| app.player.send(Cmd::Toggle)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
                 Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),

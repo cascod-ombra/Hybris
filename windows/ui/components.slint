@@ -313,6 +313,8 @@ export component Pill inherits Rectangle {
     in property <string> icon;
     in property <int> style: 1;
     in property <bool> enabled: true;
+    // Acceso (es. Casuale della lista in ascolto): bordo, icona e testo nel colore d'accento.
+    in property <bool> active;
     in property <length> pill-height: 40px;
     callback clicked;
     height: root.pill-height;
@@ -321,7 +323,8 @@ export component Pill inherits Rectangle {
     opacity: root.enabled ? 1 : 0.4;
     background: root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.brighter(0.3) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.style == 1 ? 1px : 0px;
-    border-color: Theme.outline;
+    border-color: root.active ? Theme.accent : Theme.outline;
+    animate border-color { duration: 200ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -341,12 +344,14 @@ export component Pill inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 commands: root.icon;
-                fill: root.style == 0 ? Theme.on-accent : Theme.text;
+                fill: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
+                animate fill { duration: 200ms; }
             }
         }
         lbl := Text {
             text: root.text;
-            color: root.style == 0 ? Theme.on-accent : Theme.text;
+            color: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
+            animate color { duration: 200ms; }
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;

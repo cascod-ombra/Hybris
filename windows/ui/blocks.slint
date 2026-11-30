@@ -2,7 +2,7 @@
 // item di una LazyColumn su Android). `BlockView` disegna un blocco secondo il suo tipo; le azioni
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
-import { Theme, Icons, Bridge, Logo } from "theme.slint";
+import { Theme, Icons, Bridge, Logo, ListNow } from "theme.slint";
 import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
@@ -629,6 +629,7 @@ component ButtonCell inherits HorizontalLayout {
             text: root.c.title;
             icon: root.c.icon;
             style: root.c.state;
+            active: root.c.selected;
             clicked => { root.clicked(); }
         }
     }
@@ -739,6 +740,8 @@ component BrowseRow inherits Rectangle {
 
 // Intestazione della pagina artista: foto grande con sfumatura, nome, ascoltatori, Segui, play.
 component ArtistHeader inherits VerticalLayout {
+    // Questa pagina è la lista in ascolto: Pausa e Casuale acceso come nel player.
+    property <bool> mine: ListNow.has-current && ListNow.source != "" && ListNow.source == root.b.title;
     in property <Block> b;
     callback act(string, int);
     Rectangle {
@@ -794,8 +797,8 @@ component ArtistHeader inherits VerticalLayout {
             alignment: center;
             IconBtn {
                 icon: Icons.shuffle;
-                label: @tr("ui" => "Riproduzione casuale");
-                tint: Theme.text-secondary;
+                label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text-secondary;
                 clicked => { root.act("shuffle", 0); }
             }
         }
@@ -805,6 +808,7 @@ component ArtistHeader inherits VerticalLayout {
         PlayPause {
             size: 56px;
             filled: true;
+            playing: root.mine && ListNow.playing;
             clicked => { root.act("play", 0); }
         }
     }
@@ -812,6 +816,8 @@ component ArtistHeader inherits VerticalLayout {
 
 // Intestazione di album e playlist: copertina centrata, titolo, autore, dati, comandi.
 component CollectionHeader inherits VerticalLayout {
+    // Questa pagina è la lista in ascolto: Pausa e Casuale acceso come nel player.
+    property <bool> mine: ListNow.has-current && ListNow.source != "" && ListNow.source == root.b.title;
     in property <Block> b;
     callback act(string, int);
     property <length> size: root.b.value > 0 ? root.b.value * 1px : 240px;
@@ -900,8 +906,8 @@ component CollectionHeader inherits VerticalLayout {
             IconBtn {
                 icon: Icons.shuffle;
                 icon-size: 28px;
-                tint: Theme.text-secondary;
-                label: @tr("ui" => "Riproduzione casuale");
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text-secondary;
+                label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 clicked => { root.act("shuffle", 0); }
             }
         }
@@ -911,6 +917,7 @@ component CollectionHeader inherits VerticalLayout {
         PlayPause {
             size: 56px;
             filled: true;
+            playing: root.mine && ListNow.playing;
             clicked => { root.act("play", 0); }
         }
     }

@@ -18,6 +18,7 @@ pub enum Ic {
     #[default]
     None,
     Play,
+    Pause,
     Shuffle,
     Smart,
     Add,
@@ -62,6 +63,7 @@ pub fn icon(i: &Icons, ic: Ic) -> SharedString {
     match ic {
         Ic::None => SharedString::new(),
         Ic::Play => i.get_play(),
+        Ic::Pause => i.get_pause(),
         Ic::Shuffle => i.get_shuffle(),
         Ic::Smart => i.get_auto_awesome(),
         Ic::Add => i.get_add(),

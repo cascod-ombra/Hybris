@@ -371,6 +371,8 @@ impl App {
 
     fn play_act(&mut self, p: &PlayAct, kind: &str, sub: i32) {
         match (kind, sub) {
+            ("button", 0) if self.list_is_current(&p.source) => self.list_play(&p.list, &p.source),
+            ("button", 1) if self.list_is_current(&p.source) => self.list_shuffle(&p.list, &p.source),
             ("button", 0) | ("play", _) => self.play_tracks(&p.list, 0, &p.source, false, p.filtered),
             ("button", 1) | ("shuffle", _) => self.play_tracks(&p.list, 0, &p.source, true, p.filtered),
             ("button", 2) => self.play_smart(&p.list.clone(), &p.source.clone(), p.filtered),
@@ -1062,8 +1064,8 @@ impl App {
                 }
                 self.render();
             }
-            "play" => self.play_tracks(&top, 0, &name, false, false),
-            "shuffle" => self.play_tracks(&top, 0, &name, true, false),
+            "play" => self.list_play(&top, &name),
+            "shuffle" => self.list_shuffle(&top, &name),
             _ => {}
         }
     }
@@ -1137,8 +1139,8 @@ impl App {
             Page::Album { id, load: Load::Ready(p), .. } => {
                 let (id, p) = (id.clone(), p.clone());
                 match kind {
-                    "play" => self.play_tracks(&p.tracks, 0, &p.title, false, false),
-                    "shuffle" => self.play_tracks(&p.tracks, 0, &p.title, true, false),
+                    "play" => self.list_play(&p.tracks, &p.title),
+                    "shuffle" => self.list_shuffle(&p.tracks, &p.title),
                     "save" => self.save_collection(&p.title, "youtube", &album_url(&id), &p.tracks),
                     "owner" => {
                         let artist = p.artist_id.clone().map(|i| (i, p.artist.clone())).or_else(|| p.artists.first().map(|a| (a.id.clone(), a.name.clone())));
@@ -1152,8 +1154,8 @@ impl App {
             Page::YtList { id, title, load: Load::Ready(p) } => {
                 let (id, name, p) = (id.clone(), if p.title.is_empty() { title.clone() } else { p.title.clone() }, p.clone());
                 match kind {
-                    "play" => self.play_tracks(&p.tracks, 0, &name, false, false),
-                    "shuffle" => self.play_tracks(&p.tracks, 0, &name, true, false),
+                    "play" => self.list_play(&p.tracks, &name),
+                    "shuffle" => self.list_shuffle(&p.tracks, &name),
                     "save" => self.save_collection(&name, "youtube", &playlist_url(&id), &p.tracks),
                     _ => {}
                 }

@@ -124,6 +124,15 @@ export global Icons {
 
 // Ponte verso Rust: azioni dalle liste a blocchi e copertine da caricare.
 // `list`: "page", "fixed", "dialog", "queue"; `block`: indice nella lista; `sub`: elemento interno.
+// Copia minima di NowPlaying per i blocchi (blocks.slint non può importare player.slint:
+// player.slint importa già blocks.slint). La imposta Rust insieme a NowPlaying.
+export global ListNow {
+    in-out property <bool> has-current;
+    in-out property <string> source;
+    in-out property <bool> playing;
+    in-out property <int> shuffle;
+}
+
 export global Bridge {
     callback act(string, string, int, int);
     callback menu(string, string, int, int, length, length);
