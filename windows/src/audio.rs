@@ -1791,13 +1791,15 @@ pub fn tap_enable() {
     TAP_ON.store(true, Ordering::Relaxed);
 }
 
-/// Potenza media del mix dall'ultima lettura (somma delle sessioni, che sono indipendenti).
-pub fn tap_take() -> Option<f64> {
-    let v = std::mem::take(&mut *TAP.lock().unwrap());
+/// Potenza media dall'ultima lettura, per sessione in ordine di nascita (la somma è il mix:
+/// le sessioni sono indipendenti).
+pub fn tap_take() -> Option<Vec<f64>> {
+    let mut v = std::mem::take(&mut *TAP.lock().unwrap());
     if v.is_empty() {
         return None;
     }
-    Some(v.iter().filter(|t| t.2 > 0).map(|t| t.1 / t.2 as f64).sum())
+    v.sort_by_key(|t| t.0);
+    Some(v.iter().filter(|t| t.2 > 0).map(|t| t.1 / t.2 as f64).collect())
 }
 
 /// Uscita delle prove (HYBRIS_TEST_DEVICE), anche per la misura in loopback della riga di comando.

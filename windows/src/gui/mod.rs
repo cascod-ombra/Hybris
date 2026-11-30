@@ -718,8 +718,13 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
+    // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
+    let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
+        Ok(only) => steps.into_iter().filter(|s| s.0 == "home" || s.0 == "fine" || only.split(',').any(|o| o.trim() == s.0)).collect(),
+        Err(_) => steps,
+    };
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
         ui.window().set_size(slint::LogicalSize::new(1280.0, 860.0));
@@ -770,6 +775,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("libreria") => with_app(|app| app.set_tab(2)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
+                Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),
                 Some("onedrive") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Cloud))),
                 Some("onedrive-codice") => with_app(|app| app.open_dialog(actions::Dialog::CloudCode { busy: false })),
                 // Codice inventato confermato davvero: la risposta di Lemon Squeezy torna nella finestra.
@@ -811,6 +817,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     ui.invoke_queue_opened(true);
                 }
                 Some("coda-giu") => ui.set_queue_y(-1500.0),
+                Some("suono-giu") => ui.set_page_y(-500.0),
                 _ => {}
             }
             go(weak, dir, steps, i + 1);

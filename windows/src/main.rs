@@ -358,10 +358,10 @@ fn main() {
             cli_queue(http, repo, secs, &mode, ids);
         }
         Some("queue") => {
-            // Prova della coda: hybris queue <secondi> [seekend|stress|nexts|prev|quality|add] <id>...
+            // Prova della coda: hybris queue <secondi> [seekend|stress|nexts|prev|quality|add|crossfade|norm|raw] <id>...
             let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(60);
             let mut rest: Vec<String> = args.iter().skip(2).cloned().collect();
-            let mode = if rest.first().is_some_and(|m| ["seekend", "stress", "nexts", "prev", "quality", "add", "crossfade", "norm"].contains(&m.as_str())) {
+            let mode = if rest.first().is_some_and(|m| ["seekend", "stress", "nexts", "prev", "quality", "add", "crossfade", "norm", "raw"].contains(&m.as_str())) {
                 rest.remove(0)
             } else {
                 String::new()
@@ -401,9 +401,12 @@ fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &s
     let tracks: Vec<queue::Track> = ids.iter().map(|id| queue::Track { id: id.clone(), title: id.clone(), ..Default::default() }).collect();
     player.send(Cmd::Volume(0.3));
     // Crossfade e normalizzazione: si misura quello che Hybris consegna a Windows (HYBRIS_TEST_TAP).
-    let meter = mode == "crossfade" || mode == "norm";
+    let meter = mode == "crossfade" || mode == "norm" || mode == "raw";
     if meter {
         audio::tap_enable();
+    }
+    if mode == "raw" {
+        player.send(Cmd::Fx(dsp::FxSettings { normalize: false, ..Default::default() }));
     }
     if mode == "crossfade" {
         player.send(Cmd::Fx(dsp::FxSettings { normalize: false, ..Default::default() }));
@@ -446,8 +449,12 @@ fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &s
         }
         last = key;
         if meter {
-            let db = audio::tap_take().filter(|p| *p > 0.0).map_or(-120.0, |p| 10.0 * p.log10());
-            println!("[{}] +{el:>6} ms uscita {db:>6.1} dBFS, {} a {} ms", epoch(), s.video_id, s.position_ms);
+            let each = audio::tap_take().unwrap_or_default();
+            let to_db = |p: f64| if p > 0.0 { 10.0 * p.log10() } else { -120.0 };
+            let db = to_db(each.iter().sum());
+            // Durante il crossfade: livello di ogni sessione (quella che sfuma, poi la nuova).
+            let parts = if each.len() > 1 { format!(" (sessioni: {})", each.iter().map(|p| format!("{:.1}", to_db(*p))).collect::<Vec<_>>().join(" / ")) } else { String::new() };
+            println!("[{}] +{el:>6} ms uscita {db:>6.1} dBFS{parts}, {} a {} ms", epoch(), s.video_id, s.position_ms);
         }
         let last_track = qv.current.is_some_and(|c| c + 1 >= qv.items.len());
         if matches!(s.state, PlayState::Error(_)) || (s.state == PlayState::Ended && last_track) {
@@ -468,7 +475,7 @@ fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &s
                 player.send(Cmd::Seek(s.duration_ms - 2_500));
                 seeked_for = s.video_id.clone();
             }
-            "crossfade" | "seekend" if s.state == PlayState::Playing && seeked_for != s.video_id && s.position_ms > 1500 && s.duration_ms > 25_000 => {
+            "crossfade" | "seekend" if s.state == PlayState::Playing && seeked_for != s.video_id && (mode != "crossfade" || seeked_for.is_empty()) && s.position_ms > 1500 && s.duration_ms > 25_000 => {
                 println!("[{}] seek a {} ms (20 s dalla fine)", epoch(), s.duration_ms - 20_000);
                 player.send(Cmd::Seek(s.duration_ms - 20_000));
                 seeked_for = s.video_id.clone();
