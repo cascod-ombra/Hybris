@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto: Hybris è un'app multimediale (libreria e riproduzione dal MediaLibraryService). -->
+<automotiveApp>
+    <uses name="media" />
+</automotiveApp>

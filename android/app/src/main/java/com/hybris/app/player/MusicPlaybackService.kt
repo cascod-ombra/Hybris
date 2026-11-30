@@ -27,8 +27,13 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
-import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionError
+import androidx.media3.session.LibraryResult
+import androidx.media3.session.MediaLibraryService
+import androidx.media3.session.MediaLibraryService.LibraryParams
+import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import com.hybris.app.widget.WidgetUpdater
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.hybris.app.HybrisActivity
@@ -43,13 +48,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @OptIn(UnstableApi::class)
-class MusicPlaybackService : MediaSessionService() {
+class MusicPlaybackService : MediaLibraryService() {
 
-    private var mediaSession: MediaSession? = null
+    private var mediaSession: MediaLibrarySession? = null
+    /** La libreria per Android Auto (stessa sessione e stesso player dell'app). */
+    private lateinit var carLibrary: CarLibrary
     private lateinit var player: ExoPlayer
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -205,9 +213,9 @@ class MusicPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        carLibrary = CarLibrary(app)
+        mediaSession = MediaLibrarySession.Builder(this, player, sessionCallback)
             .setSessionActivity(sessionActivity)
-            .setCallback(sessionCallback)
             .build()
     }
 
@@ -215,19 +223,104 @@ class MusicPlaybackService : MediaSessionService() {
      * I MediaItem inviati dal MediaController possono perdere l'URI locale nel passaggio
      * alla sessione: lo si ricostruisce da requestMetadata o dal mediaId.
      */
-    private val sessionCallback = object : MediaSession.Callback {
+    private val sessionCallback = object : MediaLibrarySession.Callback {
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: MutableList<MediaItem>
         ): ListenableFuture<MutableList<MediaItem>> {
-            val resolved = mediaItems.map { item ->
-                val uri = item.localConfiguration?.uri
-                    ?: item.requestMetadata.mediaUri
-                    ?: AudioCacheProvider.buildUri(item.mediaId, AudioQuality.HIGH)
-                item.buildUpon().setUri(uri).build()
-            }.toMutableList()
-            return Futures.immediateFuture(resolved)
+            // Brano scelto dall'auto ("item/<lista>/<id>"): si aggiunge il brano vero.
+            if (mediaItems.any { LibraryIds.parseItem(it.mediaId) != null }) {
+                return serviceScope.future {
+                    mediaItems.flatMap { item ->
+                        val parsed = LibraryIds.parseItem(item.mediaId)
+                        if (parsed == null) listOf(withStreamUri(item))
+                        else carLibrary.queueFor(item.mediaId)?.let { (items, start) -> listOf(items[start]) }.orEmpty()
+                    }.toMutableList()
+                }
+            }
+            return Futures.immediateFuture(mediaItems.map(::withStreamUri).toMutableList())
+        }
+
+        /**
+         * L'auto sceglie un brano o una lista: si mette in coda tutta la lista (dal brano
+         * toccato). Le richieste dell'app non hanno id della libreria e seguono la via di sempre.
+         */
+        override fun onSetMediaItems(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: MutableList<MediaItem>,
+            startIndex: Int,
+            startPositionMs: Long
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            // Ricerca vocale dall'auto ("metti … su Hybris"): brani della libreria che corrispondono.
+            val query = mediaItems.singleOrNull()?.requestMetadata?.searchQuery
+            if (query != null) {
+                return serviceScope.future {
+                    val (items, start) = carLibrary.searchQueue(query)
+                        ?: throw IllegalArgumentException("Nessun brano per \"$query\"")
+                    MediaSession.MediaItemsWithStartPosition(items, start, C.TIME_UNSET)
+                }
+            }
+            val single = mediaItems.singleOrNull()?.mediaId
+            if (single != null && (LibraryIds.parseItem(single) != null || LibraryIds.parseList(single) != null)) {
+                return serviceScope.future {
+                    val (items, start) = carLibrary.queueFor(single)
+                        ?: throw IllegalArgumentException("Lista vuota o inesistente: $single")
+                    MediaSession.MediaItemsWithStartPosition(items, start, C.TIME_UNSET)
+                }
+            }
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+
+        override fun onGetLibraryRoot(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            if (!CarLibrary.canBrowse(browser.packageName, packageName)) {
+                return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            return Futures.immediateFuture(LibraryResult.ofItem(carLibrary.root(), params))
+        }
+
+        override fun onGetChildren(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            parentId: String,
+            page: Int,
+            pageSize: Int,
+            params: LibraryParams?
+        ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> {
+            if (!CarLibrary.canBrowse(browser.packageName, packageName)) {
+                return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            return serviceScope.future {
+                val all = carLibrary.children(parentId)
+                    ?: return@future LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+                LibraryResult.ofItemList(LibraryIds.page(all, page, pageSize), params)
+            }
+        }
+
+        override fun onGetItem(
+            session: MediaLibrarySession,
+            browser: MediaSession.ControllerInfo,
+            mediaId: String
+        ): ListenableFuture<LibraryResult<MediaItem>> {
+            if (!CarLibrary.canBrowse(browser.packageName, packageName)) {
+                return Futures.immediateFuture(LibraryResult.ofError(SessionError.ERROR_PERMISSION_DENIED))
+            }
+            return serviceScope.future {
+                carLibrary.item(mediaId)?.let { LibraryResult.ofItem(it, null) }
+                    ?: LibraryResult.ofError(SessionError.ERROR_BAD_VALUE)
+            }
+        }
+
+        private fun withStreamUri(item: MediaItem): MediaItem {
+            val uri = item.localConfiguration?.uri
+                ?: item.requestMetadata.mediaUri
+                ?: AudioCacheProvider.buildUri(item.mediaId, AudioQuality.HIGH)
+            return item.buildUpon().setUri(uri).build()
         }
 
         /** Play da cuffie/notifica quando il servizio era stato fermato e la coda è vuota. */
@@ -709,7 +802,7 @@ class MusicPlaybackService : MediaSessionService() {
         return null
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // App chiusa dai recenti mentre è in pausa: si chiude subito (processo ancora attivo).

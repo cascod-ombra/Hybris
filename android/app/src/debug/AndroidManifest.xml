@@ -8,5 +8,9 @@
         <receiver
             android:name=".debug.FocusThief"
             android:exported="true" />
+        <!-- Solo debug: sfoglia la libreria come Android Auto (vedi AutoBrowseProbe). -->
+        <receiver
+            android:name=".debug.AutoBrowseProbe"
+            android:exported="true" />
     </application>
 </manifest>

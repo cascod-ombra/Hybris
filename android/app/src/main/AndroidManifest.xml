@@ -20,6 +20,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Hybris">
 
+        <!-- Android Auto: libreria e comandi dal servizio di riproduzione. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+
         <activity
             android:name=".HybrisActivity"
             android:exported="false"
@@ -145,7 +150,10 @@
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">
             <intent-filter>
+                <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="androidx.media3.session.MediaSessionService" />
+                <!-- Android Auto e gli altri browser multimediali "vecchio stile" -->
+                <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
 

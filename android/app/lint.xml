@@ -6,4 +6,9 @@
         Segnalava 9 errori già prima del widget; si spegne solo questa regola.
     -->
     <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+    <!--
+        Android Auto: la ricerca vocale passa dalla sessione multimediale (playFromSearch, gestito
+        in MusicPlaybackService.onSetMediaItems), non da un'activity con MEDIA_PLAY_FROM_SEARCH.
+    -->
+    <issue id="MissingIntentFilterForMediaSearch" severity="ignore" />
 </lint>
