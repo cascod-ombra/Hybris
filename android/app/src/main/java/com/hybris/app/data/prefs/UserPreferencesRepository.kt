@@ -19,7 +19,14 @@ data class UserSettings(
     /** Spazio massimo della cache audio, uno dei [CACHE_STOPS_MB]. 0 = solo streaming in RAM. */
     val cacheLimitMb: Int = DEFAULT_CACHE_MB,
     /** Riprendere da sola quando finisce un video, un vocale o una chiamata di un'altra app. */
-    val resumeAfterInterruption: Boolean = true
+    val resumeAfterInterruption: Boolean = true,
+    /** Normalizzazione del volume col volume percepito di YouTube (accesa di base, come YouTube Music). */
+    val normalize: Boolean = true,
+    /** Equalizzatore acceso e guadagni delle 10 bande in dB (AudioFx.BANDS). */
+    val eqOn: Boolean = false,
+    val eqGains: List<Float> = List(10) { 0f },
+    /** Crossfade in secondi, uno di AudioFx.CROSSFADE_STEPS (0 = spento). */
+    val crossfadeS: Int = 0
 ) {
     companion object {
         const val DEFAULT_CACHE_MB = 100
@@ -48,6 +55,10 @@ class UserPreferencesRepository(private val context: Context) {
     private val keyWifiCovers = booleanPreferencesKey("wifi_only_high_res_covers")
     private val keyCacheMb = intPreferencesKey("cache_limit_mb")
     private val keyResumeAfterInterruption = booleanPreferencesKey("resume_after_interruption")
+    private val keyNormalize = booleanPreferencesKey("normalize")
+    private val keyEqOn = booleanPreferencesKey("eq_on")
+    private val keyEqGains = stringPreferencesKey("eq_gains")
+    private val keyCrossfade = intPreferencesKey("crossfade_s")
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         // Predefinita: Alta qualità. "Bilanciato" (fino alla 1.08) diventa Alta qualità.
@@ -56,7 +67,11 @@ class UserPreferencesRepository(private val context: Context) {
             audioQuality = quality,
             wifiOnlyHighResCovers = prefs[keyWifiCovers] ?: true,
             cacheLimitMb = UserSettings.clampCache(prefs[keyCacheMb] ?: UserSettings.DEFAULT_CACHE_MB),
-            resumeAfterInterruption = prefs[keyResumeAfterInterruption] ?: true
+            resumeAfterInterruption = prefs[keyResumeAfterInterruption] ?: true,
+            normalize = prefs[keyNormalize] ?: true,
+            eqOn = prefs[keyEqOn] ?: false,
+            eqGains = com.hybris.app.player.AudioFx.gainsFrom(prefs[keyEqGains]),
+            crossfadeS = (prefs[keyCrossfade] ?: 0).let { s -> if (s in com.hybris.app.player.AudioFx.CROSSFADE_STEPS) s else 0 }
         )
     }
 
@@ -72,6 +87,26 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setResumeAfterInterruption(enabled: Boolean) {
         context.dataStore.edit { it[keyResumeAfterInterruption] = enabled }
+    }
+
+    suspend fun setNormalize(enabled: Boolean) {
+        context.dataStore.edit { it[keyNormalize] = enabled }
+    }
+
+    suspend fun setEqOn(enabled: Boolean) {
+        context.dataStore.edit { it[keyEqOn] = enabled }
+    }
+
+    /** Guadagni delle bande; [on] accende o spegne insieme l'equalizzatore (null = lascia com'è). */
+    suspend fun setEqGains(gains: List<Float>, on: Boolean? = null) {
+        context.dataStore.edit {
+            it[keyEqGains] = gains.joinToString(",")
+            if (on != null) it[keyEqOn] = on
+        }
+    }
+
+    suspend fun setCrossfade(seconds: Int) {
+        context.dataStore.edit { it[keyCrossfade] = seconds }
     }
 
     suspend fun setWifiOnlyHighResCovers(enabled: Boolean) {

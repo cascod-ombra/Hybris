@@ -46,6 +46,8 @@ const MAX_RECOVERY_ATTEMPTS: u32 = 4;
 const MAX_CONSECUTIVE_ERRORS: u32 = 3;
 /// Cambi di brano più vicini di così: la risoluzione aspetta un attimo (clic ripetuti su Avanti).
 const QUICK_SWITCH: Duration = Duration::from_millis(500);
+/// Il crossfade parte con questo anticipo in più: il brano successivo impiega un attimo ad aprirsi.
+const CROSSFADE_LEAD_MS: u64 = 1_000;
 const NET_NOTE: &str = "Connessione persa: riprendo appena torna la rete";
 
 // ------------------------------------------------------------------ Sessione
@@ -82,9 +84,56 @@ struct SessionCtl {
     output_lost: AtomicBool,
     note: Mutex<String>,
     outcome: Mutex<Option<Outcome>>,
+    /// Frame davvero consegnati alla scheda da quando è aperta l'uscita (per le dissolvenze).
+    played: AtomicU64,
+    /// Crossfade: entrata in dissolvenza (ms, 0 = no) e uscita da `fade_out_at` frame suonati.
+    fade_in_ms: AtomicU32,
+    fade_out_at: AtomicU64,
+    fade_out_ms: AtomicU32,
+    /// Uscita in dissolvenza finita: la sessione è muta e si può fermare.
+    faded: AtomicBool,
 }
 
 impl SessionCtl {
+    fn new(generation: u64, video_id: String, start_ms: u64, paused: bool) -> SessionCtl {
+        SessionCtl {
+            generation,
+            video_id,
+            start_ms,
+            stop: AtomicBool::new(false),
+            paused: AtomicBool::new(paused),
+            seek: Mutex::new(None),
+            frames: AtomicU64::new(0),
+            latency_us: AtomicU32::new(0),
+            rate: AtomicU32::new(0),
+            flush: AtomicBool::new(false),
+            output_lost: AtomicBool::new(false),
+            note: Mutex::new(String::new()),
+            outcome: Mutex::new(None),
+            played: AtomicU64::new(0),
+            fade_in_ms: AtomicU32::new(0),
+            fade_out_at: AtomicU64::new(u64::MAX),
+            fade_out_ms: AtomicU32::new(0),
+            faded: AtomicBool::new(false),
+        }
+    }
+
+    /// Guadagno della dissolvenza per il frame numero `p` (contato da `played`).
+    fn fade_gain(&self, p: u64, rate: u32) -> f32 {
+        let per_ms = rate as u64 / 1000;
+        let mut g = 1.0;
+        let fi = self.fade_in_ms.load(Ordering::Relaxed) as u64 * per_ms;
+        if fi > 0 && p < fi {
+            g *= crate::dsp::fade_in(p as f32 / fi as f32);
+        }
+        let at = self.fade_out_at.load(Ordering::Relaxed);
+        if p >= at {
+            let len = (self.fade_out_ms.load(Ordering::Relaxed) as u64 * per_ms).max(1);
+            g *= crate::dsp::fade_out((p - at) as f32 / len as f32);
+        }
+        g
+    }
+
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
     }
@@ -545,6 +594,14 @@ mod hooks {
     /// Indirizzo che non risponde (porta chiusa in locale): la richiesta fallisce come senza rete.
     const DEAD: &str = "https://127.0.0.1:9/videoplayback";
 
+    /// HYBRIS_TEST_DEVICE=nome: le prove suonano su questa uscita (es. un cavo virtuale, muto per le
+    /// casse) invece che sulla predefinita.
+    pub fn test_device() -> Option<cpal::Device> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let want = std::env::var("HYBRIS_TEST_DEVICE").ok()?.to_lowercase();
+        cpal::default_host().output_devices().ok()?.find(|d| d.description().is_ok_and(|n| n.name().to_lowercase().contains(&want)))
+    }
+
     /// HYBRIS_TEST_OUTPUT_FAIL: la prima apertura del dispositivo predefinito fallisce (prova del ripiego per id).
     pub fn output_fail() -> bool {
         let on = std::env::var_os("HYBRIS_TEST_OUTPUT_FAIL").is_some() && !FIRED_OUTPUT.swap(true, Ordering::SeqCst);
@@ -721,10 +778,18 @@ pub enum Cmd {
     Quality(AudioQuality),
     /// Videoclip sostituito dal brano: (ID in coda, copertina, durata del brano).
     Look(String, String, String),
+    /// Normalizzazione ed equalizzatore: valgono subito, anche sul brano in corso.
+    Fx(crate::dsp::FxSettings),
+    /// Crossfade tra un brano e il successivo, in secondi (0 = spento).
+    Crossfade(u32),
 }
 
 struct Shared {
     volume: AtomicU32,
+    fx: Mutex<crate::dsp::FxSettings>,
+    /// Cresce a ogni cambio di `fx`: il decoder rilegge le impostazioni solo allora.
+    fx_ver: AtomicU64,
+    crossfade_ms: AtomicU32,
     /// Sessione corrente: solo lei può scrivere lo stato.
     generation: AtomicU64,
     status: Mutex<Status>,
@@ -744,6 +809,9 @@ impl Player {
     pub fn new(ex: Arc<Extractor>, quality: AudioQuality) -> Self {
         let shared = Arc::new(Shared {
             volume: AtomicU32::new(1.0f32.to_bits()),
+            fx: Mutex::new(crate::dsp::FxSettings::default()),
+            fx_ver: AtomicU64::new(1),
+            crossfade_ms: AtomicU32::new(0),
             generation: AtomicU64::new(0),
             status: Mutex::new(Status::default()),
             session: Mutex::new(None),
@@ -823,6 +891,8 @@ struct Control {
     gate: Arc<Mutex<NextTrackGate>>,
     quality: AudioQuality,
     session: Option<Arc<SessionCtl>>,
+    /// Brano precedente che sta sfumando durante un crossfade (suona sotto quello nuovo).
+    fading: Option<Arc<SessionCtl>>,
     generation: u64,
     last_start: Option<Instant>,
     /// Brani di fila non riprodotti.
@@ -850,6 +920,7 @@ fn control(ex: Arc<Extractor>, sh: Arc<Shared>, quality: AudioQuality, rx: Recei
         gate: Arc::new(Mutex::new(NextTrackGate::default())),
         quality,
         session: None,
+        fading: None,
         generation: 0,
         last_start: None,
         errors: 0,
@@ -915,7 +986,33 @@ impl Control {
         if let Some(s) = self.session.take() {
             s.stop.store(true, Ordering::Relaxed);
         }
+        self.stop_fading();
         self.retry = None;
+    }
+
+    fn stop_fading(&mut self) {
+        if let Some(s) = self.fading.take() {
+            s.stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Crossfade: negli ultimi secondi del brano parte il successivo, in dissolvenza, mentre questo
+    /// continua a suonare. Lo si abbassa quando il nuovo comincia davvero a suonare (tick).
+    fn crossfade_next(&mut self, fade_ms: u32) {
+        let Some(old) = self.session.take() else { return };
+        if self.queue.advance().is_none() && !(self.repeat == Repeat::All && self.queue.wrap_to_start().is_some()) {
+            self.session = Some(old);
+            return;
+        }
+        self.errors = 0;
+        self.attempts = 0;
+        self.start(0, false);
+        if let Some(new) = &self.session {
+            new.fade_in_ms.store(fade_ms, Ordering::Relaxed);
+            diag::log(format!("Crossfade di {fade_ms} ms: {} → {}", old.video_id, new.video_id));
+        }
+        old.fade_out_ms.store(fade_ms, Ordering::Relaxed);
+        self.fading = Some(old);
     }
 
     /// Un cambio di brano voluto da chi ascolta: gli errori di prima non contano più.
@@ -943,21 +1040,7 @@ impl Control {
             play: self.play_seq,
             ..Default::default()
         };
-        let ctl = Arc::new(SessionCtl {
-            generation: self.generation,
-            video_id: track.id.clone(),
-            start_ms,
-            stop: AtomicBool::new(false),
-            paused: AtomicBool::new(paused),
-            seek: Mutex::new(None),
-            frames: AtomicU64::new(0),
-            latency_us: AtomicU32::new(0),
-            rate: AtomicU32::new(0),
-            flush: AtomicBool::new(false),
-            output_lost: AtomicBool::new(false),
-            note: Mutex::new(String::new()),
-            outcome: Mutex::new(None),
-        });
+        let ctl = Arc::new(SessionCtl::new(self.generation, track.id.clone(), start_ms, paused));
         *self.sh.session.lock().unwrap() = Some(ctl.clone());
         self.session = Some(ctl.clone());
         let quick = self.last_start.is_some_and(|t| t.elapsed() < QUICK_SWITCH);
@@ -1092,6 +1175,11 @@ impl Control {
                 *self.sh.status.lock().unwrap() = Status::default();
             }
             Cmd::Volume(v) => self.sh.volume.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed),
+            Cmd::Fx(fx) => {
+                *self.sh.fx.lock().unwrap() = fx;
+                self.sh.fx_ver.fetch_add(1, Ordering::Release);
+            }
+            Cmd::Crossfade(s) => self.sh.crossfade_ms.store(s.min(12) * 1000, Ordering::Relaxed),
             Cmd::Quality(q) => self.set_quality(q),
             Cmd::Look(id, thumb, duration) => {
                 if self.queue.set_look(&id, &thumb, &duration) {
@@ -1148,12 +1236,17 @@ impl Control {
                 let Some(s) = &self.session else { return };
                 let pause = !s.paused.load(Ordering::Relaxed);
                 s.paused.store(pause, Ordering::Relaxed);
+                // In pausa durante un crossfade il brano che sfumava finisce lì.
+                if pause {
+                    self.stop_fading();
+                }
                 self.set_own_status(|st| st.state = if pause { PlayState::Paused } else { PlayState::Playing });
             }
             PlayState::Loading => {
                 // Si può mettere in pausa anche mentre carica: partirà in pausa.
-                if let Some(s) = &self.session {
-                    s.paused.fetch_xor(true, Ordering::Relaxed);
+                let paused = self.session.as_ref().is_some_and(|s| !s.paused.fetch_xor(true, Ordering::Relaxed));
+                if paused {
+                    self.stop_fading();
                 }
             }
             PlayState::Ended => {
@@ -1219,12 +1312,33 @@ impl Control {
                 self.start(pos, paused);
             }
         }
+        // Crossfade in corso: il vecchio comincia a sfumare quando il nuovo suona davvero, e si
+        // ferma quando è muto o finito.
+        if let Some(f) = self.fading.clone() {
+            if f.faded.load(Ordering::Relaxed) || f.stopped() || f.outcome.lock().unwrap().is_some() {
+                self.stop_fading();
+            } else if f.fade_out_at.load(Ordering::Relaxed) == u64::MAX && self.session.as_ref().is_some_and(|s| s.played.load(Ordering::Relaxed) > 0) {
+                f.fade_out_at.store(f.played.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+        }
         let Some(s) = self.session.clone() else { return };
         let st = self.sh.status.lock().unwrap().clone();
         if st.state != PlayState::Playing {
             return;
         }
         let pos = s.position_ms();
+        let fade = self.sh.crossfade_ms.load(Ordering::Relaxed);
+        if fade > 0
+            && self.fading.is_none()
+            && self.repeat != Repeat::One
+            && !s.paused.load(Ordering::Relaxed)
+            && crate::dsp::crossfade_fits(st.duration_ms, fade as u64)
+            && pos + fade as u64 + CROSSFADE_LEAD_MS >= st.duration_ms
+            && (self.queue.peek_next().is_some() || self.repeat == Repeat::All)
+        {
+            self.crossfade_next(fade);
+            return;
+        }
         // Suona da 5 s: i tentativi sul brano ripartono da zero.
         if pos >= s.start_ms + 5_000 && (self.attempts > 0 || self.errors > 0) {
             self.attempts = 0;
@@ -1529,9 +1643,27 @@ fn play_track(
         st.rate = rate;
         st.note.clear();
     });
-    diag::log(format!("Riproduco {id}: {codec} {kbps} kbps da {client}, {rate} Hz, {channels} canali"));
+    // Suono: normalizzazione col volume del brano (ricordato da quando è stato risolto) ed
+    // equalizzatore. Un brano su disco mai risolto prima: lo si risolve in sottofondo e il volume
+    // si applica appena arriva, in dissolvenza.
+    let mut loud = crate::loudness::get(id);
+    let mut chain = crate::dsp::Chain::new(rate, channels);
+    let mut fx_seen = 0u64;
+    if loud.is_none() && dl.is_none() && sh.fx.lock().unwrap().normalize && online() {
+        let (ex, id) = (ex.clone(), id.to_string());
+        thread::spawn(move || {
+            if let Err(e) = ex.resolve(&id, q) {
+                diag::log(format!("{id}: volume del brano non disponibile ({e})"));
+            }
+        });
+    }
+    diag::log(format!(
+        "Riproduco {id}: {codec} {kbps} kbps da {client}, {rate} Hz, {channels} canali, volume {}",
+        loud.map_or("sconosciuto".to_string(), |l| format!("{l:+.1} dB"))
+    ));
 
     let mut samples: Vec<f32> = Vec::with_capacity(16 * 1024);
+    let mut packets = 0u64;
     let mut decode_errors = 0;
     'outer: loop {
         if ctl.stopped() {
@@ -1597,6 +1729,17 @@ fn play_track(
             }
             Err(e) => return Some(Outcome::Recoverable(format!("decodifica: {e}"))),
         }
+        packets += 1;
+        let ver = sh.fx_ver.load(Ordering::Acquire);
+        let arrived = loud.is_none() && packets % 25 == 0 && {
+            loud = crate::loudness::get(id);
+            loud.is_some()
+        };
+        if ver != fx_seen || arrived {
+            fx_seen = ver;
+            chain.configure(&sh.fx.lock().unwrap(), loud);
+        }
+        chain.process(&mut samples);
         let mut off = 0;
         while off < samples.len() {
             if ctl.stopped() || ctl.seek.lock().unwrap().is_some() {
@@ -1639,11 +1782,36 @@ enum OutputError {
     Failed(String),
 }
 
+/// Misura delle prove (HYBRIS_TEST_TAP): per ogni sessione somma dei quadrati e campioni consegnati
+/// alla scheda, già con volume e dissolvenze. Spenta = nessun costo nel callback.
+static TAP: Mutex<Vec<(u64, f64, u64)>> = Mutex::new(Vec::new());
+static TAP_ON: AtomicBool = AtomicBool::new(false);
+
+pub fn tap_enable() {
+    TAP_ON.store(true, Ordering::Relaxed);
+}
+
+/// Potenza media dall'ultima lettura, per sessione in ordine di nascita (la somma è il mix:
+/// le sessioni sono indipendenti).
+pub fn tap_take() -> Option<Vec<f64>> {
+    let mut v = std::mem::take(&mut *TAP.lock().unwrap());
+    if v.is_empty() {
+        return None;
+    }
+    v.sort_by_key(|t| t.0);
+    Some(v.iter().filter(|t| t.2 > 0).map(|t| t.1 / t.2 as f64).collect())
+}
+
+/// Uscita delle prove (HYBRIS_TEST_DEVICE), anche per la misura in loopback della riga di comando.
+pub fn test_device() -> Option<cpal::Device> {
+    hooks::test_device()
+}
+
 /// Apre l'uscita WASAPI predefinita e la avvia. Il callback legge dall'anello, applica volume,
 /// pausa e svuotamento dopo un seek, e conta i frame suonati (la posizione mostrata).
 fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer<f32>, rate: u32, channels: u16, by_id: bool) -> Result<cpal::Stream, OutputError> {
     let host = cpal::default_host();
-    let default = host.default_output_device().ok_or(OutputError::NoDevice)?;
+    let default = hooks::test_device().or_else(|| host.default_output_device()).ok_or(OutputError::NoDevice)?;
     // Il dispositivo "predefinito" segue i cambi di uscita ma si attiva in modo asincrono su thread
     // di sistema, che le notifiche di cpal possono lasciare in COM STA (RPC_E_CHANGED_MODE per
     // il resto del processo). Per id lo stesso endpoint si attiva in modo sincrono qui.
@@ -1681,15 +1849,40 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                 let vol = f32::from_bits(shared_cb.volume.load(Ordering::Relaxed));
                 let n = cons.slots().min(out.len());
                 let n = n - n % ch as usize;
+                let played = ctl_cb.played.load(Ordering::Relaxed);
+                // Dissolvenza del crossfade: solo se c'è (il caso normale resta un prodotto).
+                let fading = ctl_cb.fade_in_ms.load(Ordering::Relaxed) > 0 || ctl_cb.fade_out_at.load(Ordering::Relaxed) != u64::MAX;
                 if let Ok(c) = cons.read_chunk(n) {
                     let (a, b) = c.as_slices();
-                    for (o, s) in out.iter_mut().zip(a.iter().chain(b.iter())) {
-                        *o = s * vol;
+                    if fading {
+                        for (i, (o, s)) in out.iter_mut().zip(a.iter().chain(b.iter())).enumerate() {
+                            *o = s * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate);
+                        }
+                    } else {
+                        for (o, s) in out.iter_mut().zip(a.iter().chain(b.iter())) {
+                            *o = s * vol;
+                        }
                     }
                     c.commit_all();
                 }
+                if TAP_ON.load(Ordering::Relaxed) {
+                    let sq: f64 = out[..n].iter().map(|x| (*x as f64) * (*x as f64)).sum();
+                    let mut t = TAP.lock().unwrap();
+                    match t.iter_mut().find(|e| e.0 == ctl_cb.generation) {
+                        Some(e) => {
+                            e.1 += sq;
+                            e.2 += out.len() as u64;
+                        }
+                        None => t.push((ctl_cb.generation, sq, out.len() as u64)),
+                    }
+                }
                 out[n..].fill(0.0);
                 ctl_cb.frames.fetch_add(n as u64 / ch, Ordering::Relaxed);
+                let now = played + n as u64 / ch;
+                ctl_cb.played.store(now, Ordering::Relaxed);
+                if fading && ctl_cb.fade_gain(now, rate) <= 0.0001 && now > ctl_cb.fade_out_at.load(Ordering::Relaxed) {
+                    ctl_cb.faded.store(true, Ordering::Relaxed);
+                }
             },
             move |e: cpal::Error| {
                 diag::log(format!("Errore uscita audio: {e}"));

@@ -78,6 +78,7 @@ import kotlin.math.roundToInt
 /** Pagine delle impostazioni: in alto l'elenco delle categorie, ognuna apre la sua pagina. */
 internal enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector, val group: String) {
     AUDIO("Qualità audio", "Streaming e download", Icons.Outlined.GraphicEq, "Ascolto"),
+    SOUND("Suono", "Normalizzazione, equalizzatore, crossfade", Icons.Outlined.GraphicEq, "Ascolto"),
     PLAYBACK("Riproduzione", "Interruzioni e schermo spento", Icons.Outlined.PlayCircle, "Ascolto"),
     STORAGE("Dati e spazio", "Cache audio, brani offline, copertine", Icons.Outlined.Storage, "Libreria e dati"),
     APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
@@ -120,6 +121,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                 Spacer(Modifier.height(8.dp))
                 when (page) {
                     SettingsPage.AUDIO -> AudioPage(viewModel)
+                    SettingsPage.SOUND -> SoundPage(viewModel)
                     SettingsPage.PLAYBACK -> PlaybackPage(viewModel)
                     SettingsPage.STORAGE -> StoragePage(viewModel)
                     SettingsPage.APPEARANCE -> AppearanceSettingsSection()

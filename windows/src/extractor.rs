@@ -231,6 +231,7 @@ impl Extractor {
         match &result {
             Ok(r) => {
                 diag::log(format!("Risolto {video_id} da {} in {} ms", r.client, t0.elapsed().as_millis()));
+                crate::loudness::remember(video_id, r.format.loudness_db);
                 self.cache.lock().unwrap().insert((video_id.to_string(), q), r.clone());
             }
             Err(e) => diag::log(format!("Risoluzione di {video_id} non riuscita: {e}")),
@@ -389,6 +390,7 @@ mod tests {
             content_length: 0,
             is_default_track: default,
             is_drc: drc,
+            loudness_db: None,
         }
     }
 

@@ -2095,6 +2095,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.prefsRepository.setAudioQuality(quality) }
     }
 
+    fun setNormalize(enabled: Boolean) {
+        viewModelScope.launch { app.prefsRepository.setNormalize(enabled) }
+    }
+
+    fun setEqOn(enabled: Boolean) {
+        viewModelScope.launch { app.prefsRepository.setEqOn(enabled) }
+    }
+
+    /** Guadagni delle bande; [on] accende o spegne insieme l'equalizzatore (null = lascia com'è). */
+    fun setEqGains(gains: List<Float>, on: Boolean? = null) {
+        viewModelScope.launch { app.prefsRepository.setEqGains(gains, on) }
+    }
+
+    fun setCrossfade(seconds: Int) {
+        viewModelScope.launch { app.prefsRepository.setCrossfade(seconds) }
+    }
+
     fun setResumeAfterInterruption(enabled: Boolean) {
         viewModelScope.launch { app.prefsRepository.setResumeAfterInterruption(enabled) }
     }

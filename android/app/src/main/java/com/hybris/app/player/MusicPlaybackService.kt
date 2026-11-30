@@ -68,6 +68,13 @@ class MusicPlaybackService : MediaSessionService() {
     private lateinit var stateStore: PlaybackStateStore
     private lateinit var tracker: PlayTracker
     private var prefetchJob: Job? = null
+
+    /** Suono: normalizzazione ed equalizzatore (AudioFx), crossfade (Crossfader). */
+    private val fx = AudioFxProcessor()
+    @Volatile private var fxSettings = AudioFx.Settings()
+    @Volatile private var crossfadeMs = 0
+    private var fxRenderer: FxAudioRenderer? = null
+    private lateinit var crossfader: Crossfader
     private val stateWriter = Dispatchers.IO.limitedParallelism(1)
     private var positionSaverJob: Job? = null
     private var widgetUpdater: WidgetUpdater? = null
@@ -102,9 +109,11 @@ class MusicPlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Solo renderer audio: nessun decoder video viene mai istanziato.
+        Loudness.init(filesDir)
+        // Solo renderer audio: nessun decoder video viene mai istanziato. Il renderer porta la
+        // catena del suono (normalizzazione, equalizzatore, limitatore).
         val audioOnlyRenderers = RenderersFactory { handler, _, audioListener, _, _ ->
-            arrayOf(MediaCodecAudioRenderer(this, MediaCodecSelector.DEFAULT, handler, audioListener))
+            arrayOf(FxAudioRenderer(this, handler, audioListener, fx).also { fxRenderer = it })
         }
 
         player = ExoPlayer.Builder(this, audioOnlyRenderers)
@@ -149,6 +158,36 @@ class MusicPlaybackService : MediaSessionService() {
                     }
                 }
             }
+        }
+
+        // Crossfade: un player usa e getta suona la coda del brano che finisce (vedi Crossfader).
+        crossfader = Crossfader(
+            scope = serviceScope,
+            main = { player },
+            newFader = { id ->
+                val faderFx = AudioFxProcessor().apply {
+                    setSettings(fxSettings)
+                    setTrackLoudness(Loudness.get(id))
+                }
+                ExoPlayer.Builder(this, RenderersFactory { h, _, l, _, _ -> arrayOf(FxAudioRenderer(this, h, l, faderFx)) })
+                    .setMediaSourceFactory(DefaultMediaSourceFactory(app.audioCacheProvider.createSmartDataSourceFactory(gatedForPlayback = false)))
+                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
+                    .build()
+            },
+            fadeMs = { crossfadeMs },
+            log = { PlaybackDiagnostics.log(it) }
+        )
+
+        // Suono cambiato nelle impostazioni: vale subito, anche sul brano in corso.
+        serviceScope.launch {
+            app.prefsRepository.settingsFlow
+                .map { Triple(it.normalize, it.eqOn, it.eqGains) to it.crossfadeS }
+                .distinctUntilChanged()
+                .collect { (s, cf) ->
+                    fxSettings = AudioFx.Settings(s.first, s.second, s.third)
+                    fx.setSettings(fxSettings)
+                    crossfadeMs = cf * 1000
+                }
         }
 
         // Qualità cambiata nelle impostazioni: vale subito, per il brano in ascolto e per la coda.
@@ -292,6 +331,7 @@ class MusicPlaybackService : MediaSessionService() {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             tracker.onPlayingChanged(isPlaying, player.currentMediaItem, player.duration.takeIf { it != C.TIME_UNSET } ?: 0L)
+            if (::crossfader.isInitialized) crossfader.onPlayingChanged(isPlaying)
             if (isPlaying) schedulePrefetch() else prefetchJob?.cancel()
             if (isPlaying) {
                 consecutiveErrors = 0
@@ -322,7 +362,11 @@ class MusicPlaybackService : MediaSessionService() {
             // Stesso brano con un altro flusso (cambio qualità): l'ascolto continua, non si conta di nuovo.
             if (swappingQuality) return
             recoveryJob?.cancel()
-            tracker.onTransition(mediaItem, reason, player.isPlaying)
+            // Il passaggio del crossfade è un seek nostro: per le statistiche il brano è finito da solo.
+            val own = ::crossfader.isInitialized && crossfader.ownTransition
+            if (!own && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && ::crossfader.isInitialized) crossfader.onUserAction()
+            tracker.onTransition(mediaItem, if (own) Player.MEDIA_ITEM_TRANSITION_REASON_AUTO else reason, player.isPlaying)
+            fetchLoudnessIfMissing(mediaItem)
             savePosition()
             if (player.isPlaying) schedulePrefetch()
         }
@@ -349,6 +393,7 @@ class MusicPlaybackService : MediaSessionService() {
         ) {
             // Dopo un seek il tempo che manca alla fine cambia: si riprogramma il pre-fetch.
             if (reason == Player.DISCONTINUITY_REASON_SEEK && player.isPlaying) schedulePrefetch()
+            if (reason == Player.DISCONTINUITY_REASON_SEEK && ::crossfader.isInitialized && !crossfader.ownTransition) crossfader.onUserAction()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = savePosition()
@@ -416,6 +461,22 @@ class MusicPlaybackService : MediaSessionService() {
                     else "Pre-fetch $videoId: URL o audio già pronti"
                 )
             }.onFailure { PlaybackDiagnostics.error("Pre-fetch $videoId fallito", it) }
+        }
+    }
+
+    /**
+     * Brano in cache o offline mai risolto da questa versione: il suo volume non si sa. Lo si
+     * chiede a YouTube in sottofondo (una volta sola, poi resta in Loudness) e vale appena arriva.
+     */
+    private fun fetchLoudnessIfMissing(item: MediaItem?) {
+        val id = item?.mediaId ?: return
+        if (!fxSettings.normalize || Loudness.get(id) != null) return
+        val app = application as MusicApp
+        app.appScope.launch {
+            val q = app.prefsRepository.getCurrentQuality()
+            runCatching { app.extractor.extractBestAudioStream(id, q) }
+                .onSuccess { fxRenderer?.loudnessArrived(id) }
+                .onFailure { PlaybackDiagnostics.log("Volume di $id non disponibile: ${it.message}") }
         }
     }
 
@@ -688,6 +749,7 @@ class MusicPlaybackService : MediaSessionService() {
         PlaybackDiagnostics.log("servizio chiuso")
         tracker.flush()
         prefetchJob?.cancel()
+        if (::crossfader.isInitialized) crossfader.shutdown()
         savePosition()
         stopWaitingForNetwork()
         widgetUpdater?.stop((application as MusicApp).appScope)

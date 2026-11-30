@@ -598,6 +598,44 @@ impl App {
                 }
                 self.render();
             }
+            ("norm-on", _) | ("norm-off", _) => {
+                self.settings.normalize = k == "norm-on";
+                self.apply_fx();
+                self.toast(if self.settings.normalize { "Normalizzazione accesa" } else { "Normalizzazione spenta" });
+            }
+            ("eq-on", _) | ("eq-off", _) => {
+                self.settings.eq_on = k == "eq-on";
+                self.apply_fx();
+                self.toast(if self.settings.eq_on { "Equalizzatore acceso" } else { "Equalizzatore spento" });
+            }
+            ("eq-preset", "chip") => {
+                if let Some((_, name, g)) = crate::dsp::PRESETS.get(j) {
+                    self.settings.eq_gains = g.to_vec();
+                    // Scegliere un preset accende l'equalizzatore (Piatto no: è come spento).
+                    self.settings.eq_on = j != 0 || self.settings.eq_on;
+                    self.apply_fx();
+                    self.toast(format!("Equalizzatore: {name}"));
+                }
+            }
+            ("eq-band", "band") => {
+                let (band, step) = (j / 100, (j % 100).min(48));
+                if band < crate::dsp::BANDS.len() {
+                    let mut g = crate::dsp::gains_from(&self.settings.eq_gains);
+                    g[band] = step as f32 / 2.0 - crate::dsp::BAND_MAX_DB;
+                    self.settings.eq_gains = g.to_vec();
+                    self.settings.eq_on = true;
+                    self.apply_fx();
+                }
+            }
+            ("crossfade", "chip") => {
+                if let Some(&s) = crate::dsp::CROSSFADE_STEPS.get(j) {
+                    self.settings.crossfade_s = s;
+                    self.save_settings();
+                    self.player.send(Cmd::Crossfade(s));
+                    self.toast(if s == 0 { "Crossfade spento".to_string() } else { format!("Crossfade: {s} secondi") });
+                    self.render();
+                }
+            }
             ("quality-saver", _) | ("quality-high", _) => {
                 let q = if k == "quality-saver" { AudioQuality::DataSaver } else { AudioQuality::High };
                 self.settings.set_quality(q);
@@ -687,6 +725,13 @@ impl App {
         if let Err(e) = self.settings.save_to(&crate::settings::Settings::path()) {
             self.toast(format!("Impostazioni non salvate: {e}"));
         }
+    }
+
+    /// Normalizzazione ed equalizzatore: salvati e mandati al player (valgono sul brano in corso).
+    fn apply_fx(&mut self) {
+        self.save_settings();
+        self.player.send(Cmd::Fx(self.settings.fx()));
+        self.render();
     }
 
     pub fn back_action(&mut self, i: usize) {

@@ -8,7 +8,7 @@ import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptySta
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
     error, buttons, banner, artist, collection, text, about, category, radio, colors, info, kpis,
-    bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero
+    bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero, eq
 }
 
 export struct Card {
@@ -500,6 +500,81 @@ component ChipRow inherits Rectangle {
                     tint: root.tint;
                     icon: root.icon;
                     clicked => { root.act(root.action, j); }
+                }
+            }
+        }
+    }
+}
+
+// Equalizzatore: 10 cursori verticali da -12 a +12 dB (passi di mezzo dB). Il valore va a Rust
+// quando lasci il cursore: act("band", banda * 100 + passo 0..48). Card: title = frequenza,
+// subtitle = guadagno scritto, value = posizione 0..1. Spento: grigio ma si può già regolare.
+component EqBands inherits Rectangle {
+    in property <[Card]> cards;
+    in property <bool> enabled;
+    callback act(string, int);
+    property <length> slot: (self.width - 32px) / max(1, root.cards.length);
+    property <length> track-top: 28px;
+    property <length> track-h: 140px;
+    height: 200px;
+    for c[j] in root.cards: Rectangle {
+        x: 16px + j * root.slot;
+        width: root.slot;
+        property <float> v: ta.pressed ? clamp(1 - (ta.mouse-y - root.track-top) / root.track-h, 0, 1) : c.value;
+        property <float> db: round(self.v * 48) / 2 - 12;
+        accessible-role: slider;
+        accessible-label: c.title + " Hz";
+        accessible-value: c.subtitle;
+        Text {
+            y: 4px;
+            x: (parent.width - self.width) / 2;
+            text: ta.pressed ? ((parent.db > 0 ? "+" : "") + parent.db) : c.subtitle;
+            color: ta.pressed ? Theme.text : Theme.text-secondary;
+            font-size: 12px;
+        }
+        // Binario, linea dello zero e riempimento dallo zero al valore.
+        Rectangle {
+            x: (parent.width - 4px) / 2;
+            y: root.track-top;
+            width: 4px;
+            height: root.track-h;
+            border-radius: 2px;
+            background: Theme.elevated;
+        }
+        Rectangle {
+            x: (parent.width - 12px) / 2;
+            y: root.track-top + root.track-h / 2 - 1px;
+            width: 12px;
+            height: 2px;
+            background: Theme.text-secondary;
+        }
+        Rectangle {
+            x: (parent.width - 4px) / 2;
+            y: root.track-top + root.track-h * (1 - max(parent.v, 0.5));
+            width: 4px;
+            height: root.track-h * abs(parent.v - 0.5);
+            background: root.enabled ? Theme.accent : Theme.text-secondary;
+        }
+        Rectangle {
+            x: (parent.width - self.width) / 2;
+            y: root.track-top + root.track-h * (1 - parent.v) - self.height / 2;
+            width: ta.pressed || ta.has-hover ? 18px : 14px;
+            height: self.width;
+            border-radius: self.width / 2;
+            background: root.enabled ? Theme.accent : Theme.text-secondary;
+        }
+        Text {
+            y: root.track-top + root.track-h + 10px;
+            x: (parent.width - self.width) / 2;
+            text: c.title;
+            color: Theme.text-secondary;
+            font-size: 11px;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) {
+                    root.act("band", j * 100 + round(clamp(1 - (self.mouse-y - root.track-top) / root.track-h, 0, 1) * 48));
                 }
             }
         }
@@ -1089,6 +1164,11 @@ export component BlockView inherits VerticalLayout {
     }
     if root.block.kind == BlockKind.chips: ChipRow {
         cards: root.block.cards;
+        act(k, s) => { root.act(k, s); }
+    }
+    if root.block.kind == BlockKind.eq: EqBands {
+        cards: root.block.cards;
+        enabled: root.block.flag;
         act(k, s) => { root.act(k, s); }
     }
     if root.block.kind == BlockKind.pills: PillRow {

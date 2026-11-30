@@ -30,11 +30,18 @@ pub struct Settings {
     /// Grafica: "software" (Leggera, disegna il processore) o "gpu" (scheda video, OpenGL). Con
     /// la scheda video il driver resta caricato nel processo: su NVIDIA 300–350 MB di RAM in più.
     pub renderer: String,
+    /// Normalizzazione del volume (col volume percepito di YouTube): accesa di base, come su YouTube Music.
+    pub normalize: bool,
+    /// Equalizzatore acceso e guadagni delle 10 bande in dB (dsp::BANDS).
+    pub eq_on: bool,
+    pub eq_gains: Vec<f32>,
+    /// Crossfade in secondi (0 = spento), uno di dsp::CROSSFADE_STEPS.
+    pub crossfade_s: u32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into() }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into(), normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0 }
     }
 }
 
@@ -54,6 +61,11 @@ impl Settings {
     /// Grafica con la scheda video (quella di base; la Leggera solo se scelta).
     pub fn gpu(&self) -> bool {
         self.renderer == "gpu"
+    }
+
+    /// Normalizzazione ed equalizzatore come li usa il player.
+    pub fn fx(&self) -> crate::dsp::FxSettings {
+        crate::dsp::FxSettings { normalize: self.normalize, eq_on: self.eq_on, gains: crate::dsp::gains_from(&self.eq_gains) }
     }
 
     pub fn path() -> PathBuf {

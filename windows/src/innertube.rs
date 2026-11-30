@@ -75,6 +75,9 @@ pub struct AudioFormat {
     pub content_length: u64,
     pub is_default_track: bool,
     pub is_drc: bool,
+    /// Volume percepito del brano rispetto al riferimento di YouTube (dB, negativo = più basso).
+    /// Serve alla normalizzazione; None se la risposta non lo dice.
+    pub loudness_db: Option<f32>,
 }
 
 impl AudioFormat {
@@ -247,6 +250,8 @@ impl InnerTube {
 pub fn parse_player(v: &Value) -> PlayerResponse {
     let status = v.pointer("/playabilityStatus/status").and_then(s).unwrap_or("UNKNOWN").to_string();
     let reason = v.pointer("/playabilityStatus/reason").and_then(s).map(str::to_string);
+    let loud = |x: Option<&Value>| x.and_then(Value::as_f64).filter(|d| d.is_finite() && d.abs() < 60.0).map(|d| d as f32);
+    let player_loudness = loud(v.pointer("/playerConfig/audioConfig/loudnessDb"));
     let formats = v
         .pointer("/streamingData/adaptiveFormats")
         .and_then(Value::as_array)
@@ -267,6 +272,7 @@ pub fn parse_player(v: &Value) -> PlayerResponse {
                         content_length: num(&f["contentLength"]).max(0) as u64,
                         is_default_track: f.pointer("/audioTrack/audioIsDefault").and_then(Value::as_bool).unwrap_or(true),
                         is_drc: f.get("isDrc").and_then(Value::as_bool).unwrap_or(false),
+                        loudness_db: loud(f.get("loudnessDb")).or(player_loudness),
                     })
                 })
                 .collect()
