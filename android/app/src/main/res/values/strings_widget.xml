@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Il brano in ascolto, con play/pausa, precedente e successivo</string>
+    <string name="widget_preview_title">In ascolto</string>
+    <string name="widget_preview_subtitle">Hybris</string>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!--
+        Falso positivo con Kotlin 2 (K2): la regola non vede gli assegnamenti a `value` dentro la
+        lambda di produceState, anche quando sono diretti (es. StatsScreens: `value = null`).
+        Segnalava 9 errori già prima del widget; si spegne solo questa regola.
+    -->
+    <issue id="ProduceStateDoesNotAssignValue" severity="ignore" />
+</lint>

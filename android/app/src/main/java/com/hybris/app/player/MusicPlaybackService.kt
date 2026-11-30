@@ -28,6 +28,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.hybris.app.widget.WidgetUpdater
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.hybris.app.HybrisActivity
@@ -69,6 +70,7 @@ class MusicPlaybackService : MediaSessionService() {
     private var prefetchJob: Job? = null
     private val stateWriter = Dispatchers.IO.limitedParallelism(1)
     private var positionSaverJob: Job? = null
+    private var widgetUpdater: WidgetUpdater? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -122,6 +124,8 @@ class MusicPlaybackService : MediaSessionService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(diagnosticsListener)
+        // Widget della schermata home: legge lo stato del player, non lo comanda.
+        widgetUpdater = WidgetUpdater(this, player, serviceScope).also { it.start() }
         // La coda ripristinata qui sopra non passa dal listener: senza questo il cancello non
         // conoscerebbe il brano corrente e ExoPlayer caricherebbe subito anche i successivi.
         NextTrackGate.onCurrent(player.currentMediaItem?.mediaId)
@@ -686,6 +690,8 @@ class MusicPlaybackService : MediaSessionService() {
         prefetchJob?.cancel()
         savePosition()
         stopWaitingForNetwork()
+        widgetUpdater?.stop((application as MusicApp).appScope)
+        widgetUpdater = null
         serviceScope.cancel()
         mediaSession?.run {
             player.release()

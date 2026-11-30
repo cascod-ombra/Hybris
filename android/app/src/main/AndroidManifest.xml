@@ -160,6 +160,24 @@
                 android:resource="@xml/share_paths" />
         </provider>
 
+        <!-- Widget "In ascolto" della schermata home. -->
+        <receiver
+            android:name=".widget.HybrisWidgetReceiver"
+            android:exported="true"
+            android:label="Hybris">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/hybris_widget_info" />
+        </receiver>
+
+        <!-- Pausa, precedente e successivo dal widget (solo intent espliciti dell'app). -->
+        <receiver
+            android:name=".widget.WidgetControlReceiver"
+            android:exported="false" />
+
         <!-- Esito dell'installazione dell'aggiornamento: lo chiama solo il sistema. -->
         <receiver
             android:name=".data.update.UpdateInstallReceiver"

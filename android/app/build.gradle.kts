@@ -131,6 +131,9 @@ dependencies {
     ksp("androidx.room:room-compiler:$room")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
+    // Widget della schermata home (Compose per i RemoteViews)
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+
     // Copertine
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Sfocatura reale dietro la barra in basso (vetro come Apple Music), da Android 12 in su.
