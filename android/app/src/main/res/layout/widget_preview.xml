@@ -6,12 +6,13 @@
     android:background="@drawable/widget_preview_background"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="10dp"
-    android:paddingVertical="8dp">
+    android:paddingStart="6dp"
+    android:paddingEnd="20dp"
+    android:paddingVertical="6dp">
 
     <ImageView
-        android:layout_width="52dp"
-        android:layout_height="52dp"
+        android:layout_width="60dp"
+        android:layout_height="60dp"
         android:importantForAccessibility="no"
         android:src="@drawable/logo_mark" />
 

@@ -24,6 +24,8 @@ import java.time.ZoneId
 /** Quello che la pagina delle impostazioni mostra. */
 data class CloudUi(
     val configured: Boolean,
+    /** Pro della versione personale: niente codice di licenza. */
+    val owner: Boolean = false,
     val buyUrl: String,
     val lic: Lic,
     val linked: Boolean,
@@ -99,7 +101,8 @@ class CloudManager(
     private fun today(): LocalDate = Instant.ofEpochMilli(now()).atZone(zone).toLocalDate()
 
     private fun snapshotUi(busy: String? = null, codeError: String? = null) = CloudUi(
-        configured = ids.licenseReady && ids.oneDriveReady,
+        configured = ids.oneDriveReady && (ids.licenseReady || store.owner),
+        owner = store.owner,
         buyUrl = ids.buyUrl,
         lic = store.lic(now()),
         linked = store.linked,
@@ -267,7 +270,7 @@ class CloudManager(
         store.update { it.copy(pendingState = "", pendingVerifier = "", pendingAt = 0) }
         if (parsed == null) {
             refresh(busy = null)
-            notify("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup OneDrive")
+            notify("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup › Backup OneDrive")
             return@launch
         }
         op("Collegamento a OneDrive…") {

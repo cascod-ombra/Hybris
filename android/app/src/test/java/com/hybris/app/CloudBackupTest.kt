@@ -169,6 +169,29 @@ class CloudBackupTest {
         assertEquals("scaduta ma il codice resta", "KEY", store.licenseKey())
     }
 
+    @Test fun personalVersionStaysProAfterUpdatesButNotOnOtherPhones() {
+        val dir = tmp()
+        val store = CloudStore(File(dir, "state.json"), FakeCipher)
+        assertEquals(Lic.NONE, store.lic(0))
+        store.markOwner()
+        val enc = store.state.ownerEnc
+        store.markOwner()
+        assertEquals("segnato una volta sola", enc, store.state.ownerEnc)
+        // L'APK pubblico installato sopra rilegge lo stesso file: resta Pro, senza scadenza.
+        val updated = CloudStore(File(dir, "state.json"), FakeCipher)
+        assertTrue(updated.owner)
+        assertEquals(Lic.ACTIVE, updated.lic(5000L * 24 * 3600 * 1000))
+        assertFalse("niente controlli della licenza da fare", updated.validationDue(5000L * 24 * 3600 * 1000))
+        // Il segno copiato in un altro telefono (altro deviceId) non vale.
+        val other = CloudStore(File(tmp(), "state.json"), FakeCipher)
+        other.update { it.copy(ownerEnc = enc) }
+        assertFalse(other.owner)
+        assertEquals(Lic.NONE, other.lic(0))
+        // Scritto a mano in chiaro non vale.
+        other.update { it.copy(ownerEnc = "hybris-owner-pro:${other.state.deviceId}") }
+        assertFalse(other.owner)
+    }
+
     @Test fun expiredLicenceBlocksOneDriveUntilARecheckSucceeds() = runTest(StandardTestDispatcher()) {
         val http = Mock().offline("/validate").on("/token", 200, tokenOk("AT", "RT1"))
         val licensed = mutableListOf<Boolean>()

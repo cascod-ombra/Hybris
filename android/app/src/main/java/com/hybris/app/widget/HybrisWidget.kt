@@ -17,10 +17,12 @@ import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
+import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionSendBroadcast
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.action.actionStartService
@@ -50,8 +52,14 @@ import com.hybris.app.player.PlaybackStateStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Widget "In ascolto" della schermata home: copertina, titolo, artista e i tre tasti. */
+/**
+ * Widget "In ascolto" della schermata home: copertina, titolo, artista e i tre tasti.
+ * Il fondo prende il colore della copertina (come il mini player), il simbolo di Hybris è in basso a destra.
+ */
 class HybrisWidget : GlanceAppWidget() {
+
+    // Dimensione vera del widget: la copertina occupa tutta l'altezza disponibile.
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideContent {
@@ -63,75 +71,95 @@ class HybrisWidget : GlanceAppWidget() {
             val track = NowPlayingWidgetState.resolve(source) { saved }
             val art = track?.artworkUrl
             val cover by produceState(cachedCover(art), art) { value = loadCover(context, art) }
-            Content(track, cover)
+            Content(track, cover?.bitmap, cover?.tone)
         }
     }
 
     @Composable
-    private fun Content(track: NowPlaying?, cover: Bitmap?) {
+    private fun Content(track: NowPlaying?, cover: Bitmap?, tone: Int?) {
         val context = LocalContext.current
         val openApp = actionStartActivity(
             Intent(context, HybrisActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         )
-        Row(
+        val size = LocalSize.current
+        val side = coverSide(size.width, size.height)
+        Box(
             modifier = GlanceModifier
                 .fillMaxSize()
-                .background(BACKGROUND)
+                .background(if (tone != null) Color(tone) else BACKGROUND)
                 .cornerRadius(20.dp)
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(modifier = GlanceModifier.size(52.dp).cornerRadius(10.dp).clickable(openApp)) {
-                Image(
-                    provider = if (cover != null) ImageProvider(cover) else ImageProvider(R.drawable.logo_mark),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = GlanceModifier.fillMaxSize().cornerRadius(10.dp)
-                )
-            }
-            Column(
-                modifier = GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp)
+            Row(
+                modifier = GlanceModifier
+                    .fillMaxSize()
+                    // A destra più spazio: lì sotto c'è il simbolo di Hybris.
+                    .padding(start = COVER_INSET, end = 20.dp, top = COVER_INSET, bottom = COVER_INSET),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = track?.title?.ifBlank { null } ?: "Niente in riproduzione",
-                    maxLines = 1,
-                    style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Box(modifier = GlanceModifier.size(side).cornerRadius(14.dp).clickable(openApp)) {
+                    Image(
+                        provider = if (cover != null) ImageProvider(cover) else ImageProvider(R.drawable.logo_mark),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = GlanceModifier.fillMaxSize().cornerRadius(14.dp)
+                    )
+                }
+                Column(
+                    modifier = GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp)
+                ) {
+                    Text(
+                        text = track?.title?.ifBlank { null } ?: "Niente in riproduzione",
+                        maxLines = 1,
+                        style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    )
+                    Text(
+                        text = when {
+                            track == null -> "Tocca per aprire Hybris"
+                            track.artist.isNotBlank() -> track.artist
+                            else -> "Hybris"
+                        },
+                        maxLines = 1,
+                        style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp)
+                    )
+                }
+                val live = track?.live == true
+                ControlButton(
+                    icon = R.drawable.widget_previous,
+                    label = "Precedente",
+                    action = if (live && track?.hasPrevious == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PREVIOUS)) else null
                 )
-                Text(
-                    text = when {
-                        track == null -> "Tocca per aprire Hybris"
-                        track.artist.isNotBlank() -> track.artist
-                        else -> "Hybris"
-                    },
-                    maxLines = 1,
-                    style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp)
+                Spacer(GlanceModifier.width(2.dp))
+                val playing = track?.isPlaying == true
+                ControlButton(
+                    icon = if (playing) R.drawable.widget_pause else R.drawable.widget_play,
+                    label = if (playing) "Pausa" else "Riproduci",
+                    large = true,
+                    action = when {
+                        track == null -> openApp // niente da riprendere: si sceglie un brano nell'app
+                        playing -> actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PAUSE))
+                        else -> actionStartService(WidgetActions.playIntent(context), isForegroundService = true)
+                    }
+                )
+                Spacer(GlanceModifier.width(2.dp))
+                ControlButton(
+                    icon = R.drawable.widget_next,
+                    label = "Successivo",
+                    action = if (live && track?.hasNext == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_NEXT)) else null
                 )
             }
-            val live = track?.live == true
-            ControlButton(
-                icon = R.drawable.widget_previous,
-                label = "Precedente",
-                action = if (live && track?.hasPrevious == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PREVIOUS)) else null
-            )
-            Spacer(GlanceModifier.width(2.dp))
-            val playing = track?.isPlaying == true
-            ControlButton(
-                icon = if (playing) R.drawable.widget_pause else R.drawable.widget_play,
-                label = if (playing) "Pausa" else "Riproduci",
-                large = true,
-                action = when {
-                    track == null -> openApp // niente da riprendere: si sceglie un brano nell'app
-                    playing -> actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PAUSE))
-                    else -> actionStartService(WidgetActions.playIntent(context), isForegroundService = true)
-                }
-            )
-            Spacer(GlanceModifier.width(2.dp))
-            ControlButton(
-                icon = R.drawable.widget_next,
-                label = "Successivo",
-                action = if (live && track?.hasNext == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_NEXT)) else null
-            )
+            // Simbolo di Hybris piccolo e nero in basso a destra (fuori dalla zona dei tasti).
+            Box(
+                modifier = GlanceModifier.fillMaxSize().padding(end = 7.dp, bottom = 6.dp),
+                contentAlignment = Alignment.BottomEnd
+            ) {
+                Image(
+                    provider = ImageProvider(R.drawable.logo_mark),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(ColorProvider(Color.Black)),
+                    modifier = GlanceModifier.size(11.dp)
+                )
+            }
         }
     }
 
@@ -153,16 +181,30 @@ class HybrisWidget : GlanceAppWidget() {
 
     companion object {
         private val BACKGROUND = Color(0xF0121212)
-        private val SECONDARY = Color(0xFFA8A8A8)
+        /** Testo secondario sul colore della copertina (come nel mini player). */
+        private val SECONDARY = Color(0xB8FFFFFF)
         private val DISABLED = Color(0xFF5C5C5C)
-        private const val COVER_PX = 192
+        private const val COVER_PX = 288
+        private val COVER_INSET = 6.dp
+        /** Larghezza che resta sempre a titolo (110 dp) e tasti (116 dp) più i margini. */
+        private val REST_OF_ROW = 252.dp
 
-        @Volatile private var lastCover: Pair<String, Bitmap>? = null
+        /**
+         * Copertina quadrata alta quanto il widget (meno il bordo), finché a destra restano
+         * titolo e tasti leggibili; mai sotto i 40 dp.
+         */
+        internal fun coverSide(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) =
+            maxOf(40.dp, minOf(height - COVER_INSET * 2, width - REST_OF_ROW))
 
-        private fun cachedCover(url: String?): Bitmap? = lastCover?.takeIf { it.first == url }?.second
+        /** Copertina e colore di fondo (lo stesso tono scurito del mini player). */
+        class Cover(val bitmap: Bitmap, val tone: Int)
+
+        @Volatile private var lastCover: Pair<String, Cover>? = null
+
+        private fun cachedCover(url: String?): Cover? = lastCover?.takeIf { it.first == url }?.second
 
         /** Copertina piccola (i RemoteViews hanno un limite di memoria), dalla cache di Coil se c'è. */
-        private suspend fun loadCover(context: Context, url: String?): Bitmap? {
+        private suspend fun loadCover(context: Context, url: String?): Cover? {
             if (url.isNullOrBlank()) return null
             cachedCover(url)?.let { return it }
             val request = ImageRequest.Builder(context)
@@ -171,9 +213,13 @@ class HybrisWidget : GlanceAppWidget() {
                 .allowHardware(false)
                 .build()
             val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
-            val bitmap = squareCover(result.drawable.toBitmap(), url)
-            lastCover = url to bitmap
-            return bitmap
+            val cover = withContext(Dispatchers.Default) {
+                val bitmap = squareCover(result.drawable.toBitmap(), url)
+                // Il colore si legge a 24×24 come per il mini player: stesso tono, poco lavoro.
+                Cover(bitmap, com.hybris.app.ui.components.CoverColors.tone(Bitmap.createScaledBitmap(bitmap, 24, 24, true)))
+            }
+            lastCover = url to cover
+            return cover
         }
 
         /**

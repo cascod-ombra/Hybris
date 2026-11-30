@@ -86,7 +86,7 @@ internal fun AppearanceSettingsSection() {
     if (HybrisThemeChoice.appChoices.any { it.premium }) {
         Spacer(Modifier.height(4.dp))
         Text(
-            if (unlocked) "Colori riservati sbloccati: grazie per la licenza del backup OneDrive." else "Colori col lucchetto: con la licenza del backup OneDrive (Impostazioni › Backup OneDrive).",
+            if (unlocked) "Colori riservati sbloccati (Hybris Pro)." else "Colori col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro).",
             color = TextSecondary, fontSize = 12.sp
         )
     }
@@ -137,7 +137,7 @@ private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
 private val IconBackground = Color(0xFF121212)
 
 /** Tocco su un colore riservato senza licenza. */
-private const val PREMIUM_LOCKED = "Colore riservato a chi ha la licenza del backup OneDrive"
+private const val PREMIUM_LOCKED = "Colore riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro"
 
 /** Griglia a tre colonne: anteprima e nome sotto; il nome della scelta attiva è in grassetto. */
 @Composable

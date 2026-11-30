@@ -27,6 +27,10 @@ import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.HighQuality
+import androidx.compose.material.icons.outlined.SaveAlt
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Palette
@@ -75,26 +79,44 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Pagine delle impostazioni: in alto l'elenco delle categorie, ognuna apre la sua pagina. */
-internal enum class SettingsPage(val title: String, val subtitle: String, val icon: ImageVector, val group: String) {
-    AUDIO("Qualità audio", "Streaming e download", Icons.Outlined.GraphicEq, "Ascolto"),
-    SOUND("Suono", "Normalizzazione, equalizzatore, crossfade", Icons.Outlined.GraphicEq, "Ascolto"),
+/**
+ * Pagine delle impostazioni: in alto l'elenco delle categorie, ognuna apre la sua pagina.
+ * Le pagine con [hub] stanno dentro quella categoria (Audio › Qualità e Suono, Backup › manuale e
+ * OneDrive): l'elenco mostra solo le categorie, la categoria mostra le sue pagine.
+ */
+internal enum class SettingsPage(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val group: String,
+    val hub: String? = null,
+) {
+    AUDIO("Audio", "Qualità audio e suono", Icons.Outlined.GraphicEq, "Ascolto"),
+    QUALITY("Qualità audio", "Streaming e download", Icons.Outlined.HighQuality, "Ascolto", hub = "AUDIO"),
+    SOUND("Suono", "Normalizzazione, equalizzatore, crossfade", Icons.Outlined.Tune, "Ascolto", hub = "AUDIO"),
     PLAYBACK("Riproduzione", "Interruzioni e schermo spento", Icons.Outlined.PlayCircle, "Ascolto"),
     STORAGE("Dati e spazio", "Cache audio, brani offline, copertine", Icons.Outlined.Storage, "Libreria e dati"),
-    APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
     STATS("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Icons.Outlined.Insights, "Libreria e dati"),
-    BACKUP("Backup", "Esporta e importa la libreria", Icons.Outlined.Backup, "Libreria e dati"),
-    CLOUD("Backup OneDrive", "Playlist e preferiti al sicuro sul tuo OneDrive", Icons.Outlined.CloudUpload, "Libreria e dati"),
+    BACKUP("Backup", "Manuale in un file o automatico su OneDrive", Icons.Outlined.Backup, "Libreria e dati"),
+    BACKUP_FILE("Backup manuale", "Esporta e importa la libreria in un file, gratis", Icons.Outlined.SaveAlt, "Libreria e dati", hub = "BACKUP"),
+    CLOUD("Backup OneDrive", "Automatico sul tuo OneDrive, con Hybris Pro", Icons.Outlined.CloudUpload, "Libreria e dati", hub = "BACKUP"),
+    APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
     CONNECT("Connect", "Comanda il PC e sincronizza la libreria in Wi-Fi", Icons.Outlined.Devices, "Dispositivi"),
-    ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris")
+    PRO("Hybris Pro", "Cosa sblocca, quanto costa e come si attiva", Icons.Outlined.WorkspacePremium, "Hybris"),
+    ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris");
+
+    /** Pagine dentro questa categoria (vuoto se è una pagina normale). */
+    val children: List<SettingsPage> get() = entries.filter { it.hub == name }
+    val parent: SettingsPage? get() = hub?.let { valueOf(it) }
 }
 
 @Composable
 internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage? = null) {
     var pageName by rememberSaveable { mutableStateOf(initialPage?.name) }
     val page = pageName?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
-    // Indietro da una pagina torna all'elenco, non alla Home.
-    BackHandler(enabled = page != null) { pageName = null }
+    // Indietro da una pagina torna alla sua categoria o all'elenco, non alla Home.
+    val back = { pageName = page?.parent?.name }
+    BackHandler(enabled = page != null) { back() }
 
     if (page == null) {
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
@@ -108,7 +130,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                         modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 4.dp)
                     )
                 }
-                pages.forEach { p -> item(key = p.name) { CategoryRow(p) { pageName = p.name } } }
+                pages.filter { it.hub == null }.forEach { p -> item(key = p.name) { CategoryRow(p) { pageName = p.name } } }
             }
             item(key = "kofi") { KofiRow() }
         }
@@ -117,17 +139,19 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         run {
             item {
-                PageHeader(page.title) { pageName = null }
+                PageHeader(page.title, back)
                 Spacer(Modifier.height(8.dp))
                 when (page) {
-                    SettingsPage.AUDIO -> AudioPage(viewModel)
+                    SettingsPage.AUDIO, SettingsPage.BACKUP -> HubPage(page) { pageName = it.name }
+                    SettingsPage.QUALITY -> AudioPage(viewModel)
                     SettingsPage.SOUND -> SoundPage(viewModel)
                     SettingsPage.PLAYBACK -> PlaybackPage(viewModel)
                     SettingsPage.STORAGE -> StoragePage(viewModel)
                     SettingsPage.APPEARANCE -> AppearanceSettingsSection()
                     SettingsPage.STATS -> StatsPage(viewModel)
-                    SettingsPage.BACKUP -> BackupSettingsSection(viewModel)
-                    SettingsPage.CLOUD -> CloudSettingsSection()
+                    SettingsPage.BACKUP_FILE -> BackupSettingsSection(viewModel)
+                    SettingsPage.CLOUD -> CloudSettingsSection(onPro = { pageName = SettingsPage.PRO.name })
+                    SettingsPage.PRO -> ProSettingsSection(onCloud = { pageName = SettingsPage.CLOUD.name })
                     SettingsPage.CONNECT -> ConnectPanel(showTitle = false)
                     SettingsPage.ABOUT -> AboutPage(viewModel)
                 }
@@ -136,14 +160,20 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
     }
 }
 
+/** Categoria con più pagine (Audio, Backup): una riga per pagina, come l'elenco principale. */
+@Composable
+private fun HubPage(page: SettingsPage, open: (SettingsPage) -> Unit) {
+    page.children.forEach { p -> CategoryRow(p, inset = false) { open(p) } }
+}
+
 /** Riga di categoria: icona a contorno bianca, titolo, descrizione e freccia (stile Spotify). */
 @Composable
-private fun CategoryRow(page: SettingsPage, onClick: () -> Unit) {
+private fun CategoryRow(page: SettingsPage, inset: Boolean = true, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = if (inset) 16.dp else 4.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(page.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
@@ -211,7 +241,7 @@ private fun AppCard() {
 private fun PageHeader(title: String, onBack: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Torna alle impostazioni", tint = Color.White)
+            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Indietro", tint = Color.White)
         }
         Spacer(Modifier.width(4.dp))
         Text(title, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)

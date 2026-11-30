@@ -684,6 +684,7 @@ impl App {
                 }
             }
             ("cloud-lic", "button") | ("cloud-recheck", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
+            ("pro-go", "button") => self.pro_key(j),
             ("kofi", _) => {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::KOFI_URL).spawn();
             }

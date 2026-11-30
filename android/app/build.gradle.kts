@@ -39,6 +39,11 @@ android {
         buildConfigField("String", "CLOUD_LS_PRODUCT_ID", "\"${cloudId("hybris.lsProductId", "HYBRIS_LS_PRODUCT_ID")}\"")
         buildConfigField("String", "CLOUD_LS_VARIANT_ID", "\"${cloudId("hybris.lsVariantId", "HYBRIS_LS_VARIANT_ID")}\"")
         buildConfigField("String", "CLOUD_BUY_URL", "\"${cloudId("hybris.lsBuyUrl", "HYBRIS_LS_BUY_URL")}\"")
+        // Versione personale (quella mandata su Telegram): -Phybris.ownerPro=true, mai in
+        // local.properties, così l'APK pubblico non lo diventa per sbaglio. Segna il telefono
+        // come Pro una volta per sempre: resta Pro anche aggiornando dall'app con l'APK pubblico.
+        val ownerPro = (project.findProperty("hybris.ownerPro") as String?) == "true"
+        buildConfigField("boolean", "OWNER_PRO", "$ownerPro")
     }
 
     signingConfigs {

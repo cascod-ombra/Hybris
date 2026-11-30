@@ -219,7 +219,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         com.hybris.app.data.cloud.CloudManager(
             scope = appScope,
             ids = com.hybris.app.data.cloud.CloudIds.build(),
-            store = com.hybris.app.data.cloud.CloudStore(File(filesDir, "cloud/state.json"), com.hybris.app.data.connect.KeystoreTokenCipher("hybris_cloud_v1")),
+            store = com.hybris.app.data.cloud.CloudStore(File(filesDir, "cloud/state.json"), com.hybris.app.data.connect.KeystoreTokenCipher("hybris_cloud_v1"))
+                .also { if (BuildConfig.OWNER_PRO) it.markOwner() },
             http = com.hybris.app.data.cloud.OkCloudHttp(okHttpClient),
             snapshot = { backup.snapshot() },
             decode = { com.hybris.app.data.backup.BackupRepository.decodeBytes(it) },

@@ -61,7 +61,11 @@ impl Default for RestoreView {
 
 impl CloudView {
     pub fn new() -> CloudView {
-        let st = CloudState::load(&diag::data_dir());
+        let mut st = CloudState::load(&diag::data_dir());
+        if cloud::state::owner_build() && st.mark_owner() {
+            st.save(&diag::data_dir());
+            diag::log("Versione personale: questo PC è Pro per sempre");
+        }
         let ids = Ids::build();
         // All'avvio si controlla se c'è qualcosa da salvare (es. un salvataggio fallito prima di chiudere).
         let dirty_at = (st.linked() && st.instance_id.len() > 0).then(Instant::now);
@@ -123,6 +127,64 @@ fn today() -> timeutil::Date {
     timeutil::local_date(cloud::now_ms())
 }
 
+/// Stato di Hybris Pro in poche parole (titolo, dettaglio).
+pub(crate) fn pro_status(owner: bool, lic: Lic) -> (&'static str, &'static str) {
+    match lic {
+        _ if owner => ("Attivo", "Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app."),
+        Lic::Active => ("Attivo", "Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati."),
+        Lic::Stale => ("Da ricontrollare", "Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive."),
+        Lic::Expired => ("Sospeso", "La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla."),
+        Lic::None => ("Non attivo", "Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più."),
+    }
+}
+
+/// "1. …", "2. …" su righe separate.
+fn numbered(steps: &[&str]) -> String {
+    steps.iter().enumerate().map(|(i, s)| format!("{}. {s}", i + 1)).collect::<Vec<_>>().join("\n")
+}
+
+/// I passi del backup OneDrive; la versione personale non ha codice da inserire.
+pub(crate) fn cloud_how(owner: bool) -> String {
+    let mut steps = Vec::new();
+    if !owner {
+        steps.push("Attiva Hybris Pro con il codice di licenza.");
+    }
+    steps.push("Collega il tuo OneDrive: l'accesso si fa sul sito di Microsoft, Hybris non vede la password.");
+    steps.push("Da lì il backup va da solo dopo ogni modifica.");
+    steps.push(if owner {
+        "Su un PC nuovo o sul telefono colleghi lo stesso OneDrive e premi Ripristina."
+    } else {
+        "Su un PC nuovo o sul telefono attivi lo stesso codice, colleghi lo stesso OneDrive e premi Ripristina."
+    });
+    numbered(&steps)
+}
+
+#[cfg(test)]
+mod pro_tests {
+    use super::*;
+
+    #[test]
+    fn cloud_steps_are_numbered_and_owner_has_no_code() {
+        let buyer: Vec<String> = cloud_how(false).lines().map(String::from).collect();
+        assert_eq!(buyer.len(), 4);
+        assert!(buyer.iter().enumerate().all(|(i, l)| l.starts_with(&format!("{}. ", i + 1))));
+        assert!(buyer[0].contains("codice"));
+        let owner: Vec<String> = cloud_how(true).lines().map(String::from).collect();
+        assert_eq!(owner.len(), 3);
+        assert!(owner.iter().all(|l| !l.contains("codice")));
+    }
+
+    #[test]
+    fn pro_status_covers_every_state() {
+        assert_eq!(pro_status(true, Lic::None).0, "Attivo");
+        assert_eq!(pro_status(true, Lic::Expired).0, "Attivo");
+        assert_eq!(pro_status(false, Lic::Active).0, "Attivo");
+        assert_eq!(pro_status(false, Lic::Stale).0, "Da ricontrollare");
+        assert_eq!(pro_status(false, Lic::Expired).0, "Sospeso");
+        assert_eq!(pro_status(false, Lic::None).0, "Non attivo");
+    }
+}
+
 pub(crate) const WHAT: &str = "Salva sul tuo OneDrive personale le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti, il tema e la qualità audio, con una copia al giorno tenuta 30 giorni. Niente audio né testi. I file vanno nella cartella App › Hybris, direttamente da questo PC a Microsoft, senza server di Hybris in mezzo.";
 
 const LINK_BODY: &str = "Cosa si salva: le playlist con l'ordine dei brani, i preferiti (titolo, artista, copertina di ogni brano), gli ultimi 10.000 ascolti, il tema e la qualità audio. Niente audio né testi.\n\nDove: nella cartella App › Hybris del tuo OneDrive personale, l'ultima copia di questo PC più una copia al giorno, tenuta 30 giorni. I file vanno direttamente da qui a Microsoft.\n\nPermesso chiesto: \"Files.ReadWrite.AppFolder\", cioè leggere e scrivere solo nella cartella di Hybris. Il resto del tuo OneDrive resta invisibile all'app.\n\nL'accesso si fa nel browser, sul sito di Microsoft: Hybris non vede la tua password.";
@@ -171,26 +233,80 @@ impl App {
 
     // ------------------------------------------------------------------ pagina
 
+    /// Impostazioni › Hybris Pro (come ProSettings.kt di Android).
+    pub(super) fn pro_page(&self, out: &mut Built) {
+        let c = &self.cloud;
+        let owner = c.st.owner();
+        let lic = c.st.lic(Self::cloud_now());
+        let active = owner || lic.usable();
+        out.back_title = "Hybris Pro".into();
+        let (state, detail) = pro_status(owner, lic);
+        out.push(B { kind: K::Info, title: format!("Hybris Pro: {state}"), subtitle: detail.into(), ..Default::default() }, Act::None);
+        out.section("Cosa sblocca");
+        out.push(B { kind: K::Info, title: "Backup automatico su OneDrive".into(), subtitle: "Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.".into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: "Ripristino da OneDrive".into(), subtitle: "Su questo PC, su un PC nuovo o sul telefono: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.".into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: "Colori riservati".into(), subtitle: "Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).".into(), ..Default::default() }, Act::None);
+        out.section("Cosa resta gratis");
+        out.push(B { kind: K::Text, subtitle: "Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).".into(), ..Default::default() }, Act::None);
+        out.section("Quanto costa");
+        out.push(B { kind: K::Text, subtitle: "9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.".into(), ..Default::default() }, Act::None);
+        out.section("Come si attiva");
+        let first = if buy_url().is_some() { "Acquista il codice con il pulsante Acquista qui sotto." } else { "Procurati un codice di licenza." };
+        let steps = [first, "Apri Backup › Backup OneDrive, premi Inserisci il codice e incollalo.", "Premi Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo."];
+        out.push(B { kind: K::Text, subtitle: numbered(&steps), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Text, subtitle: "La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online.".into(), ..Default::default() }, Act::None);
+        let mut cards = vec![button(if active { "Apri Backup OneDrive" } else { "Ho già un codice" }, Ic::BackupOutline, 1)];
+        if !active && buy_url().is_some() {
+            cards.push(button("Acquista", Ic::Favorite, 1));
+        }
+        out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Key("pro-go"));
+    }
+
+    /// Pulsanti "pro-go": dalla pagina Backup OneDrive (0 = Hybris Pro) o dalla pagina Pro
+    /// (0 = Backup OneDrive, 1 = Acquista).
+    pub(super) fn pro_key(&mut self, j: usize) {
+        let on_pro = matches!(self.stack.last(), Some((super::Page::Settings(SettingsPage::Pro), _)));
+        match (on_pro, j) {
+            (false, _) => self.open_target(super::pages::Target::Settings(SettingsPage::Pro)),
+            (true, 0) => self.open_target(super::pages::Target::Settings(SettingsPage::Cloud)),
+            (true, _) => {
+                if let Some(u) = buy_url() {
+                    let _ = std::process::Command::new("explorer.exe").arg(u).spawn();
+                }
+            }
+        }
+    }
+
     pub(super) fn cloud_page(&self, out: &mut Built) {
         let c = &self.cloud;
         let now = Self::cloud_now();
         out.back_title = "Backup OneDrive".into();
         out.section("Le tue playlist al sicuro");
         out.push(B { kind: K::Text, subtitle: WHAT.into(), ..Default::default() }, Act::None);
-        if !c.ids.license_ready() || !c.ids.onedrive_ready() {
+        let owner = c.st.owner();
+        let (state, detail) = pro_status(owner, c.st.lic(now));
+        out.push(B { kind: K::Info, title: format!("Hybris Pro: {state}"), subtitle: detail.into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Buttons, cards: vec![button("Cosa dà Hybris Pro", Ic::Smart, 1)], ..Default::default() }, Act::Key("pro-go"));
+        if !(c.ids.license_ready() || owner) || !c.ids.onedrive_ready() {
             out.push(
-                B { kind: K::Info, title: "Non disponibile".into(), subtitle: "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup) funziona sempre.".into(), ..Default::default() },
+                B { kind: K::Info, title: "Non disponibile".into(), subtitle: "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup › Backup manuale) funziona sempre.".into(), ..Default::default() },
                 Act::None,
             );
             return;
         }
+        out.section("Come funziona");
+        out.push(B { kind: K::Text, subtitle: cloud_how(owner), ..Default::default() }, Act::None);
         if let Some(b) = c.busy {
             out.push(B { kind: K::Info, title: "In corso".into(), subtitle: b.into(), ..Default::default() }, Act::None);
         }
-        out.section("Licenza");
+        // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
+        if !owner {
+            out.section("Licenza");
+        }
         match c.st.lic(now) {
+            _ if owner => {}
             Lic::None => {
-                out.push(B { kind: K::Info, title: "Non attiva".into(), subtitle: "Acquisto una tantum di 9,90 €: un codice vale per due dispositivi, un telefono e un PC.".into(), ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: "Non attiva".into(), subtitle: "Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.".into(), ..Default::default() }, Act::None);
                 let mut cards = vec![button("Inserisci il codice", Ic::Check, 1)];
                 if buy_url().is_some() {
                     cards.push(button("Acquista", Ic::Favorite, 1));

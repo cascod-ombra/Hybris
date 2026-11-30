@@ -1410,8 +1410,7 @@ impl App {
             (
                 "Ascolto",
                 &[
-                    ("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality),
-                    ("Suono", "Normalizzazione, equalizzatore, crossfade", Ic::GraphicEq, SettingsPage::Sound),
+                    ("Audio", "Qualità audio e suono", Ic::GraphicEq, SettingsPage::AudioHub),
                 ],
             ),
             (
@@ -1419,13 +1418,18 @@ impl App {
                 &[
                     ("Dati e spazio", "Cache audio, brani offline, copertine", Ic::StorageOutline, SettingsPage::Storage),
                     ("Statistiche e privacy", "Ascolti, Wrapped, stato su Discord", Ic::InsightsOutline, SettingsPage::Privacy),
-                    ("Backup", "Esporta e importa la libreria", Ic::BackupOutline, SettingsPage::Backup),
-                    ("Backup OneDrive", "Playlist, preferiti e cronologia al sicuro sul tuo OneDrive", Ic::BackupOutline, SettingsPage::Cloud),
+                    ("Backup", "Manuale in un file o automatico su OneDrive", Ic::BackupOutline, SettingsPage::BackupHub),
                 ],
             ),
             ("Personalizza", &[("Aspetto", "Tema dell'app", Ic::PaletteOutline, SettingsPage::Appearance)]),
             ("Dispositivi", &[("Connect", "Telefono come telecomando, libreria sincronizzata in Wi-Fi", Ic::Devices, SettingsPage::Connect)]),
-            ("Hybris", &[("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Ic::InfoOutline, SettingsPage::Info)]),
+            (
+                "Hybris",
+                &[
+                    ("Hybris Pro", "Cosa sblocca, quanto costa e come si attiva", Ic::Smart, SettingsPage::Pro),
+                    ("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Ic::InfoOutline, SettingsPage::Info),
+                ],
+            ),
         ];
         for (group, cats) in groups {
             out.add(B::titled(K::Group, group));
@@ -1441,7 +1445,28 @@ impl App {
 
     fn build_settings_page(&self, page: SettingsPage) -> Built {
         let mut out = Built::new();
+        // Categorie con più pagine: una riga per pagina, come l'elenco principale.
+        let hub: &[(&str, &str, Ic, SettingsPage)] = match page {
+            SettingsPage::AudioHub => &[
+                ("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality),
+                ("Suono", "Normalizzazione, equalizzatore, crossfade", Ic::Equalizer, SettingsPage::Sound),
+            ],
+            SettingsPage::BackupHub => &[
+                ("Backup manuale", "Esporta e importa la libreria in un file, gratis", Ic::Upload, SettingsPage::Backup),
+                ("Backup OneDrive", "Automatico sul tuo OneDrive, con Hybris Pro", Ic::BackupOutline, SettingsPage::Cloud),
+            ],
+            _ => &[],
+        };
+        if !hub.is_empty() {
+            out.back_title = if page == SettingsPage::AudioHub { "Audio" } else { "Backup" }.into();
+            for (t, s, ic, p) in hub {
+                out.push(B { kind: K::Category, title: (*t).into(), subtitle: (*s).into(), icon: *ic, ..Default::default() }, Act::Open(Target::Settings(*p)));
+            }
+            return out;
+        }
         match page {
+            SettingsPage::AudioHub | SettingsPage::BackupHub => {}
+            SettingsPage::Pro => self.pro_page(&mut out),
             SettingsPage::Quality => {
                 out.back_title = "Qualità audio".into();
                 out.section("Qualità in streaming");
@@ -1514,9 +1539,9 @@ impl App {
                 out.text(
                     "",
                     if unlocked {
-                        "Corallo, Lavanda e Ghiaccio: grazie per sostenere Hybris con la licenza del backup OneDrive."
+                        "Corallo, Lavanda e Ghiaccio: grazie per sostenere Hybris con Hybris Pro."
                     } else {
-                        "Corallo, Lavanda e Ghiaccio sono per chi sostiene Hybris: si sbloccano con la licenza del backup OneDrive (Impostazioni › Backup OneDrive)."
+                        "Corallo, Lavanda e Ghiaccio sono per chi sostiene Hybris: si sbloccano con Hybris Pro (Impostazioni › Hybris Pro)."
                     },
                 );
                 out.section("Grafica");
@@ -1577,7 +1602,7 @@ impl App {
                 out.add(B { kind: K::Info, title: "Cartella".into(), subtitle: crate::store::offline_dir().display().to_string(), ..Default::default() });
             }
             SettingsPage::Backup => {
-                out.back_title = "Backup".into();
+                out.back_title = "Backup manuale".into();
                 out.section("File di backup");
                 out.text("", "Playlist, cuori, tag, ascolti e testi in un file tuo.");
                 out.push(B { kind: K::Buttons, cards: vec![button("Esporta", Ic::Upload, 0), button("Importa", Ic::Download, 1)], ..Default::default() }, Act::Key("backup"));

@@ -32,7 +32,12 @@ data class CloudState(
     /** Ultimo giorno locale ("YYYY-MM-DD") con la copia del giorno salvata. */
     val versionDay: String = "",
     /** Proposta di ripristino al primo collegamento già fatta su questo dispositivo. */
-    val restoreOffered: Boolean = false
+    val restoreOffered: Boolean = false,
+    /**
+     * Telefono segnato Pro dalla versione personale (BuildConfig.OWNER_PRO): cifrato col Keystore
+     * e legato a [deviceId], quindi non si copia su un altro telefono. Lo legge ogni versione.
+     */
+    val ownerEnc: String = ""
 ) {
     val fileName: String get() = CloudFile.fileName(CloudFile.PLATFORM, deviceId)
 
@@ -96,10 +101,21 @@ class CloudStore(private val file: File, private val cipher: TokenCipher) {
         sealed.takeIf { it.isNotEmpty() }?.let { cipher.open(it) }?.toString(Charsets.UTF_8)?.takeIf { it.isNotEmpty() }
 
     fun licenseKey(): String? = open(state.licenseEnc)
+
+    /** Pro senza licenza: segnato dalla versione personale su questo telefono. */
+    val owner: Boolean get() = open(state.ownerEnc) == ownerMark()
+
+    private fun ownerMark() = "hybris-owner-pro:${state.deviceId}"
+
+    /** Chiamata dalla versione personale a ogni avvio: scrive solo la prima volta. */
+    fun markOwner() {
+        if (!owner) update { it.copy(ownerEnc = seal(ownerMark())) }
+    }
     fun refreshToken(): String? = open(state.refreshEnc)
     val linked: Boolean get() = refreshToken() != null
 
     fun lic(now: Long): Lic = when {
+        owner -> Lic.ACTIVE
         state.instanceId.isEmpty() || licenseKey() == null -> Lic.NONE
         now - state.validatedAt > CloudState.EXPIRE_MS -> Lic.EXPIRED
         now - state.validatedAt > CloudState.GRACE_MS -> Lic.STALE
