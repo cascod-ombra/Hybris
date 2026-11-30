@@ -1174,7 +1174,7 @@ impl Control {
                 *self.sh.session.lock().unwrap() = None;
                 *self.sh.status.lock().unwrap() = Status::default();
             }
-            Cmd::Volume(v) => self.sh.volume.store(v.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed),
+            Cmd::Volume(v) => self.sh.volume.store(crate::dsp::volume_gain(v).to_bits(), Ordering::Relaxed),
             Cmd::Fx(fx) => {
                 *self.sh.fx.lock().unwrap() = fx;
                 self.sh.fx_ver.fetch_add(1, Ordering::Release);

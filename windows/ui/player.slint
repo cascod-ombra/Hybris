@@ -809,7 +809,7 @@ component UpNextRow inherits Rectangle {
 
 // Riga di "Artisti e album" (LinkRow di LinksSheet.kt): copertina 56, tonda per gli artisti con
 // Segui (attivo quando è arrivata la pagina dell'artista), ⊕ / ✓ per salvare l'album.
-component LinkRow inherits Rectangle {
+export component LinkRow inherits Rectangle {
     in property <Block> b;
     callback open();
     callback follow();

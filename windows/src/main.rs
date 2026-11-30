@@ -421,7 +421,8 @@ fn cli_queue(http: ureq::Agent, repo: Arc<ConfigRepository>, secs: u64, mode: &s
     let start_q = settings::Settings::load_from(&settings::Settings::path()).quality();
     let player = audio::Player::new(ex, start_q);
     let tracks: Vec<queue::Track> = ids.iter().map(|id| queue::Track { id: id.clone(), title: id.clone(), ..Default::default() }).collect();
-    player.send(Cmd::Volume(0.3));
+    // 0,67 sulla barra = guadagno 0,3 (curva di dsp::volume_gain).
+    player.send(Cmd::Volume(0.67));
     // Crossfade e normalizzazione: si misura quello che Hybris consegna a Windows (HYBRIS_TEST_TAP).
     let meter = mode == "crossfade" || mode == "norm" || mode == "raw";
     if meter {

@@ -232,6 +232,17 @@ pub fn fade_out(t: f32) -> f32 {
 /// Secondi di crossfade che si possono scegliere (0 = spento), come su Android.
 pub const CROSSFADE_STEPS: [u32; 6] = [0, 2, 4, 6, 8, 12];
 
+/// Guadagno per la posizione della barra del volume (0–1). L'orecchio sente in decibel: con la
+/// barra lineare metà corsa era appena -6 dB e il volume di sottofondo stava sul pelo dello zero.
+/// Con la curva al cubo (come molti player) metà barra è -18 dB, un terzo circa -30 dB, e il
+/// massimo resta il suono pieno.
+pub fn volume_gain(v: f32) -> f32 {
+    if !v.is_finite() {
+        return 0.0;
+    }
+    v.clamp(0.0, 1.0).powi(3)
+}
+
 /// Il crossfade parte se il brano è abbastanza lungo: almeno tre volte la dissolvenza, così i
 /// brani brevi (intro, interludi) non vengono mangiati.
 pub fn crossfade_fits(duration_ms: u64, fade_ms: u64) -> bool {
@@ -258,6 +269,25 @@ mod tests {
 
     fn db(x: f64) -> f64 {
         20.0 * x.log10()
+    }
+
+    #[test]
+    fn volume_bar_follows_the_ear() {
+        let db = |v: f32| 20.0 * volume_gain(v).log10();
+        assert_eq!(volume_gain(0.0), 0.0);
+        assert_eq!(volume_gain(1.0), 1.0);
+        assert_eq!(volume_gain(2.0), 1.0);
+        assert_eq!(volume_gain(-1.0), 0.0);
+        assert_eq!(volume_gain(f32::NAN), 0.0);
+        assert!((db(0.5) + 18.06).abs() < 0.1, "{}", db(0.5));
+        // Sottofondo (-30 dB): a un terzo della barra, non più sul pelo dello zero (prima 3 %).
+        assert!((db(0.32) + 30.0).abs() < 0.5, "{}", db(0.32));
+        let mut last = -1.0;
+        for i in 0..=100 {
+            let g = volume_gain(i as f32 / 100.0);
+            assert!(g > last, "{i}");
+            last = g;
+        }
     }
 
     #[test]
