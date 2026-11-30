@@ -125,6 +125,8 @@ impl Tracker {
             skipped,
             source,
             recommended: t.recommended,
+            // Lo decide chi registra l'ascolto (la libreria sa quali ID sono puntate).
+            podcast: false,
         })
     }
 }

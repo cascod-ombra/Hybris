@@ -44,11 +44,15 @@ pub struct Settings {
     pub crossfade_s: u32,
     /// Stato su Discord ("Sta ascoltando"): spento finché non lo accendi tu.
     pub discord: bool,
+    /// `volume` è la posizione della barra con la curva di dsp::volume_gain (0.07). Prima era
+    /// il guadagno lineare: si converte una volta, così il volume resta quello che era.
+    #[serde(default)]
+    pub volume_curve: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false, volume_curve: true }
     }
 }
 
@@ -94,6 +98,11 @@ impl Settings {
             s.renderer = "software".into();
             let _ = s.save_to(p);
         }
+        if !s.volume_curve {
+            s.volume_curve = true;
+            s.volume = s.volume.clamp(0.0, 1.0).cbrt();
+            let _ = s.save_to(p);
+        }
         s
     }
 
@@ -108,6 +117,23 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_volume_keeps_sounding_the_same_with_the_new_bar() {
+        let dir = std::env::temp_dir().join(format!("hybris-volume-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        // File di prima: niente volume_curve, guadagno lineare 0,03 (sottofondo sul pelo dello zero).
+        std::fs::write(&p, r#"{"volume": 0.03, "theme": "adattivo", "adattivoOnce": true}"#).unwrap();
+        let s = Settings::load_from(&p);
+        assert!(s.volume_curve);
+        assert!((crate::dsp::volume_gain(s.volume) - 0.03).abs() < 1e-4, "{}", s.volume);
+        assert!((0.3..0.32).contains(&s.volume));
+        // Una volta sola: alla riapertura non si converte di nuovo.
+        assert_eq!(Settings::load_from(&p).volume, s.volume);
+        assert_eq!(Settings::default().volume, 1.0);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn round_trip_and_bad_files() {

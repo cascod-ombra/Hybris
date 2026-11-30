@@ -9,7 +9,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::model::{Ic, B};
 use super::pages::{album_url, Act, Origin, Target, TrackAct};
 use super::BlockKind as K;
-use super::{spawn, App};
+use super::actions::Dialog;
+use super::{spawn, App, Load};
+use crate::ytmusic::{AlbumItem, ArtistItem};
 use crate::diag;
 use crate::lyrics::LrcLine;
 use crate::queue::Track;
@@ -142,8 +144,17 @@ impl App {
     /// Righe della scheda: prima gli artisti (con Segui), poi l'album.
     pub(crate) fn render_links(&mut self) {
         let Some(LinksCard { links: Some(l), thumb, photos, saving, .. }) = &self.links else { return };
+        let blocks = self.link_rows(l, thumb, photos, *saving);
+        let acts = vec![Act::Key("player-link"); blocks.len()];
+        self.np().set_links_state(if blocks.is_empty() { 2 } else { 1 });
+        let ui = self.ui.clone_strong();
+        self.links_list.sync(blocks, acts, &ui);
+    }
+
+    /// Artisti (con Segui) e album (con ⊕): le stesse righe nella scheda del player e nella
+    /// finestra che si apre toccando gli artisti di un brano.
+    pub(crate) fn link_rows(&self, l: &SongLinks, thumb: &str, photos: &HashMap<String, String>, saving: bool) -> Vec<B> {
         let mut blocks = Vec::new();
-        let mut acts = Vec::new();
         for a in &l.artists {
             let following = self.lib.is_following(&a.id);
             blocks.push(B {
@@ -158,7 +169,6 @@ impl App {
                 flag: photos.contains_key(&a.id),
                 ..Default::default()
             });
-            acts.push(Act::Key("player-link"));
         }
         if let Some(al) = &l.album {
             let saved = self.album_saved(&al.id, &al.title);
@@ -166,19 +176,16 @@ impl App {
                 kind: K::Browse,
                 title: al.title.clone(),
                 subtitle: "Album".into(),
-                cover: if al.thumb.is_empty() { thumb.clone() } else { al.thumb.clone() },
+                cover: if al.thumb.is_empty() { thumb.to_string() } else { al.thumb.clone() },
                 icon: if saved { Ic::CheckCircle } else { Ic::AddCircle },
                 favorite: saved,
                 extra: if saved { "Album già in libreria".into() } else { "Salva l'album in libreria".into() },
                 // In salvataggio: il pulsante gira.
-                flag: *saving,
+                flag: saving,
                 ..Default::default()
             });
-            acts.push(Act::Key("player-link"));
         }
-        self.np().set_links_state(if blocks.is_empty() { 2 } else { 1 });
-        let ui = self.ui.clone_strong();
-        self.links_list.sync(blocks, acts, &ui);
+        blocks
     }
 
     /// Tocco su una riga di "Artisti e album": apre la pagina, oppure Segui sull'artista.
@@ -194,19 +201,10 @@ impl App {
         match (kind, artist) {
             ("pill", Some(a)) => {
                 let Some(image) = photo else { return };
-                let on = !self.lib.is_following(&a.id);
-                self.lib.set_following(&a.id, &a.name, &image, on);
-                if on {
-                    self.toast(format!("Segui {}: le sue uscite in Home", a.name));
-                    self.check_artist_releases(a.id.clone());
-                } else {
-                    self.rel.forget(&a.id);
-                    self.toast(format!("Non segui più {}", a.name));
-                }
+                self.toggle_follow(&a, &image);
                 self.render_links();
-                self.render();
             }
-            ("pill", None) => self.save_link_album(),
+            ("pill", None) => self.save_link_album(false),
             _ => {
                 self.ui.set_show_full(false);
                 self.ui.invoke_player_opened(false);
@@ -217,25 +215,61 @@ impl App {
 }
 
 impl App {
+    /// Segui / smetti di seguire un artista (dalla scheda del player o dalla finestra degli artisti).
+    pub(crate) fn toggle_follow(&mut self, a: &ArtistItem, image: &str) {
+        let on = !self.lib.is_following(&a.id);
+        self.lib.set_following(&a.id, &a.name, image, on);
+        if on {
+            self.toast(format!("Segui {}: le sue uscite in Home", a.name));
+            self.check_artist_releases(a.id.clone());
+        } else {
+            self.rel.forget(&a.id);
+            self.toast(format!("Non segui più {}", a.name));
+        }
+        self.render();
+    }
+
+    /// Album e stato "in salvataggio" della scheda del player o della finestra degli artisti.
+    fn link_album(&mut self, dialog: bool) -> Option<(AlbumItem, &mut bool)> {
+        if dialog {
+            match self.dialog.as_mut() {
+                Some(Dialog::Links { load: Load::Ready(l), saving, .. }) => Some((l.album.clone()?, saving)),
+                _ => None,
+            }
+        } else {
+            let card = self.links.as_mut()?;
+            Some((card.links.as_ref()?.album.clone()?, &mut card.saving))
+        }
+    }
+
+    fn redraw_links(&mut self, dialog: bool) {
+        if dialog {
+            if matches!(self.dialog, Some(Dialog::Links { .. })) {
+                self.show_dialog();
+            }
+        } else {
+            self.render_links();
+        }
+    }
+
     /// ⊕ sull'album: si leggono i brani e si salva nella libreria (saveAlbum di Android).
-    fn save_link_album(&mut self) {
-        let Some(card) = self.links.as_mut() else { return };
-        let Some(al) = card.links.as_ref().and_then(|l| l.album.clone()) else { return };
-        if card.saving {
+    pub(crate) fn save_link_album(&mut self, dialog: bool) {
+        let Some((al, busy)) = self.link_album(dialog).map(|(al, s)| (al, *s)) else { return };
+        if busy {
             return;
         }
         if self.album_saved(&al.id, &al.title) {
             self.toast("Album già in libreria");
             return;
         }
-        if let Some(card) = self.links.as_mut() {
-            card.saving = true;
+        if let Some((_, saving)) = self.link_album(dialog) {
+            *saving = true;
         }
-        self.render_links();
+        self.redraw_links(dialog);
         let id = al.id.clone();
         spawn(&self.net, move |n| n.yt().album(&id).map_err(|e| e.to_string()), move |app, r| {
-            if let Some(card) = app.links.as_mut() {
-                card.saving = false;
+            if let Some((_, saving)) = app.link_album(dialog) {
+                *saving = false;
             }
             match r {
                 Ok(p) if !p.tracks.is_empty() => {
@@ -245,8 +279,56 @@ impl App {
                 Ok(_) => app.toast("Album senza brani riproducibili"),
                 Err(e) => app.toast(format!("Album non salvato: {}", super::friendly(&e))),
             }
-            app.render_links();
+            app.redraw_links(dialog);
         });
+    }
+
+    /// Foto grandi degli artisti della finestra (servono anche per Segui, come nella scheda).
+    pub(crate) fn load_dialog_link_photos(&mut self) {
+        let Some(Dialog::Links { track, load: Load::Ready(l), .. }) = &self.dialog else { return };
+        for a in &l.artists {
+            let (id, tid) = (a.id.clone(), track.id.clone());
+            let id2 = id.clone();
+            spawn(&self.net, move |n| n.yt().artist(&id).map(|p| p.image).map_err(|e| e.to_string()), move |app, r| {
+                let Some(Dialog::Links { track, photos, .. }) = app.dialog.as_mut() else { return };
+                if track.id != tid {
+                    return;
+                }
+                match r {
+                    Ok(img) => {
+                        photos.insert(id2, img);
+                        app.show_dialog();
+                    }
+                    Err(e) => diag::log(format!("UI: pagina dell'artista non letta: {e}")),
+                }
+            });
+        }
+    }
+
+    /// Tocco nella finestra degli artisti: apre la pagina, oppure Segui / salva l'album.
+    pub(crate) fn dialog_link(&mut self, kind: &str, row: usize) {
+        let Some(Dialog::Links { load: Load::Ready(l), photos, .. }) = &self.dialog else { return };
+        let artist = l.artists.get(row).cloned();
+        let target = match (&artist, &l.album) {
+            (Some(a), _) => Target::Artist { id: a.id.clone(), name: a.name.clone() },
+            (None, Some(al)) if row == l.artists.len() => Target::Album { id: al.id.clone(), title: al.title.clone() },
+            _ => return,
+        };
+        let photo = artist.as_ref().and_then(|a| photos.get(&a.id).cloned());
+        match (kind, artist) {
+            ("pill", Some(a)) => {
+                let Some(image) = photo else { return };
+                self.toggle_follow(&a, &image);
+                self.show_dialog();
+                // La scheda del player mostra lo stesso artista: anche lì cambia Segui.
+                self.render_links();
+            }
+            ("pill", None) => self.save_link_album(true),
+            _ => {
+                self.close_dialog();
+                self.open_target(target);
+            }
+        }
     }
 }
 

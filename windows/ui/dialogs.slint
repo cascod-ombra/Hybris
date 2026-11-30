@@ -3,7 +3,8 @@
 // Il contenuto lo decide Rust; le liste dentro la finestra sono blocchi (lista "dialog").
 
 import { ListView } from "std-widgets.slint";
-import { Theme, Icons } from "theme.slint";
+import { Theme, Icons, Bridge } from "theme.slint";
+import { LinkRow } from "player.slint";
 import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field } from "components.slint";
 import { Block, Card, BlockView } from "blocks.slint";
 
@@ -228,13 +229,27 @@ export component DialogOverlay inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            if DialogState.blocks.length > 0: ListView {
+            if DialogState.blocks.length > 0 && DialogState.style != 2: ListView {
                 vertical-stretch: 1;
                 min-height: min(root.list-max, DialogState.blocks.length * 72px);
                 for b[i] in DialogState.blocks: BlockView {
                     block: b;
                     index: i;
                     list: "dialog";
+                }
+            }
+            // Artisti e album di un brano: le righe della scheda del player, con Segui e ⊕.
+            if DialogState.blocks.length > 0 && DialogState.style == 2: ListView {
+                vertical-stretch: 1;
+                min-height: min(root.list-max, DialogState.blocks.length * 72px);
+                for b[i] in DialogState.blocks: HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    LinkRow {
+                        b: b;
+                        open => { Bridge.act("dialog", "open", i, 0); }
+                        follow => { Bridge.act("dialog", "pill", i, 0); }
+                    }
                 }
             }
             if DialogState.style != 1: HorizontalLayout {

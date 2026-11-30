@@ -64,6 +64,9 @@ struct Data {
     sorts: HashMap<String, SortRow>,
     #[serde(default)]
     meta: HashMap<String, MetaRow>,
+    /// ID riconosciuti come puntate di podcast (fuori da statistiche e Wrapped).
+    #[serde(default)]
+    podcasts: HashSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -594,7 +597,41 @@ impl Library {
         &self.plays
     }
 
-    pub fn record_play(&mut self, p: BPlay) {
+    pub fn is_podcast(&self, id: &str) -> bool {
+        self.data.podcasts.contains(id)
+    }
+
+    /// `id` è una puntata di podcast: lo restano anche gli ascolti già salvati.
+    pub fn mark_podcast(&mut self, id: &str) {
+        if !self.data.podcasts.insert(id.to_string()) {
+            return;
+        }
+        self.save();
+        let mut changed = false;
+        for p in self.plays.iter_mut().filter(|p| p.track_id == id && !p.podcast) {
+            p.podcast = true;
+            changed = true;
+        }
+        if changed {
+            self.rewrite_plays();
+        }
+    }
+
+    /// Riscrive tutti gli ascolti (file temporaneo e poi rinomina: mai un file a metà).
+    fn rewrite_plays(&self) {
+        let mut out = String::new();
+        for p in &self.plays {
+            out.push_str(&serde_json::to_string(p).unwrap_or_default());
+            out.push('\n');
+        }
+        let tmp = self.plays_path.with_extension("jsonl.tmp");
+        if let Err(e) = std::fs::write(&tmp, out).and_then(|_| std::fs::rename(&tmp, &self.plays_path)) {
+            crate::diag::log(format!("Ascolti non aggiornati su disco: {e}"));
+        }
+    }
+
+    pub fn record_play(&mut self, mut p: BPlay) {
+        p.podcast |= self.is_podcast(&p.track_id);
         let line = serde_json::to_string(&p).unwrap_or_default();
         let res = std::fs::OpenOptions::new().create(true).append(true).open(&self.plays_path).and_then(|mut f| writeln!(f, "{line}"));
         if let Err(e) = res {
@@ -935,6 +972,41 @@ mod tests {
     }
 
     #[test]
+    fn podcast_episodes_are_remembered_also_in_older_plays() {
+        let dir = tmpdir("podcast");
+        let mut lib = Library::open(&dir);
+        let play = |id: &str| BPlay {
+            track_id: id.into(),
+            title: "T".into(),
+            artist: "A".into(),
+            primary_artist: "A".into(),
+            thumb_url: String::new(),
+            started_at: 5,
+            listened_ms: 600_000,
+            duration_ms: 1_200_000,
+            completed: false,
+            skipped: false,
+            source: String::new(),
+            recommended: false,
+            podcast: false,
+        };
+        lib.record_play(play("song"));
+        lib.record_play(play("ep"));
+        lib.mark_podcast("ep");
+        lib.mark_podcast("ep");
+        lib.record_play(play("ep"));
+        drop(lib);
+        let lib = Library::open(&dir);
+        assert!(lib.is_podcast("ep") && !lib.is_podcast("song"));
+        let got: Vec<_> = lib.plays().iter().map(|p| (p.track_id.as_str(), p.podcast)).collect();
+        assert_eq!(got, [("song", false), ("ep", true), ("ep", true)]);
+        assert!(!dir.join("plays.jsonl.tmp").exists());
+        // Un brano normale non scrive il campo: il file resta come prima.
+        let raw = std::fs::read_to_string(dir.join("plays.jsonl")).unwrap();
+        assert_eq!(raw.matches("podcast").count(), 2);
+    }
+
+    #[test]
     fn playlists_favorites_tags_persist() {
         let dir = tmpdir("lib");
         let mut lib = Library::open(&dir);
@@ -963,6 +1035,7 @@ mod tests {
             skipped: false,
             source: "Prova".into(),
             recommended: false,
+            podcast: false,
         });
         drop(lib);
         let lib = Library::open(&dir);

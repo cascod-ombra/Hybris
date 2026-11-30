@@ -151,6 +151,10 @@ class MusicPlaybackService : MediaLibraryService() {
         serviceScope.launch {
             com.hybris.app.data.extractor.SongLooks.flow.collect { (id, song) -> applyLook(id, song) }
         }
+        // Puntata di podcast: anche gli ascolti salvati prima di saperlo escono da statistiche e Wrapped.
+        serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            com.hybris.app.data.extractor.Podcasts.flow.collect { id -> runCatching { app.stats.markPodcast(id) } }
+        }
 
         // Timer di spegnimento: a tempo mette in pausa allo scadere, "fine brano" usa la pausa a
         // fine elemento di ExoPlayer (così il brano dopo non parte nemmeno per un istante).

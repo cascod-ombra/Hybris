@@ -2,7 +2,7 @@
 //! riproduzione, playlist, tag, importazione, backup, Wrapped. Copiato da MainViewModel.kt.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -62,7 +62,8 @@ pub enum Dialog {
     Import { cancel: Arc<AtomicBool>, busy: bool },
     AddTo { tracks: Vec<Track> },
     Tags { tracks: Vec<Track> },
-    Links { track: Track, load: Load<SongLinks> },
+    /// Artisti e album di un brano, con Segui e ⊕ (foto degli artisti, album in salvataggio).
+    Links { track: Track, load: Load<SongLinks>, photos: HashMap<String, String>, saving: bool },
     Skipped { uid: String },
     /// PIN di Connect in attesa del telefono.
     Pair,
@@ -537,6 +538,7 @@ impl App {
             }
             ("suggested", "more") => self.refresh_suggested(),
             ("player-link", _) => self.player_link(kind, block),
+            ("dialog-link", _) => self.dialog_link(kind, block),
             ("undo-bar", "button") => {
                 if let Some(v) = self.top_local() {
                     if let Some((uid, removed)) = v.undo.take() {
@@ -1532,32 +1534,24 @@ impl App {
                 }
                 (0, title, body, true, "Nuovo tag (es. corsa chill)", "Fatto", false, "")
             }
-            Dialog::Links { load, track } => {
+            Dialog::Links { load, track, photos, saving } => {
+                // Righe come la scheda "Artisti e album" del player (LinkRow): attesa ed errori
+                // vanno nel testo della finestra.
+                let mut body = String::new();
+                ds.set_busy(matches!(load, Load::Loading));
+                ds.set_progress(if matches!(load, Load::Loading) { "Cerco artisti e album…".into() } else { SharedString::new() });
                 match load {
-                    Load::Loading => {
-                        blocks.push(B::titled(K::Loading, ""));
-                        acts.push(Act::None);
-                    }
-                    Load::Failed(e) => {
-                        blocks.push(B { kind: K::Text, subtitle: e.clone(), ..Default::default() });
-                        acts.push(Act::None);
-                    }
+                    Load::Loading => {}
+                    Load::Failed(e) => body = e.clone(),
                     Load::Ready(l) => {
-                        for a in &l.artists {
-                            blocks.push(B { kind: K::Browse, title: a.name.clone(), subtitle: "Artista".into(), cover: a.thumb.clone(), round: true, ..Default::default() });
-                            acts.push(Act::Open(Target::Artist { id: a.id.clone(), name: a.name.clone() }));
-                        }
-                        if let Some(al) = &l.album {
-                            blocks.push(B { kind: K::Browse, title: al.title.clone(), subtitle: if al.subtitle.is_empty() { "Album".into() } else { al.subtitle.clone() }, cover: if al.thumb.is_empty() { track.thumbnail.clone() } else { al.thumb.clone() }, ..Default::default() });
-                            acts.push(Act::Open(Target::Album { id: al.id.clone(), title: al.title.clone() }));
-                        }
+                        blocks = self.link_rows(l, &track.thumbnail, photos, *saving);
+                        acts = vec![Act::Key("dialog-link"); blocks.len()];
                         if blocks.is_empty() {
-                            blocks.push(B { kind: K::Text, subtitle: "Nessun artista o album collegato a questo brano.".into(), ..Default::default() });
-                            acts.push(Act::None);
+                            body = "Nessun artista o album collegato a questo brano.".into();
                         }
                     }
                 }
-                (2, "Vai all'artista o all'album".into(), String::new(), false, "", "", false, "Chiudi")
+                (2, "Artisti e album".into(), body, false, "", "", false, "Chiudi")
             }
             Dialog::Pair => {
                 let (title, body) = self.pair_dialog_text();
@@ -1609,7 +1603,7 @@ impl App {
     /// Lavoro di rete che parte con la finestra (link del brano).
     fn load_dialog(&mut self) {
         self.load_add_tracks();
-        let Some(Dialog::Links { track, load: Load::Loading }) = &self.dialog else { return };
+        let Some(Dialog::Links { track, load: Load::Loading, .. }) = &self.dialog else { return };
         let t = track.clone();
         let id2 = t.id.clone();
         spawn(
@@ -1619,13 +1613,14 @@ impl App {
                 n.yt().song_links_full(&t, swapped).map_err(|e| e.to_string())
             },
             move |app, r| {
-                if let Some(Dialog::Links { track, load }) = &mut app.dialog {
+                if let Some(Dialog::Links { track, load, .. }) = &mut app.dialog {
                     if track.id == id2 {
                         *load = match r {
                             Ok(l) => Load::Ready(l),
                             Err(e) => Load::Failed(friendly(&e)),
                         };
                         app.show_dialog();
+                        app.load_dialog_link_photos();
                     }
                 }
             },
@@ -1633,7 +1628,7 @@ impl App {
     }
 
     pub fn show_links(&mut self, t: &Track) {
-        self.open_dialog(Dialog::Links { track: t.clone(), load: Load::Loading });
+        self.open_dialog(Dialog::Links { track: t.clone(), load: Load::Loading, photos: HashMap::new(), saving: false });
     }
 
     fn dialog_open_target(&mut self, target: Target) {

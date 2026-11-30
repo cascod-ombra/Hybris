@@ -118,6 +118,20 @@ pub struct BPlay {
     pub source: String,
     #[serde(default)]
     pub recommended: bool,
+    /// Puntata di un podcast (YouTube Music: MUSIC_VIDEO_TYPE_PODCAST_EPISODE).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub podcast: bool,
+}
+
+/// Oltre questa durata non è un brano (puntate di prima del tipo salvato, mix di ore, album
+/// interi in un video): non entra in statistiche e Wrapped. Uguale su Android.
+pub const LONG_PLAY_MS: i64 = 30 * 60_000;
+
+impl BPlay {
+    /// Conta per statistiche e Wrapped: musica, non podcast.
+    pub fn is_music(&self) -> bool {
+        !self.podcast && self.duration_ms < LONG_PLAY_MS
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

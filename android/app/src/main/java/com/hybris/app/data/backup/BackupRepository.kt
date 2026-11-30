@@ -39,7 +39,7 @@ class BackupRepository(private val context: Context, private val db: AppDatabase
             },
             tags = dao.allTags().map { BTag(it.trackId, it.tag, it.createdAt) },
             plays = dao.allPlays().map {
-                BPlay(it.trackId, it.title, it.artist, it.primaryArtist, it.thumbUrl, it.startedAt, it.listenedMs, it.durationMs, it.completed, it.skipped, it.source, it.recommended)
+                BPlay(it.trackId, it.title, it.artist, it.primaryArtist, it.thumbUrl, it.startedAt, it.listenedMs, it.durationMs, it.completed, it.skipped, it.source, it.recommended, it.podcast)
             },
             lyrics = dao.allLyrics().map { BLyrics(it.trackId, it.synced, it.plain, it.instrumental, it.fetchedAt, it.durationSec, it.offsetMs) },
             followed = db.followDao().followed().map { BFollow(it.id, it.name, it.thumbUrl, it.followedAt) }
@@ -134,7 +134,8 @@ class BackupRepository(private val context: Context, private val db: AppDatabase
                 PlayEventEntity(
                     trackId = it.trackId, title = it.title, artist = it.artist, primaryArtist = it.primaryArtist,
                     thumbUrl = it.thumbUrl, startedAt = it.startedAt, listenedMs = it.listenedMs, durationMs = it.durationMs,
-                    completed = it.completed, skipped = it.skipped, source = it.source, recommended = it.recommended
+                    completed = it.completed, skipped = it.skipped, source = it.source, recommended = it.recommended,
+                    podcast = it.podcast
                 )
             })
             dao.insertLyrics(plan.lyrics.map {

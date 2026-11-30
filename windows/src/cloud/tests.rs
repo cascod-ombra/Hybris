@@ -311,6 +311,7 @@ fn play(id: &str, at: i64) -> BPlay {
         skipped: false,
         source: "home".into(),
         recommended: false,
+        podcast: false,
     }
 }
 
