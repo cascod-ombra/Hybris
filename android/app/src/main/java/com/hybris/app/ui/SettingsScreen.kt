@@ -381,7 +381,7 @@ private fun StoragePage(viewModel: MainViewModel) {
     Divider()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            SectionTitle("Copertine grandi solo su Wi-Fi", "Su rete cellulare usa miniature leggere.")
+            SectionTitle("Copertine grandi solo su Wi-Fi", "Su rete cellulare usa miniature leggere. Il player resta sempre a piena risoluzione.")
         }
         Switch(
             checked = settings.wifiOnlyHighResCovers,

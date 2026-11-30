@@ -91,7 +91,7 @@ import com.hybris.app.ui.theme.TextSecondary
 
 /** Copertina ridimensionata da Coil alla dimensione esatta del componente. */
 @Composable
-fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp) {
+fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp, full: Boolean = false) {
     val shape = RoundedCornerShape(cornerRadius)
     // hqdefault/sddefault sono 4:3 con bande nere sopra e sotto il 16:9: un ingrandimento di 4/3
     // le porta fuori dal ritaglio quadrato. Si guarda l'immagine arrivata, non l'URL: per il player
@@ -99,8 +99,15 @@ fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 1
     var barred by androidx.compose.runtime.remember(url) {
         androidx.compose.runtime.mutableStateOf(url != null && ("/hqdefault" in url || "/sddefault" in url))
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // [full]: copertina del player, sempre a piena risoluzione (anche fuori dal Wi-Fi).
+    val model: Any? = if (!full || url == null) url else androidx.compose.runtime.remember(url) {
+        coil.request.ImageRequest.Builder(context).data(url)
+            .setParameter(com.hybris.app.data.images.CoverSizeInterceptor.FULL_COVER, true, memoryCacheKey = null)
+            .build()
+    }
     SubcomposeAsyncImage(
-        model = url,
+        model = model,
         contentDescription = null,
         contentScale = ContentScale.Crop,
         onSuccess = { st ->

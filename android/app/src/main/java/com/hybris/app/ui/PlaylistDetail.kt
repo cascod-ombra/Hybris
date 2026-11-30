@@ -168,6 +168,13 @@ internal fun PlaylistDetailScreen(
     var pickMode by remember { mutableStateOf<PickMode?>(null) }
     var bulkTags by remember { mutableStateOf(false) }
     var addTracksOpen by rememberSaveable(playlistId) { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var coverMenu by remember { mutableStateOf(false) }
+    val uid = summary.playlist.uid
+    val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null && uid.isNotBlank()) viewModel.setPlaylistCover(uid, uri) }
+    val customCover = summary.coverUrl?.startsWith("file://") == true
 
     val tagFiltered = remember(all, tagMap, filter) { filter.apply(all) { tagMap[it.id].orEmpty() } }
     val available = remember(all, tagMap, filter) {
@@ -225,9 +232,43 @@ internal fun PlaylistDetailScreen(
             }
             item(key = "header") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CoverImage(summary.coverUrl, Modifier.size(180.dp), cornerRadius = 20.dp)
+                    // Tocco sulla copertina: sceglierne un'altra; tocco sul nome: rinominare.
+                    Box {
+                        Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).clickable { coverMenu = true }) {
+                            CoverImage(summary.coverUrl, Modifier.size(180.dp), cornerRadius = 20.dp)
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp)
+                                    .background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Outlined.Edit, "Cambia copertina", tint = Color.White, modifier = Modifier.size(16.dp)) }
+                        }
+                        androidx.compose.material3.DropdownMenu(expanded = coverMenu, onDismissRequest = { coverMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Scegli un'immagine") },
+                                onClick = {
+                                    coverMenu = false
+                                    pickCover.launch(androidx.activity.result.PickVisualMediaRequest(
+                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    ))
+                                }
+                            )
+                            if (customCover) DropdownMenuItem(
+                                text = { Text("Usa la copertina del primo brano") },
+                                onClick = { coverMenu = false; viewModel.clearPlaylistCover(uid) }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(16.dp))
-                    Text(name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(
+                        Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).clickable { renameOpen = true }.padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            modifier = Modifier.weight(1f, fill = false))
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Outlined.Edit, "Rinomina playlist", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                    }
                     Text("${sourceName(summary.playlist.source)} • ${countLabel(all.size)}", color = TextSecondary, fontSize = 13.sp)
                     skipped.Button()
                     if (selection == null) {
@@ -372,6 +413,20 @@ internal fun PlaylistDetailScreen(
                 selection = null
             },
             onDismiss = { bulkTags = false }
+        )
+    }
+
+    if (renameOpen) {
+        TextInputDialog(
+            title = "Rinomina playlist",
+            label = "Nome",
+            confirmLabel = "Rinomina",
+            initial = name,
+            onConfirm = {
+                viewModel.renamePlaylist(playlistId, it)
+                renameOpen = false
+            },
+            onDismiss = { renameOpen = false }
         )
     }
 

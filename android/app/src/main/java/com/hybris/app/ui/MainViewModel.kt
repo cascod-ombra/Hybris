@@ -209,7 +209,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    val playlists: StateFlow<List<PlaylistSummary>> = dao.observePlaylists()
+    val playlists: StateFlow<List<PlaylistSummary>> = combine(dao.observePlaylists(), app.playlistCovers.covers) { list, covers ->
+        // Copertina scelta a mano al posto di quella del primo brano.
+        if (covers.isEmpty()) list else list.map { s -> covers[s.playlist.uid]?.let { s.copy(coverUrl = it) } ?: s }
+    }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _search = MutableStateFlow(SearchUiState())
@@ -903,6 +906,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         controller?.seekToPrevious()
     }
 
+    /** Il brano prima, sempre (senza riavvolgere quello in corso): per lo scorrimento sul player. */
+    fun skipToPreviousTrack() {
+        if (routed.value) return app.connect.previous()
+        val c = controller ?: return
+        if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem() else c.seekTo(0)
+    }
+
     fun seekTo(positionMs: Long) {
         if (routed.value) return app.connect.seek(positionMs.coerceAtLeast(0L))
         controller?.seekTo(positionMs.coerceAtLeast(0L))
@@ -1508,9 +1518,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deletePlaylist(playlistId: Long) {
         viewModelScope.launch {
+            val uid = playlists.value.firstOrNull { it.playlist.id == playlistId }?.playlist?.uid
             dao.deletePlaylist(playlistId)
+            if (!uid.isNullOrBlank()) withContext(Dispatchers.IO) { app.playlistCovers.clear(uid) }
             withContext(Dispatchers.IO) { skippedFile(playlistId).delete() }
             message("Playlist eliminata")
+        }
+    }
+
+    fun renamePlaylist(playlistId: Long, name: String) {
+        val clean = name.trim().take(MAX_PLAYLIST_NAME)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            dao.renamePlaylist(playlistId, clean)
+            message("Playlist rinominata")
+        }
+    }
+
+    /** Copertina della playlist da un'immagine scelta dal telefono. */
+    fun setPlaylistCover(uid: String, image: android.net.Uri) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    app.playlistCovers.set(uid, { app.contentResolver.openInputStream(image) })
+                }
+            }.onSuccess { message("Copertina cambiata") }
+                .onFailure {
+                    android.util.Log.w("Hybris", "Copertina della playlist non salvata", it)
+                    message("Immagine non usabile come copertina")
+                }
+        }
+    }
+
+    fun clearPlaylistCover(uid: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.playlistCovers.clear(uid) }
+            message("Copertina automatica")
         }
     }
 
@@ -2163,6 +2206,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun coverFor(track: Track): String =
         if (shouldUseHighResCovers()) track.highResThumbUrl else track.lowResThumbUrl
 
+    /** Copertina del player: sempre quella grande, anche su rete cellulare (il resto segue l'impostazione). */
+    fun playerCoverFor(track: Track): String = track.highResThumbUrl.ifBlank { track.lowResThumbUrl }
+
     // ------------------------------------------------------------ Utilità
 
     private fun Track.withState(states: Map<String, TrackEntity>): Track {
@@ -2204,6 +2250,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        const val MAX_PLAYLIST_NAME = 100
         private const val BROWSE_COVER_TTL_MS = 24L * 60 * 60 * 1000
         private const val EXTRA_SOURCE = PlaybackStateStore.EXTRA_SOURCE
         private const val EXTRA_DURATION = PlaybackStateStore.EXTRA_DURATION

@@ -197,6 +197,10 @@ abstract class MusicDao {
     @Query("DELETE FROM playlists WHERE id = :playlistId")
     protected abstract suspend fun deletePlaylistRow(playlistId: Long)
 
+    /** Nuovo nome; updatedAt sale, così tra due dispositivi vince il nome più recente. */
+    @Query("UPDATE playlists SET name = :name, updatedAt = :at WHERE id = :id")
+    abstract suspend fun renamePlaylist(id: Long, name: String, at: Long = System.currentTimeMillis())
+
     @Transaction
     open suspend fun deletePlaylist(playlistId: Long) {
         clearPlaylistTracks(playlistId)

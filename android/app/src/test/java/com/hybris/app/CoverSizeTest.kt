@@ -44,6 +44,16 @@ class CoverSizeTest {
     }
 
     @Test
+    fun signedAndWebpVideoFramesAlsoGoToMaxres() {
+        // Così arrivano da InnerTube: con parametri firmati, a volte in webp. Prima restavano a 480x360.
+        val max = "https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg"
+        assertEquals(max, CoverSize.urlFor("https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?sqp=-oay&rs=AOn4", 940, true))
+        assertEquals(max, CoverSize.urlFor("https://i.ytimg.com/vi_webp/abcdefghijk/sddefault.webp", 940, true))
+        val signedSmall = "https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg?sqp=-oay"
+        assertEquals(signedSmall, CoverSize.urlFor(signedSmall, 120, true))
+    }
+
+    @Test
     fun leavesOtherUrlsAlone() {
         val other = "https://i.ytimg.com/vi/abcdefghijk/hq720.jpg?sqp=x"
         assertEquals(other, CoverSize.urlFor(other, 940, true))
