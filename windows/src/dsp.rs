@@ -238,6 +238,171 @@ pub fn crossfade_fits(duration_ms: u64, fade_ms: u64) -> bool {
     fade_ms > 0 && duration_ms >= fade_ms * 3
 }
 
+/// Bass swap del crossfade, come fanno i DJ: mai due linee di basso insieme. Il brano che esce
+/// porta i bassi fino al 40 % della dissolvenza, quello che entra li prende entro il 60 %. La
+/// potenza dei bassi resta costante: ogni lato ha la sua quota divisa per il proprio volume (al
+/// massimo +3 dB, al minimo il taglio). Uguale su Android (AudioFx.bassIn / bassOut).
+pub const SWAP_CUT_DB: f32 = -24.0;
+pub const SWAP_MAX_DB: f32 = 3.0;
+pub const SHELF_HZ: f32 = 180.0;
+
+pub fn bass_in(t: f32) -> f32 {
+    bass_in_at(t, t)
+}
+
+/// Bassi di chi entra con il passaggio dei bassi al punto `s` (di solito `s` = `t`).
+pub fn bass_in_at(t: f32, s: f32) -> f32 {
+    shelf_db(swap(s), fade_in(t))
+}
+
+/// Se il brano che esce si spegne (`GONE_DB` sotto la sua media) prima del passaggio dei bassi,
+/// i bassi vanno subito a chi entra: in `SWAP_GLIDE_S` secondi, senza scatti.
+pub const GONE_DB: f64 = 12.0;
+pub const SWAP_GLIDE_S: f32 = 0.3;
+
+pub fn forced_swap(t: f32, since_s: f32) -> f32 {
+    t.max(0.4 + 0.2 * (since_s / SWAP_GLIDE_S).clamp(0.0, 1.0))
+}
+
+pub fn bass_out(t: f32) -> f32 {
+    shelf_db(1.0 - swap(t), fade_out(t))
+}
+
+fn shelf_db(share: f32, vol: f32) -> f32 {
+    if share <= 0.0 || vol <= 1e-3 {
+        return SWAP_CUT_DB;
+    }
+    (20.0 * (share.sqrt() / vol).log10()).clamp(SWAP_CUT_DB, SWAP_MAX_DB)
+}
+
+fn swap(t: f32) -> f32 {
+    let x = ((t - 0.4) / 0.2).clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Filtro shelving sui bassi (RBJ, pendenza 1), per il bass swap.
+pub struct Shelf {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z: Vec<(f64, f64)>,
+    db: f32,
+}
+
+impl Shelf {
+    pub fn new(channels: usize) -> Shelf {
+        Shelf { b0: 1.0, b1: 0.0, b2: 0.0, a1: 0.0, a2: 0.0, z: vec![(0.0, 0.0); channels], db: 0.0 }
+    }
+
+    /// Nuovo guadagno dei bassi, tenendo lo stato del filtro (niente scatti mentre cambia).
+    pub fn tune(&mut self, gain_db: f32, rate: u32) {
+        if (gain_db - self.db).abs() < 0.01 && self.db != 0.0 {
+            return;
+        }
+        self.db = gain_db;
+        let a = 10f64.powf(gain_db as f64 / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * SHELF_HZ as f64 / rate as f64;
+        let c = w0.cos();
+        let sq = 2.0 * a.sqrt() * (w0.sin() / 2.0 * 2f64.sqrt());
+        let a0 = (a + 1.0) + (a - 1.0) * c + sq;
+        self.b0 = a * ((a + 1.0) - (a - 1.0) * c + sq) / a0;
+        self.b1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * c) / a0;
+        self.b2 = a * ((a + 1.0) - (a - 1.0) * c - sq) / a0;
+        self.a1 = -2.0 * ((a - 1.0) + (a + 1.0) * c) / a0;
+        self.a2 = ((a + 1.0) + (a - 1.0) * c - sq) / a0;
+    }
+
+    #[inline]
+    pub fn run(&mut self, c: usize, x: f32) -> f32 {
+        let x = x as f64;
+        let (z1, z2) = self.z[c];
+        let y = self.b0 * x + z1;
+        self.z[c] = (self.b1 * x - self.a1 * y + z2, self.b2 * x - self.a2 * y);
+        y as f32
+    }
+}
+
+/// Livello di un brano mentre esce, per capire quando il finale è davvero finito: una coda in
+/// dissolvenza (molto sotto il livello medio del brano) o il silenzio. È così che le app da DJ
+/// (Mixxx) e i vecchi plugin di crossfade scelgono il punto di attacco, invece di partire a un
+/// tempo fisso dalla fine del file. Uguale su Android (LevelMeter).
+pub struct LevelMeter {
+    rate: u32,
+    channels: usize,
+    short: f64,
+    sum: f64,
+    frames: u64,
+    /// Da quanti ms il livello è molto sotto la media del brano / sotto la soglia del silenzio.
+    pub quiet_ms: u64,
+    pub silent_ms: u64,
+}
+
+/// Coda "finita": 18 dB sotto la media del brano (una dissolvenza ben avviata).
+pub const QUIET_BELOW_DB: f64 = 18.0;
+pub const SILENT_DB: f64 = -50.0;
+const SHORT_S: f64 = 0.15;
+
+impl LevelMeter {
+    pub fn new(rate: u32, channels: usize) -> LevelMeter {
+        LevelMeter { rate: rate.max(8000), channels: channels.max(1), short: 0.0, sum: 0.0, frames: 0, quiet_ms: 0, silent_ms: 0 }
+    }
+
+    /// Un blocco di campioni interleaved, anche spezzato in due parti (come le legge l'anello).
+    pub fn feed(&mut self, a: &[f32], b: &[f32]) {
+        let n = a.len() + b.len();
+        let f = n / self.channels;
+        if f == 0 {
+            return;
+        }
+        let e: f64 = a.iter().chain(b.iter()).map(|x| (*x as f64) * (*x as f64)).sum();
+        let ms = e / n as f64;
+        let dur = f as u64 * 1000 / self.rate as u64;
+        self.short += (ms - self.short) * (1.0 - (-(f as f64 / self.rate as f64) / SHORT_S).exp());
+        self.sum += ms * f as f64;
+        self.frames += f as u64;
+        let short_db = level_db(self.short);
+        let track_db = level_db(self.sum / self.frames as f64);
+        self.quiet_ms = if self.frames > self.rate as u64 * 10 && short_db < track_db - QUIET_BELOW_DB { self.quiet_ms + dur } else { 0 };
+        self.silent_ms = if self.frames > self.rate as u64 * 2 && short_db < SILENT_DB { self.silent_ms + dur } else { 0 };
+    }
+
+    /// Di quanti dB il livello di adesso è sotto la media del brano (0 nei primi 10 s).
+    pub fn drop_db(&self) -> f64 {
+        if self.frames <= self.rate as u64 * 10 {
+            return 0.0;
+        }
+        level_db(self.sum / self.frames as f64) - level_db(self.short)
+    }
+}
+
+fn level_db(ms: f64) -> f64 {
+    if ms <= 1e-12 { -120.0 } else { 10.0 * ms.log10() }
+}
+
+/// Sotto -50 dBFS il brano che entra è ancora silenzio.
+pub const LEAD_LEVEL: f32 = 0.003_16;
+
+/// Frame iniziali di silenzio (campioni interleaved), al massimo `max`; true se dopo c'è suono.
+pub fn leading_silence<'a>(mut samples: impl Iterator<Item = &'a f32>, channels: usize, max: usize) -> (usize, bool) {
+    let mut frames = 0;
+    while frames < max {
+        let mut loud = false;
+        for _ in 0..channels.max(1) {
+            match samples.next() {
+                Some(x) => loud |= x.abs() > LEAD_LEVEL,
+                None => return (frames, false),
+            }
+        }
+        if loud {
+            return (frames, true);
+        }
+        frames += 1;
+    }
+    (frames, false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,5 +545,99 @@ mod tests {
         assert!(!crossfade_fits(15_000, 6_000));
         assert!(!crossfade_fits(180_000, 0));
         assert!(!crossfade_fits(0, 6_000));
+    }
+
+    /// Bassi davvero suonati da un lato: volume del crossfade per guadagno dello shelving.
+    fn bass_power(vol: f32, db: f32) -> f64 {
+        let g = vol as f64 * 10f64.powf(db as f64 / 20.0);
+        g * g
+    }
+
+    #[test]
+    fn bass_swap_never_stacks_two_basslines_and_keeps_the_bass_steady() {
+        for i in 0..=100 {
+            let t = i as f32 / 100.0;
+            let pin = bass_power(fade_in(t), bass_in(t));
+            let pout = bass_power(fade_out(t), bass_out(t));
+            if t <= 0.4 {
+                assert!(pin <= 1e-2 * pout + 1e-4, "t={t}");
+            }
+            if t >= 0.6 {
+                assert!(pout <= 1e-2 * pin + 1e-4, "t={t}");
+            }
+            assert!((10.0 * (pin + pout).log10()).abs() < 0.6, "t={t}: {}", 10.0 * (pin + pout).log10());
+        }
+    }
+
+    #[test]
+    fn bass_goes_to_the_incoming_track_when_the_outgoing_one_stops() {
+        // Prima del 40 %: normalmente i bassi di chi entra sono tagliati del tutto.
+        assert_eq!(bass_in_at(0.2, 0.2), SWAP_CUT_DB);
+        // Chi esce si è spento: in 0,3 s i bassi sono tutti di chi entra, senza salti.
+        let mut last = bass_in_at(0.2, forced_swap(0.2, 0.0));
+        for i in 1..=30 {
+            let db = bass_in_at(0.2, forced_swap(0.2, i as f32 * 0.01));
+            // Come un DJ che gira la manopola dei bassi: passi piccoli in ampiezza.
+            let step = 10f32.powf(db / 20.0) - 10f32.powf(last / 20.0);
+            assert!(db >= last && step < 0.25, "{i}: {last} → {db}");
+            last = db;
+        }
+        assert_eq!(last, bass_in_at(0.2, 1.0));
+        assert!(last > 0.0);
+        // Dopo il passaggio normale non cambia niente.
+        assert_eq!(forced_swap(0.7, 0.0), 0.7);
+        let mut m = LevelMeter::new(48_000, 2);
+        let b = sine(220.0, 48_000, 12.0, 0.5);
+        m.feed(&b, &[]);
+        assert!(m.drop_db().abs() < 1.0);
+        m.feed(&sine(220.0, 48_000, 1.0, 0.05), &[]);
+        assert!(m.drop_db() > GONE_DB, "{}", m.drop_db());
+    }
+
+    #[test]
+    fn shelf_cuts_the_bass_and_leaves_the_voice() {
+        for (f, want_max, want_min) in [(50.0, -20.0, -40.0), (2000.0, 0.5, -0.5)] {
+            let mut s = Shelf::new(2);
+            s.tune(-24.0, 48_000);
+            let mut b = sine(f, 48_000, 1.0, 0.5);
+            for (i, x) in b.iter_mut().enumerate() {
+                *x = s.run(i % 2, *x);
+            }
+            let g = db(rms_tail(&b) / (0.5 / 2f64.sqrt()));
+            assert!(g < want_max && g > want_min, "{f} Hz: {g} dB");
+        }
+    }
+
+    #[test]
+    fn meter_finds_a_fading_or_silent_ending() {
+        let mut m = LevelMeter::new(48_000, 2);
+        let mut feed = |m: &mut LevelMeter, amp: f32, secs: f32| {
+            let b = sine(220.0, 48_000, secs, amp);
+            for c in b.chunks(960) {
+                let (x, y) = c.split_at(c.len() / 3 * 2 / 2 * 2);
+                m.feed(x, y);
+            }
+        };
+        feed(&mut m, 0.5, 30.0);
+        assert_eq!(m.quiet_ms, 0);
+        feed(&mut m, 0.3, 2.0);
+        assert_eq!(m.quiet_ms, 0, "un passaggio più piano non è il finale");
+        feed(&mut m, 0.04, 2.0);
+        assert!((1_000..=2_000).contains(&m.quiet_ms), "quiet {}", m.quiet_ms);
+        assert_eq!(m.silent_ms, 0);
+        feed(&mut m, 0.0005, 1.5);
+        assert!((500..=1_200).contains(&m.silent_ms), "silent {}", m.silent_ms);
+        feed(&mut m, 0.5, 0.5);
+        assert_eq!((m.quiet_ms, m.silent_ms), (0, 0));
+    }
+
+    #[test]
+    fn leading_silence_is_counted_up_to_the_limit() {
+        let mut b = vec![0.0f32; 2 * 1000];
+        b.extend(sine(440.0, 48_000, 0.01, 0.5).into_iter().skip(2));
+        assert_eq!(leading_silence(b.iter(), 2, 96_000), (1000, true));
+        assert_eq!(leading_silence(b.iter(), 2, 300), (300, false));
+        assert_eq!(leading_silence([0.5f32, 0.5].iter(), 2, 10), (0, true));
+        assert_eq!(leading_silence([0.0f32; 6].iter(), 2, 10), (3, false), "tutto silenzio: si aspetta altro");
     }
 }

@@ -60,6 +60,7 @@ class FxAudioRenderer(
     private fun apply(id: String?) {
         currentId = id
         fx.setTrackLoudness(Loudness.get(id))
+        fx.resetMeter()
     }
 
     /** Il volume di [id] è arrivato adesso (risolto in sottofondo): vale se sta ancora suonando. */
@@ -72,13 +73,23 @@ class FxAudioRenderer(
  * Crossfade con un solo ExoPlayer per la coda: negli ultimi secondi un secondo player ("fader")
  * suona la coda del brano che finisce, mentre il player principale passa già al successivo e
  * sale di volume. Coda, statistiche, notifica e cancello restano tutti sul player principale.
+ *
+ * Come un passaggio fatto bene da un DJ:
+ * - curve a potenza costante (seno/coseno): il volume non cala né cresce a metà;
+ * - bass swap: il brano che entra ha i bassi tagliati e li riprende a metà, mentre quello che
+ *   esce li perde (mai due linee di basso insieme, che impastano il suono);
+ * - punto d'attacco sul finale vero: se la coda del brano sfuma (18 dB sotto la sua media) o
+ *   tace, il passaggio parte lì e non a un tempo fisso dalla fine del file;
+ * - il silenzio iniziale del brano che entra si salta, così non c'è un buco.
  */
 @OptIn(UnstableApi::class)
 class Crossfader(
     private val scope: CoroutineScope,
     private val main: () -> ExoPlayer,
-    /** Un player usa e getta con la stessa sorgente e la stessa catena (senza focus audio). */
-    private val newFader: (loudnessId: String?) -> ExoPlayer,
+    /** La catena del player principale: misura il finale, toglie il silenzio, fa il bass swap. */
+    private val mainFx: AudioFxProcessor,
+    /** Un player usa e getta con la stessa sorgente e una catena sua (senza focus audio). */
+    private val newFader: (loudnessId: String?) -> Pair<ExoPlayer, AudioFxProcessor>,
     private val fadeMs: () -> Int,
     private val log: (String) -> Unit
 ) {
@@ -116,10 +127,21 @@ class Crossfader(
                     p.currentMediaItem?.mediaId != skipId
                 // Si prepara il fader 1,5 s prima del via: deve essere pronto a partire all'istante.
                 val prepareAt = fade + PREPARE_MS
-                if (!ok || left > prepareAt) { delay((left - prepareAt).coerceIn(50, 2_000)); continue }
-                if (left < fade / 2) { delay(500); continue } // troppo tardi per questo brano
+                // Negli ultimi secondi si ascolta il finale: se sfuma o tace, si parte prima.
+                val window = left <= prepareAt + QUIET_WINDOW_MS && left > PREPARE_MS + 500
+                val silent = window && mainFx.silentMs >= SILENT_HOLD_MS
+                val quiet = window && (silent || mainFx.quietMs >= QUIET_HOLD_MS)
+                if (!ok || (left > prepareAt && !quiet)) {
+                    val wait = if (left <= prepareAt + QUIET_WINDOW_MS) 200L else left - prepareAt - QUIET_WINDOW_MS
+                    delay(wait.coerceIn(50, 2_000))
+                    continue
+                }
+                if (left < fade / 2 && !quiet) { delay(500); continue } // troppo tardi per questo brano
                 val id = p.currentMediaItem?.mediaId
-                if (!run(p, fade)) skipId = id
+                // Sul silenzio non serve una lunga dissolvenza: il brano nuovo entra in 1,5 s.
+                val len = if (silent) minOf(fade, SILENT_FADE_MS) else fade
+                if (quiet) log("Finale ${if (silent) "muto" else "in dissolvenza"} a ${left / 1000} s dalla fine: crossfade anticipato")
+                if (!run(p, len)) skipId = id
             }
         }
     }
@@ -128,7 +150,7 @@ class Crossfader(
     private suspend fun run(p: ExoPlayer, fade: Long): Boolean {
         val item = p.currentMediaItem ?: return false
         val startAt = p.currentPosition + PREPARE_MS
-        val f = newFader(item.mediaId)
+        val (f, ffx) = newFader(item.mediaId)
         fader = f
         f.setMediaItem(item, startAt)
         f.volume = 1f
@@ -142,20 +164,33 @@ class Crossfader(
         f.play()
         ownTransition = true
         p.volume = 0f
+        // Il brano che entra parte senza bassi e senza il suo silenzio iniziale.
+        mainFx.setBassDb(AudioFx.bassIn(0f))
+        mainFx.armLeadTrim()
+        // Il fader conosce il brano solo da pochi secondi: prende la media misurata fin qui.
+        ffx.seedMeter(mainFx.meanPower, mainFx.meterFrames)
         p.seekToNextMediaItem()
         log("Crossfade di $fade ms: ${item.mediaId} → ${p.currentMediaItem?.mediaId}")
         val t0 = System.nanoTime()
+        var gone = -1L
         try {
             while (true) {
                 val t = ((System.nanoTime() - t0) / 1_000_000f) / fade
                 p.volume = AudioFx.fadeIn(t)
                 f.volume = AudioFx.fadeOut(t)
+                // Chi esce si è già spento: i bassi passano subito a chi entra.
+                if (gone < 0 && ffx.dropDb >= AudioFx.GONE_DB) gone = System.nanoTime()
+                val s = if (gone < 0) t else AudioFx.forcedSwap(t, (System.nanoTime() - gone) / 1e9f)
+                mainFx.setBassDb(AudioFx.bassInAt(t, s))
+                ffx.setBassDb(AudioFx.bassOut(t))
                 if (t >= 1f) break
                 delay(20)
             }
         } finally {
-            // Anche se annullato a metà: il player principale non deve mai restare muto.
+            // Anche se annullato a metà: il player principale non deve mai restare muto né senza bassi.
             p.volume = 1f
+            mainFx.setBassDb(0f)
+            mainFx.armLeadTrim(false)
             release()
         }
         return true
@@ -164,6 +199,8 @@ class Crossfader(
     private fun abort(why: String): Boolean {
         release()
         main().volume = 1f
+        mainFx.setBassDb(0f)
+        mainFx.armLeadTrim(false)
         log("Crossfade saltato: $why")
         return false
     }
@@ -174,6 +211,8 @@ class Crossfader(
         job = null
         release()
         main().volume = 1f
+        mainFx.setBassDb(0f)
+        mainFx.armLeadTrim(false)
         if (active) log("Crossfade annullato: $why")
         if (main().isPlaying) watch()
     }
@@ -191,5 +230,11 @@ class Crossfader(
 
     private companion object {
         const val PREPARE_MS = 1_500L
+        /** Quanto prima del solito si ascolta il finale per anticipare il passaggio. */
+        const val QUIET_WINDOW_MS = 15_000L
+        /** La coda deve restare quieta (o muta) così a lungo: un attimo di pausa non basta. */
+        const val QUIET_HOLD_MS = 1_500L
+        const val SILENT_HOLD_MS = 700L
+        const val SILENT_FADE_MS = 1_500L
     }
 }

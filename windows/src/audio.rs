@@ -48,6 +48,12 @@ const MAX_CONSECUTIVE_ERRORS: u32 = 3;
 const QUICK_SWITCH: Duration = Duration::from_millis(500);
 /// Il crossfade parte con questo anticipo in più: il brano successivo impiega un attimo ad aprirsi.
 const CROSSFADE_LEAD_MS: u64 = 1_000;
+/// Quanto prima del solito si ascolta il finale per anticipare il passaggio.
+const QUIET_WINDOW_MS: u64 = 15_000;
+/// La coda deve restare quieta (o muta) così a lungo: un attimo di pausa non basta.
+const QUIET_HOLD_MS: u64 = 1_500;
+const SILENT_HOLD_MS: u64 = 700;
+const SILENT_FADE_MS: u32 = 1_500;
 const NET_NOTE: &str = "Connessione persa: riprendo appena torna la rete";
 
 // ------------------------------------------------------------------ Sessione
@@ -92,6 +98,11 @@ struct SessionCtl {
     fade_out_ms: AtomicU32,
     /// Uscita in dissolvenza finita: la sessione è muta e si può fermare.
     faded: AtomicBool,
+    /// Il finale del brano (dsp::LevelMeter): da quanti ms è molto sotto la media o muto.
+    quiet_ms: AtomicU64,
+    silent_ms: AtomicU64,
+    /// Brano entrato col crossfade: il suo silenzio iniziale si salta (al massimo 2 s).
+    trim_lead: AtomicBool,
 }
 
 impl SessionCtl {
@@ -115,7 +126,29 @@ impl SessionCtl {
             fade_out_at: AtomicU64::new(u64::MAX),
             fade_out_ms: AtomicU32::new(0),
             faded: AtomicBool::new(false),
+            quiet_ms: AtomicU64::new(0),
+            silent_ms: AtomicU64::new(0),
+            trim_lead: AtomicBool::new(false),
         }
+    }
+
+    /// Bassi del bass swap (dB) al frame `p`: tagliati in entrata, tolti in uscita, 0 fuori dal crossfade.
+    /// `gone`: frame dal quale il brano che esce si è spento (i bassi passano subito a questo).
+    fn bass_db(&self, p: u64, rate: u32, gone: Option<u64>) -> f32 {
+        let per_ms = rate as u64 / 1000;
+        let fi = self.fade_in_ms.load(Ordering::Relaxed) as u64 * per_ms;
+        let mut db = 0.0;
+        if fi > 0 && p < fi {
+            let t = p as f32 / fi as f32;
+            let s = gone.map_or(t, |g| crate::dsp::forced_swap(t, p.saturating_sub(g) as f32 / rate as f32));
+            db += crate::dsp::bass_in_at(t, s);
+        }
+        let at = self.fade_out_at.load(Ordering::Relaxed);
+        if p >= at {
+            let len = (self.fade_out_ms.load(Ordering::Relaxed) as u64 * per_ms).max(1);
+            db += crate::dsp::bass_out((p - at) as f32 / len as f32);
+        }
+        db.max(crate::dsp::SWAP_CUT_DB)
     }
 
     /// Guadagno della dissolvenza per il frame numero `p` (contato da `played`).
@@ -790,6 +823,8 @@ struct Shared {
     /// Cresce a ogni cambio di `fx`: il decoder rilegge le impostazioni solo allora.
     fx_ver: AtomicU64,
     crossfade_ms: AtomicU32,
+    /// Durante il crossfade: di quanti dB il brano che esce è sotto la sua media (f32 in bit).
+    out_drop_db: AtomicU32,
     /// Sessione corrente: solo lei può scrivere lo stato.
     generation: AtomicU64,
     status: Mutex<Status>,
@@ -812,6 +847,7 @@ impl Player {
             fx: Mutex::new(crate::dsp::FxSettings::default()),
             fx_ver: AtomicU64::new(1),
             crossfade_ms: AtomicU32::new(0),
+            out_drop_db: AtomicU32::new(0),
             generation: AtomicU64::new(0),
             status: Mutex::new(Status::default()),
             session: Mutex::new(None),
@@ -1009,8 +1045,10 @@ impl Control {
         self.start(0, false);
         if let Some(new) = &self.session {
             new.fade_in_ms.store(fade_ms, Ordering::Relaxed);
+            new.trim_lead.store(true, Ordering::Relaxed);
             diag::log(format!("Crossfade di {fade_ms} ms: {} → {}", old.video_id, new.video_id));
         }
+        self.sh.out_drop_db.store(0, Ordering::Relaxed);
         old.fade_out_ms.store(fade_ms, Ordering::Relaxed);
         self.fading = Some(old);
     }
@@ -1328,15 +1366,26 @@ impl Control {
         }
         let pos = s.position_ms();
         let fade = self.sh.crossfade_ms.load(Ordering::Relaxed);
+        // Negli ultimi secondi si ascolta il finale: se sfuma o tace, il passaggio parte lì e non a
+        // un tempo fisso dalla fine del file (come Mixxx e i plugin di crossfade).
+        let left = st.duration_ms.saturating_sub(pos);
+        let window = left <= fade as u64 + CROSSFADE_LEAD_MS + QUIET_WINDOW_MS && left > CROSSFADE_LEAD_MS + 500;
+        let silent = window && s.silent_ms.load(Ordering::Relaxed) >= SILENT_HOLD_MS;
+        let quiet = window && (silent || s.quiet_ms.load(Ordering::Relaxed) >= QUIET_HOLD_MS);
         if fade > 0
             && self.fading.is_none()
             && self.repeat != Repeat::One
             && !s.paused.load(Ordering::Relaxed)
             && crate::dsp::crossfade_fits(st.duration_ms, fade as u64)
-            && pos + fade as u64 + CROSSFADE_LEAD_MS >= st.duration_ms
+            && (pos + fade as u64 + CROSSFADE_LEAD_MS >= st.duration_ms || quiet)
             && (self.queue.peek_next().is_some() || self.repeat == Repeat::All)
         {
-            self.crossfade_next(fade);
+            // Sul silenzio non serve una lunga dissolvenza: il brano nuovo entra in 1,5 s.
+            let len = if silent { fade.min(SILENT_FADE_MS) } else { fade };
+            if quiet && pos + fade as u64 + CROSSFADE_LEAD_MS < st.duration_ms {
+                diag::log(format!("Finale {} a {} s dalla fine: crossfade anticipato", if silent { "muto" } else { "in dissolvenza" }, left / 1000));
+            }
+            self.crossfade_next(len);
             return;
         }
         // Suona da 5 s: i tentativi sul brano ripartono da zero.
@@ -1827,6 +1876,10 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
     let cfg = cpal::StreamConfig { channels, sample_rate: rate, buffer_size: cpal::BufferSize::Default };
     let (shared_cb, ctl_cb, lost_cb) = (sh.clone(), ctl.clone(), ctl.clone());
     let ch = channels as u64;
+    let mut meter = crate::dsp::LevelMeter::new(rate, channels as usize);
+    let mut shelf = crate::dsp::Shelf::new(channels as usize);
+    let mut lead_left = 2 * rate as u64;
+    let mut gone: Option<u64> = None;
     let stream = device
         .build_output_stream::<f32, _, _>(
             cfg,
@@ -1846,6 +1899,19 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                     out.fill(0.0);
                     return;
                 }
+                // Silenzio iniziale del brano entrato col crossfade: si salta (al massimo 2 s).
+                if ctl_cb.trim_lead.load(Ordering::Relaxed) {
+                    let avail = cons.slots() - cons.slots() % ch as usize;
+                    if let Ok(c) = cons.read_chunk(avail) {
+                        let (a, b) = c.as_slices();
+                        let (skip, loud) = crate::dsp::leading_silence(a.iter().chain(b.iter()), ch as usize, lead_left as usize);
+                        c.commit(skip * ch as usize);
+                        lead_left -= skip as u64;
+                        if loud || lead_left == 0 {
+                            ctl_cb.trim_lead.store(false, Ordering::Relaxed);
+                        }
+                    }
+                }
                 let vol = f32::from_bits(shared_cb.volume.load(Ordering::Relaxed));
                 let n = cons.slots().min(out.len());
                 let n = n - n % ch as usize;
@@ -1854,7 +1920,24 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                 let fading = ctl_cb.fade_in_ms.load(Ordering::Relaxed) > 0 || ctl_cb.fade_out_at.load(Ordering::Relaxed) != u64::MAX;
                 if let Ok(c) = cons.read_chunk(n) {
                     let (a, b) = c.as_slices();
-                    if fading {
+                    // Il livello si misura sui campioni del brano, prima di volume e dissolvenze.
+                    meter.feed(a, b);
+                    ctl_cb.quiet_ms.store(meter.quiet_ms, Ordering::Relaxed);
+                    ctl_cb.silent_ms.store(meter.silent_ms, Ordering::Relaxed);
+                    if fading && played >= ctl_cb.fade_out_at.load(Ordering::Relaxed) {
+                        // Chi esce dice a chi entra se si è già spento.
+                        shared_cb.out_drop_db.store((meter.drop_db() as f32).to_bits(), Ordering::Relaxed);
+                    } else if fading && gone.is_none() && f32::from_bits(shared_cb.out_drop_db.load(Ordering::Relaxed)) as f64 >= crate::dsp::GONE_DB {
+                        gone = Some(played);
+                    }
+                    let bass = if fading { ctl_cb.bass_db(played, rate, gone) } else { 0.0 };
+                    if bass.abs() >= 0.01 {
+                        // Bass swap: i bassi di questo brano secondo il punto del crossfade.
+                        shelf.tune(bass, rate);
+                        for (i, (o, s)) in out.iter_mut().zip(a.iter().chain(b.iter())).enumerate() {
+                            *o = shelf.run(i % ch as usize, *s) * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate);
+                        }
+                    } else if fading {
                         for (i, (o, s)) in out.iter_mut().zip(a.iter().chain(b.iter())).enumerate() {
                             *o = s * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate);
                         }
