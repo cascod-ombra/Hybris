@@ -3,6 +3,13 @@ package com.hybris.app.ui
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
 import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -94,10 +101,10 @@ import java.util.Locale
 
 private val IT = Locale.ITALIAN
 
-private fun num(n: Int): String = String.format(IT, "%,d", n)
+internal fun num(n: Int): String = String.format(IT, "%,d", n)
 
 /** "95 min", "3 h 10 min", "1.204 h". */
-private fun minutesLabel(minutes: Int): String = when {
+internal fun minutesLabel(minutes: Int): String = when {
     minutes < 120 -> "${num(minutes)} min"
     minutes < 6000 -> "${minutes / 60} h ${minutes % 60} min"
     else -> "${num(minutes / 60)} h"
@@ -502,6 +509,32 @@ private class WrappedCard(val colors: List<Color>, val content: @Composable () -
 @Composable
 fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var shareMenu by remember { mutableStateOf(false) }
+    var imageBusy by remember { mutableStateOf(false) }
+    var pendingImage by remember { mutableStateOf<java.io.File?>(null) }
+    val saveImage = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val f = pendingImage
+        if (uri != null && f != null) scope.launch {
+            val ok = runCatching { WrappedShare.saveTo(context, f, uri) }.isSuccess
+            Toast.makeText(context, if (ok) "Immagine salvata" else "Immagine non salvata, riprova", Toast.LENGTH_SHORT).show()
+        }
+    }
+    // Disegna l'immagine (scarica le copertine) e poi la condivide o la salva.
+    fun withImage(then: (java.io.File) -> Unit) {
+        if (imageBusy) return
+        imageBusy = true
+        Toast.makeText(context, "Preparo l'immagine…", Toast.LENGTH_SHORT).show()
+        scope.launch {
+            try {
+                then(WrappedShare.createFile(context, s))
+            } catch (e: Exception) {
+                Toast.makeText(context, "Immagine non creata, riprova", Toast.LENGTH_SHORT).show()
+            } finally {
+                imageBusy = false
+            }
+        }
+    }
     val cards = remember(s) { buildCards(s) }
     var page by remember(s) { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
@@ -594,14 +627,28 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                             colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
                         ) { Text("Riproduci", fontWeight = FontWeight.Bold) }
                         OutlinedButton(onClick = { viewModel.saveWrapped(s) }) { Text("Salva", color = Color.White) }
-                        OutlinedButton(onClick = {
-                            val send = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText(s))
+                        Box {
+                            OutlinedButton(onClick = { shareMenu = true }) {
+                                Icon(Icons.Outlined.Share, "Condividi", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
-                            context.startActivity(Intent.createChooser(send, "Condividi il tuo Wrapped"))
-                        }) {
-                            Icon(Icons.Outlined.Share, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                                DropdownMenuItem(text = { Text("Condividi come immagine") }, onClick = {
+                                    shareMenu = false
+                                    withImage { WrappedShare.share(context, it) }
+                                })
+                                DropdownMenuItem(text = { Text("Salva l'immagine") }, onClick = {
+                                    shareMenu = false
+                                    withImage { pendingImage = it; saveImage.launch("hybris-wrapped.png") }
+                                })
+                                DropdownMenuItem(text = { Text("Condividi come testo") }, onClick = {
+                                    shareMenu = false
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareText(s))
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Condividi il tuo Wrapped"))
+                                })
+                            }
                         }
                     }
                 }

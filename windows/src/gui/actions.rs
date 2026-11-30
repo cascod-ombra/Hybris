@@ -87,6 +87,9 @@ struct Story {
     tracks: Vec<Track>,
     label: String,
     share: String,
+    /// Dati e colori per l'immagine da condividere.
+    summary: Summary,
+    palette: theme::Palette,
 }
 
 thread_local! {
@@ -1917,6 +1920,7 @@ impl App {
             push(format!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, false);
         }
         let (tracks, label) = top_tracks(&s);
+        let palette = p.clone();
         let share = {
             let mut t = format!("Il mio Hybris Wrapped · {}\n", range.fixed_label());
             t.push_str(&format!("{} di musica\n", minutes_label(s.minutes)));
@@ -1934,7 +1938,7 @@ impl App {
         st.set_index(0);
         st.set_open(true);
         let _ = urls;
-        STORY.with(|c| *c.borrow_mut() = Some(Story { model, tracks, label, share }));
+        STORY.with(|c| *c.borrow_mut() = Some(Story { model, tracks, label, share, summary: s, palette }));
     }
 
     pub fn story_cover_arrived(&self, url: &str) {
@@ -1971,6 +1975,45 @@ impl App {
         });
     }
 
+    /// Immagine del Wrapped (PNG per le storie): salvata in un file o copiata negli appunti.
+    fn share_image(&mut self, to_clipboard: bool) {
+        let data = STORY.with(|c| c.borrow().as_ref().map(|s| (s.summary.clone(), s.palette.clone())));
+        let Some((summary, palette)) = data else { return };
+        if summary.is_empty() {
+            self.toast("Ancora niente da condividere: ascolta un po' di musica");
+            return;
+        }
+        let owner = crate::win::foreground();
+        let http = self.net.http.clone();
+        let name = format!("hybris-wrapped-{}.png", timeutil::today().iso());
+        self.toast(if to_clipboard { "Preparo l'immagine…" } else { "Scegli dove salvare l'immagine" });
+        std::thread::spawn(move || {
+            let path = if to_clipboard {
+                None
+            } else {
+                match crate::win::file_dialog_for(owner, true, "Salva l'immagine del Wrapped", &name, "Immagine PNG (*.png) *.png Tutti i file *.*  ", "png") {
+                    Some(p) => Some(p),
+                    None => return,
+                }
+            };
+            let png = build_wrapped_png(&http, &summary, &palette);
+            let msg = png.and_then(|(png, img)| match &path {
+                Some(p) => std::fs::write(p, &png).map(|_| "Immagine salvata".to_string()).map_err(|e| e.to_string()),
+                None if crate::win::copy_image(&crate::wrapped_image::to_dib(&img), &png) => Ok("Immagine copiata: incollala dove vuoi".to_string()),
+                None => Err("appunti non disponibili, riprova".to_string()),
+            });
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| match msg {
+                    Ok(m) => {
+                        diag::log(format!("Wrapped come immagine: {m}"));
+                        app.toast(m);
+                    }
+                    Err(e) => app.toast(format!("Immagine non creata: {e}")),
+                })
+            });
+        });
+    }
+
     pub fn story_action(&mut self, i: i32) {
         let data = STORY.with(|c| c.borrow().as_ref().map(|s| (s.tracks.clone(), s.label.clone(), s.share.clone())));
         let Some((tracks, label, share)) = data else { return };
@@ -1982,6 +2025,7 @@ impl App {
                 }
             }
             1 => self.save_tracks_as_playlist(&label, &tracks),
+            3 | 4 => self.share_image(i == 4),
             _ => {
                 if crate::win::copy_text(&share) {
                     self.toast("Testo copiato negli appunti: incollalo dove vuoi");
@@ -1991,6 +2035,21 @@ impl App {
             }
         }
     }
+}
+
+/// Scarica le copertine (in parallelo; quelle che mancano restano segnaposto) e disegna il PNG.
+fn build_wrapped_png(http: &ureq::Agent, s: &Summary, pal: &theme::Palette) -> Result<(Vec<u8>, image::RgbaImage), String> {
+    use crate::wrapped_image as wi;
+    let mut data = wi::data_from(s);
+    let urls = wi::cover_urls(s);
+    let covers: Vec<Option<image::RgbaImage>> = std::thread::scope(|sc| {
+        let hs: Vec<_> = urls.iter().map(|u| sc.spawn(move || if u.is_empty() { None } else { covers::load_image(http, u, wi::COVER_PX * 2) })).collect();
+        hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+    });
+    wi::attach_covers(&mut data, covers);
+    let img = wi::render(&data, pal);
+    let png = wi::encode_png(&img)?;
+    Ok((png, img))
 }
 
 /// Brani più ascoltati del periodo come coda, con il nome della playlist del Wrapped.

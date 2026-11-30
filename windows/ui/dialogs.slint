@@ -400,5 +400,17 @@ export component StoryOverlay inherits Rectangle {
             style: 2;
             clicked => { StoryState.action(2); }
         }
+        Pill {
+            text: "Salva immagine";
+            icon: Icons.share;
+            style: 2;
+            clicked => { StoryState.action(3); }
+        }
+        Pill {
+            text: "Copia immagine";
+            icon: Icons.share;
+            style: 2;
+            clicked => { StoryState.action(4); }
+        }
     }
 }
