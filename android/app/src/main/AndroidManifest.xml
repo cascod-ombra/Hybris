@@ -148,6 +148,17 @@
             </intent-filter>
         </service>
 
+        <!-- Immagine del Wrapped da condividere: le altre app la leggono da qui, solo dalla cartella "wrapped" della cache. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
         <!-- Esito dell'installazione dell'aggiornamento: lo chiama solo il sistema. -->
         <receiver
             android:name=".data.update.UpdateInstallReceiver"
