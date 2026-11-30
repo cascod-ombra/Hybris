@@ -311,7 +311,7 @@ pub fn render(data: &Data, pal: &Palette) -> RgbaImage {
     let bottom = HEIGHT as i32 - 140;
     let mut head_h = 56 + title_lines.len() as i32 * 98 + 40 + 150 + 50 + stats_h + 40;
     if data.listener.is_some() {
-        head_h += 70;
+        head_h += 100;
     }
     // Quante righe per lista ci stanno (al più MAX_ROWS): con i nomi lunghi o molti dati si scende.
     let list_h = |len: usize, n: usize| if len == 0 { 0 } else { 56 + len.min(n) as i32 * ROW_PITCH + 28 };
@@ -344,7 +344,7 @@ pub fn render(data: &Data, pal: &Palette) -> RgbaImage {
         let w = text_width(&f.bold, 36.0, &text) as i32 + 56;
         fill_round(&mut img, MARGIN, y, w, 58, 29.0, white, 0.2);
         draw_text(&mut img, &f.bold, 36.0, MARGIN as f32 + 28.0, y as f32 + 41.0, &text, white, 1.0);
-        y += 70;
+        y += 100;
     }
     draw_list(&mut img, &f, &mut y, "I tuoi artisti top", &data.artist_rows, n, true, pal);
     draw_list(&mut img, &f, &mut y, "Le tue canzoni top", &data.track_rows, n, false, pal);

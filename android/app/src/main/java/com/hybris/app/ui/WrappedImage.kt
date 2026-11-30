@@ -177,7 +177,7 @@ internal object WrappedImageRenderer {
         val topY = 250
         val bottomY = WRAPPED_IMAGE_H - 140
         var headH = 56 + titleLines.size * 98 + 40 + 150 + 50 + 130 + 40
-        if (data.listener != null) headH += 70
+        if (data.listener != null) headH += 100
         // Quante righe per lista ci stanno (al più WRAPPED_IMAGE_ROWS): coi nomi lunghi o molti dati si scende.
         val listH = { len: Int, n: Int -> if (len == 0) 0 else 56 + minOf(len, n) * PITCH.toInt() + 28 }
         val rowsFit = (WRAPPED_IMAGE_ROWS downTo 1).firstOrNull { headH + listH(data.artistRows.size, it) + listH(data.trackRows.size, it) <= bottomY - topY } ?: 1
@@ -207,7 +207,7 @@ internal object WrappedImageRenderer {
             val pill = RectF(MARGIN, y, MARGIN + lp.measureText(text) + 56f, y + 58f)
             c.drawRoundRect(pill, 29f, 29f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x33FFFFFF })
             c.drawText(text, MARGIN + 28f, y + 41f, lp)
-            y += 70f
+            y += 100f
         }
 
         var ci = 0
