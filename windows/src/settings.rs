@@ -27,9 +27,14 @@ pub struct Settings {
     pub last_accent: u32,
     /// Pannello In riproduzione a destra (finestra larga): aperto finché non lo chiudi.
     pub side_panel: bool,
-    /// Grafica: "software" (Leggera, disegna il processore) o "gpu" (scheda video, OpenGL). Con
-    /// la scheda video il driver resta caricato nel processo: su NVIDIA 300–350 MB di RAM in più.
+    /// Grafica: "software" (Leggera, disegna il processore, quella di base) o "gpu" (scheda video,
+    /// OpenGL). Con la scheda video il driver OpenGL resta caricato nel processo: misurato nello
+    /// stesso giro di pagine 265 MB di RAM privata contro 52 MB, a parità di processore.
     pub renderer: String,
+    /// Leggera già messa una volta (0.07): poi resta la scelta di chi usa l'app. Manca nei file
+    /// delle versioni prima → false (non il true di un'installazione nuova).
+    #[serde(default)]
+    pub light_once: bool,
     /// Normalizzazione del volume (col volume percepito di YouTube): accesa di base, come su YouTube Music.
     pub normalize: bool,
     /// Equalizzatore acceso e guadagni delle 10 bande in dB (dsp::BANDS).
@@ -43,7 +48,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into(), normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false }
     }
 }
 
@@ -60,7 +65,7 @@ impl Settings {
         .into();
     }
 
-    /// Grafica con la scheda video (quella di base; la Leggera solo se scelta).
+    /// Grafica con la scheda video (solo se scelta; di base è la Leggera).
     pub fn gpu(&self) -> bool {
         self.renderer == "gpu"
     }
@@ -80,6 +85,13 @@ impl Settings {
         if !s.adattivo_once {
             s.adattivo_once = true;
             s.theme = "adattivo".into();
+            let _ = s.save_to(p);
+        }
+        // Dalla 0.07 la grafica di base è la Leggera: chi aveva la scheda video (la vecchia base)
+        // passa alla Leggera una volta sola, poi può rimettere la scheda video in Aspetto.
+        if !s.light_once {
+            s.light_once = true;
+            s.renderer = "software".into();
             let _ = s.save_to(p);
         }
         s
@@ -118,6 +130,16 @@ mod tests {
         s.theme = "cyan".into();
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p).theme, "cyan");
+        // Installazione nuova: Leggera. Chi aveva la scheda video (file vecchio) passa alla
+        // Leggera una volta sola; se poi rimette la scheda video, la scelta resta.
+        assert!(!Settings::default().gpu());
+        std::fs::write(&p, r#"{"renderer":"gpu","adattivoOnce":true}"#).unwrap();
+        assert!(!Settings::load_from(&p).gpu());
+        let mut s = Settings::load_from(&p);
+        assert!(s.light_once);
+        s.renderer = "gpu".into();
+        s.save_to(&p).unwrap();
+        assert!(Settings::load_from(&p).gpu());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

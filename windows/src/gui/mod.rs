@@ -744,9 +744,13 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
             })
         });
         // In pausa e a metà brano: il testo ha una riga accesa, senza suonare (né contare ascolti).
-        slint::Timer::single_shot(Duration::from_millis(3500), || {
-            with_app(|app| {
-                app.player.send(Cmd::Toggle);
+        // Con HYBRIS_SHOTS_PLAY=suona il brano continua (prove di consumo durante l'ascolto).
+        let keep = std::env::var("HYBRIS_SHOTS_PLAY").is_ok_and(|v| v == "suona");
+        slint::Timer::single_shot(Duration::from_millis(3500), move || {
+            with_app(move |app| {
+                if !keep {
+                    app.player.send(Cmd::Toggle);
+                }
                 app.player.send(Cmd::Seek(60_000));
             })
         });
