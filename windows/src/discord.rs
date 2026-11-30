@@ -14,9 +14,12 @@ use crate::queue::Track;
 /// Logo di Hybris per i brani senza copertina (e piccolo, sopra la copertina).
 pub const LOGO_URL: &str = "https://raw.githubusercontent.com/cascod-ombra/Hybris/main/windows/assets/logo_chroma_256.png";
 
-/// ID dell'applicazione Discord, dalla build (HYBRIS_DISCORD_APP_ID). Non è un segreto.
+/// App "Hybris" sul Discord Developer Portal. Non è un segreto: lo vede chiunque guardi lo stato.
+const APP_ID: &str = "1576932188623081492";
+
+/// ID dell'applicazione Discord: quello di Hybris, o un altro dalla build (HYBRIS_DISCORD_APP_ID).
 pub fn app_id() -> Option<&'static str> {
-    valid_id(option_env!("HYBRIS_DISCORD_APP_ID").unwrap_or(""))
+    valid_id(option_env!("HYBRIS_DISCORD_APP_ID").unwrap_or(APP_ID)).or(valid_id(APP_ID))
 }
 
 fn valid_id(s: &str) -> Option<&str> {
