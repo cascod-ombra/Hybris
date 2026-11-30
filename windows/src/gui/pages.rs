@@ -1365,7 +1365,7 @@ impl App {
                 "Libreria e dati",
                 &[
                     ("Dati e spazio", "Cache audio, brani offline, copertine", Ic::StorageOutline, SettingsPage::Storage),
-                    ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::InsightsOutline, SettingsPage::Privacy),
+                    ("Statistiche e privacy", "Ascolti, Wrapped, stato su Discord", Ic::InsightsOutline, SettingsPage::Privacy),
                     ("Backup", "Esporta e importa la libreria", Ic::BackupOutline, SettingsPage::Backup),
                     ("Backup OneDrive", "Playlist, preferiti e cronologia al sicuro sul tuo OneDrive", Ic::BackupOutline, SettingsPage::Cloud),
                 ],
@@ -1481,6 +1481,18 @@ impl App {
                 );
                 out.add(B { kind: K::Info, title: "Ascolti registrati".into(), subtitle: num(self.lib.plays().len() as i64), ..Default::default() });
                 out.push(B { kind: K::Buttons, cards: vec![button("Azzera statistiche", Ic::Delete, 1)], ..Default::default() }, Act::Key("stats-reset"));
+                out.section("Stato su Discord");
+                if crate::discord::app_id().is_some() {
+                    out.text(
+                        "",
+                        "Mostra ai tuoi amici su Discord il brano che stai ascoltando, con copertina e tempo. Serve l'app Discord aperta su questo PC. In pausa lo stato sparisce dopo qualche secondo.",
+                    );
+                    let on = self.settings.discord;
+                    out.push(B { kind: K::Radio, title: "Acceso".into(), flag: on, ..Default::default() }, Act::Key("discord-on"));
+                    out.push(B { kind: K::Radio, title: "Spento".into(), flag: !on, ..Default::default() }, Act::Key("discord-off"));
+                } else {
+                    out.text("", "Non disponibile in questa versione di Hybris.");
+                }
             }
             SettingsPage::Storage => {
                 out.back_title = "Dati e spazio".into();

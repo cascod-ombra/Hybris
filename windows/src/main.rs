@@ -14,6 +14,7 @@ mod connect;
 mod covercache;
 mod covers;
 mod diag;
+mod discord;
 mod dsp;
 mod extractor;
 mod gate;
@@ -357,6 +358,26 @@ fn main() {
             let mode = args.get(3).cloned().unwrap_or_default();
             let ids = vec![args.get(1).cloned().unwrap_or_default()];
             cli_queue(http, repo, secs, &mode, ids);
+        }
+        Some("discord") => {
+            // Prova dello stato su Discord: hybris discord <secondi in riproduzione> [<id> [<copertina>]], poi pausa.
+            let Some(app) = discord::app_id() else {
+                println!("Nessun ID Discord nella build (HYBRIS_DISCORD_APP_ID)");
+                return;
+            };
+            let secs: u64 = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(20);
+            let id = args.get(2).cloned().unwrap_or_else(|| "jXKYTBJG2ok".into());
+            let thumbnail = args.get(3).cloned().unwrap_or_default();
+            let t = queue::Track { id: id.clone(), title: "Victory Lap".into(), artists: "SHIVA e Sfera Ebbasta".into(), duration: "3:48".into(), thumbnail, ..Default::default() };
+            let mut d = discord::Discord::start(app);
+            let t0 = timeutil::now_ms();
+            d.update(Some(discord::Presence::new(&t, 30_000, 228_000, t0)));
+            println!("[{}] stato mandato: {} per {secs} s", epoch(), t.title);
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+            d.update(None);
+            println!("[{}] pausa: lo stato deve sparire in circa 5 s", epoch());
+            std::thread::sleep(std::time::Duration::from_secs(10));
+            println!("[{}] fine", epoch());
         }
         Some("queue") => {
             // Prova della coda: hybris queue <secondi> [seekend|stress|nexts|prev|quality|add|crossfade|norm|raw] <id>...

@@ -37,11 +37,13 @@ pub struct Settings {
     pub eq_gains: Vec<f32>,
     /// Crossfade in secondi (0 = spento), uno di dsp::CROSSFADE_STEPS.
     pub crossfade_s: u32,
+    /// Stato su Discord ("Sta ascoltando"): spento finché non lo accendi tu.
+    pub discord: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into(), normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0 }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into(), normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false }
     }
 }
 
