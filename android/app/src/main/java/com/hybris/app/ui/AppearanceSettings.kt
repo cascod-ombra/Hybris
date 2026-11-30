@@ -90,7 +90,7 @@ internal fun AppearanceSettingsSection() {
             Modifier
                 .size(56.dp)
                 .clip(CircleShape)
-                .background(iconBackgroundOf(choice))
+                .background(IconBackground)
                 .border(if (isSel) 3.dp else 1.dp, if (isSel) choice.base else Color.White.copy(alpha = 0.12f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
@@ -110,18 +110,16 @@ internal fun AppearanceSettingsSection() {
 }
 
 private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
-    HybrisThemeChoice.ADATTIVO -> R.mipmap.ic_launcher_foreground_adattivo
-    HybrisThemeChoice.VERDE -> R.mipmap.ic_launcher_foreground_verde
-    HybrisThemeChoice.ORO -> R.mipmap.ic_launcher_foreground_oro
+    // Verde e Oro: icone tolte nella 1.26, i loro alias mostrano la Cromatica.
+    HybrisThemeChoice.ADATTIVO, HybrisThemeChoice.VERDE, HybrisThemeChoice.ORO -> R.mipmap.ic_launcher_foreground_adattivo
     HybrisThemeChoice.EMERALD -> R.mipmap.ic_launcher_foreground_emerald
     HybrisThemeChoice.INDIGO -> R.mipmap.ic_launcher_foreground_indigo
     HybrisThemeChoice.CYAN -> R.mipmap.ic_launcher_foreground_cyan
     HybrisThemeChoice.AMBER -> R.mipmap.ic_launcher_foreground_amber
 }
 
-/** Fondo dell'icona adattiva: bianco per l'Oro (il logo originale), #121212 per le altre. */
-private fun iconBackgroundOf(choice: HybrisThemeChoice) =
-    if (choice == HybrisThemeChoice.ORO) Color.White else Color(0xFF121212)
+/** Fondo delle icone adattive (ic_launcher_background), uguale per tutte. */
+private val IconBackground = Color(0xFF121212)
 
 /** Griglia a tre colonne: anteprima e nome sotto; il nome della scelta attiva è in grassetto. */
 @Composable

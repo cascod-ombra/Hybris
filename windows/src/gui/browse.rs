@@ -1,6 +1,9 @@
 //! "Sfoglia tutto" della scheda Cerca e pagina di una categoria (BrowseCategories.kt di Android
 //! 1.24): 18 categorie, ognuna con il suo colore e quattro playlist editoriali di YouTube Music.
 //! I riquadri mostrano la copertina della prima playlist in bicromia (covers::duotone).
+//! Novembre 2026: otto playlist editoriali erano sparite ("Playlist non disponibile"); al loro
+//! posto altre editoriali dello stesso genere o, dove YouTube non ne ha (rap italiano, indie e
+//! anni '80 italiani), playlist pubbliche molto ascoltate ("PL…").
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -17,7 +20,7 @@ pub struct Category {
     pub key: &'static str,
     pub title: &'static str,
     pub color: u32,
-    /// ID "RDCLAK5uy_…" e nome delle playlist (YouTube le aggiorna da sole).
+    /// ID ("RDCLAK5uy_…" editoriali, "PL…" pubbliche) e nome delle playlist.
     pub playlists: [(&'static str, &'static str); 4],
 }
 
@@ -31,9 +34,9 @@ pub const CATEGORIES: [Category; 18] = [
     ] },
     Category { key: "rap_it", title: "Rap Italiano", color: 0x6A88E3, playlists: [
         ("RDCLAK5uy_nM3xMi4xm4GLY9G62gDHjx7vI_CDD9DVc", "Rap Italiano"),
-        ("RDCLAK5uy_kmu_kecevPus9gqhuYZfXX3c1D2beRowM", "Trap italiana anni 10"),
-        ("RDCLAK5uy_kxsvMbjtV1-yJ5AySFgJRgUMeFBVCcZlI", "Hip hop italiano anni 10"),
-        ("RDCLAK5uy_niaK7WRkvKQcmZmptih8LJUxLyfw9t3mA", "Top Italian Rap 2018"),
+        ("PL2_c2iH404MziKCi6OYjQbR6sDGbuy2S9", "Trap e rap ITA 2016-2018"),
+        ("PLkJr6gFD8OeZpPJ2fguz3JWUIUK8Sp2eU", "Rap italiano 2000-2020"),
+        ("PLm90DCMQmtllnsRMEY2hPMQzeHDCEdJvI", "Best of rap e trap italiana"),
     ] },
     Category { key: "hiphop", title: "Hip Hop", color: 0xD9822B, playlists: [
         ("RDCLAK5uy_kw2wIlEv9llILhO0qoMTLsBBhmjzuibAc", "Hip Hop Hits"),
@@ -42,7 +45,7 @@ pub const CATEGORIES: [Category; 18] = [
         ("RDCLAK5uy_mdFeaJL-S0sClXygtjtCC1WlP1F0-qRRk", "Il meglio dei party hip hop"),
     ] },
     Category { key: "indie", title: "Indie", color: 0x3FBC7C, playlists: [
-        ("RDCLAK5uy_n3z_KOk95XGtBGDkAz6sGPEDbQ93bkjJw", "IT POP 10"),
+        ("PLTFSew_4S3l5XLBE2Fw_zSLagC3gWczkh", "Indie italiano"),
         ("RDCLAK5uy_latg1ZI9CZNHAJVjUird8WRB6QB0NtA0E", "Alt-Pop Hits"),
         ("RDCLAK5uy_kOzMBBJdj2fDNgE-wnHOiQVOQtI1n26PI", "Indie e alternative anni 2010"),
         ("RDCLAK5uy_nwv9WTWpCNUphjwSIg0sQLlPqGZQ7pfnA", "Indie Folk Favorites"),
@@ -91,19 +94,19 @@ pub const CATEGORIES: [Category; 18] = [
     ] },
     Category { key: "80s", title: "Anni '80", color: 0x7E3FB5, playlists: [
         ("RDCLAK5uy_lMzHW51iFg1Kx0d_2EHpzbOgCrwtu8cgI", "Grandi successi anni '80"),
-        ("RDCLAK5uy_mkNY0kaMFA8QgJ1_7vAuLHYqAcGKL2_tc", "Successi Italiani: anni '80"),
+        ("PLmefx6GjV2z6wPHoJAjtw4yhwWhb4bXnu", "Musica italiana anni '80"),
         ("RDCLAK5uy_k1Wu8QbZASiGVqr1wmie9NIYo38aBqscQ", "Pop anni '80"),
         ("RDCLAK5uy_lvHI2Z7dSfpD5g8wvmePjWPfYwq5IgkLo", "Anni '80: Pop Rock"),
     ] },
     Category { key: "90s", title: "Anni '90", color: 0x2D8F9E, playlists: [
         ("RDCLAK5uy_n6SrZCXHJyauQkV7oJurMirl_-kbQAqEg", "Mega successi degli anni '90"),
-        ("RDCLAK5uy_lVwO9t80w-EyNanPsrbGnwBgA5De6zd-Q", "Successi Italiani: anni '90"),
+        ("RDCLAK5uy_l0bXVFPS1J5YdFKRuHUAHSnPZq__2TEWw", "Italia anni 90"),
         ("RDCLAK5uy_ltlS29HmNHZb3oCsEjfXmZhIGaWpaDZck", "'90s Dance"),
         ("RDCLAK5uy_l0pAECrSAnyfXn-bgZ6XveIzAjDixOiX0", "Anni '90: Hip Hop"),
     ] },
     Category { key: "2000s", title: "Anni 2000", color: 0xB5367A, playlists: [
         ("RDCLAK5uy_l2pHac-aawJYLcesgTf67gaKU-B9ekk1o", "The Hits: '00s"),
-        ("RDCLAK5uy_nYo9KYRlaeJMxvRC1XfTokzU5XLo0v14k", "Hit pop anni 2000"),
+        ("RDCLAK5uy_mVQsicmiGWIirrcMMQO4g7QL3BQKuKCSM", "I successi del decennio 2000-2009"),
         ("RDCLAK5uy_lycn0IZh7mgjhya6dJr1KN2VQ2VirfMw8", "Pop anni 2000"),
         ("RDCLAK5uy_keb_mIiClglpMd5ycINvnTwCkoIu5Ce3k", "'00s Rock"),
     ] },
@@ -127,7 +130,7 @@ pub const CATEGORIES: [Category; 18] = [
     ] },
     Category { key: "party", title: "Festa", color: 0xD4489A, playlists: [
         ("RDCLAK5uy_kdvWR_QRHLWglseXUQFRCR0vTMLV61QFQ", "Successi da festa degli anni 2000"),
-        ("RDCLAK5uy_kg7_jf1ZtRzwUpXc1KBMwlBPipFW3JqXw", "Summer hits 2026"),
+        ("RDCLAK5uy_lo1rxfx0HRJdglxLdURvYubCw38krUM4w", "Summer Hits 2026"),
         ("RDCLAK5uy_ntIE9b2pz2SvPq_Ky2l_M4pBK5Bsv1quM", "Underground Dance Party"),
         ("RDCLAK5uy_lMOM_CHAx7ddzJ8nBcmrtMH4fS6Us8pGM", "Sounds of Ibiza 2025"),
     ] },
@@ -272,6 +275,11 @@ impl App {
         let Some(c) = category(key) else { return out };
         out.halo = Some(rgb_of(c.color));
         out.push(B { kind: K::Hero, title: title.into(), subtitle: "Playlist".into(), ..Default::default() }, Act::None);
+        let before = out.blocks.len();
+        self.category_mix(c, &mut out);
+        if out.blocks.len() > before {
+            out.section("Playlist");
+        }
         let cards = c
             .playlists
             .iter()
@@ -293,6 +301,7 @@ impl App {
     /// Le playlist della categoria non ancora lette (poi restano in cache come le altre).
     pub(crate) fn load_category(&mut self, key: &str) {
         let Some(c) = category(key) else { return };
+        let key = c.key;
         for (id, _) in c.playlists.iter().filter(|(id, _)| !self.yt_lists.contains_key(*id)) {
             let id = id.to_string();
             let id2 = id.clone();
@@ -300,6 +309,7 @@ impl App {
                 Ok(pg) => {
                     app.browse_cover_seen(&id2, &pg.thumb);
                     app.yt_lists.insert(id2, pg);
+                    app.mix_category_loaded(key);
                     app.relayout_page();
                 }
                 Err(e) => crate::diag::log(format!("UI: playlist della categoria non letta: {e}")),
@@ -321,7 +331,7 @@ mod tests {
         assert_eq!(keys.len(), 18);
         for c in &CATEGORIES {
             for (id, name) in &c.playlists {
-                assert!(id.starts_with("RDCLAK5uy_") && id.len() == 43, "{id}");
+                assert!((id.starts_with("RDCLAK5uy_") && id.len() == 43) || (id.starts_with("PL") && id.len() >= 18), "{id}");
                 assert!(!name.is_empty());
             }
         }

@@ -13,6 +13,8 @@ mod pages;
 pub(crate) mod browse;
 mod playercards;
 mod suggest;
+mod mixes;
+mod tour;
 mod updates;
 
 use std::cell::RefCell;
@@ -213,6 +215,8 @@ pub(crate) struct App {
     /// Playlist di YouTube già caricate (Tendenze, pagine aperte).
     pub yt_lists: HashMap<String, PlaylistPage>,
     pub browse: browse::BrowseCovers,
+    /// "Mix per te" delle categorie (mixes.rs).
+    pub mixes: mixes::Mixes,
     pub trend_loading: bool,
     pub releases_checking: bool,
     pub now: nowplaying::NowState,
@@ -557,9 +561,20 @@ impl App {
 }
 
 pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::PlatformError> {
-    // FemtoVG (OpenGL) disegna testo e bordi lisci; HYBRIS_RENDERER=software torna al renderer CPU.
+    // Una sola Hybris con gli stessi dati: un secondo avvio porta avanti la finestra già aperta.
+    if !crate::win::single_instance(&diag::data_dir()) {
+        diag::log("Hybris è già aperta: porto avanti la sua finestra e chiudo questa copia");
+        return Ok(());
+    }
+    // Grafica con la scheda video (FemtoVG su OpenGL, di base) o Leggera (renderer software):
+    // la scelta è in Impostazioni > Aspetto e vale dal prossimo avvio; HYBRIS_RENDERER la scavalca.
     let wanted = std::env::var("HYBRIS_RENDERER").unwrap_or_default();
-    let renderer = if wanted == "software" { "software" } else { "femtovg" };
+    let gpu = match wanted.as_str() {
+        "software" => false,
+        "femtovg" | "gpu" => true,
+        _ => Settings::load_from(&Settings::path()).gpu(),
+    };
+    let renderer = if gpu { "femtovg" } else { "software" };
     if let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer.into()).select() {
         diag::log(format!("UI: renderer {renderer} non disponibile ({e}), uso software"));
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
@@ -630,6 +645,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         toast: None,
         yt_lists: HashMap::new(),
         browse: browse::BrowseCovers::load(),
+        mixes: mixes::Mixes::load(),
         trend_loading: false,
         releases_checking: false,
         now: nowplaying::NowState::new(),
@@ -686,6 +702,9 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     if let Some(dir) = std::env::var_os("HYBRIS_SHOTS") {
         shots(&ui, PathBuf::from(dir));
     }
+    if std::env::var_os("HYBRIS_TOUR").is_some() {
+        tour::start(&ui);
+    }
     let res = ui.run();
     with_app(|app| app.shutdown());
     res
@@ -696,7 +715,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("impostazioni", 3), ("aspetto", 3), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
@@ -707,7 +726,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     if std::env::var_os("HYBRIS_SHOTS_PLAY").is_some() {
         slint::Timer::single_shot(Duration::from_secs(2), || {
             with_app(|app| {
-                let recent = app.lib.recent(1);
+                let recent = app.lib.recent(40);
                 app.play_tracks(&recent, 0, "Ascoltati di recente", false, false);
             })
         });
@@ -784,6 +803,11 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     ui.invoke_player_opened(false);
                 }
                 Some("pannello-giu") => ui.global::<NowPlaying>().set_shots_scroll(560.0),
+                Some("coda") => {
+                    ui.set_show_queue(true);
+                    ui.invoke_queue_opened(true);
+                }
+                Some("coda-giu") => ui.set_queue_y(-1500.0),
                 _ => {}
             }
             go(weak, dir, steps, i + 1);

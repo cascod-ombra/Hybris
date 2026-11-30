@@ -215,9 +215,109 @@ pub fn copy_text(text: &str) -> bool {
     }
 }
 
+// ------------------------------------------------------------ una sola Hybris aperta
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn CreateMutexW(attr: *mut c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+    fn GetLastError() -> u32;
+    fn GetCurrentProcessId() -> u32;
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn EnumWindows(cb: unsafe extern "system" fn(*mut c_void, isize) -> i32, lparam: isize) -> i32;
+    fn GetWindowThreadProcessId(hwnd: *mut c_void, pid: *mut u32) -> u32;
+    fn GetWindowTextW(hwnd: *mut c_void, text: *mut u16, max: i32) -> i32;
+    fn GetClassNameW(hwnd: *mut c_void, name: *mut u16, max: i32) -> i32;
+    fn IsIconic(hwnd: *mut c_void) -> i32;
+    fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
+    fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+}
+
+const ERROR_ALREADY_EXISTS: u32 = 183;
+const SW_RESTORE: i32 = 9;
+const SW_SHOW: i32 = 5;
+
+/// Nome del mutex: uno per cartella dei dati, così le prove con dati copiati altrove (APPDATA
+/// diverso) non si scontrano con la Hybris di tutti i giorni.
+pub fn instance_name(data_dir: &std::path::Path) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in data_dir.to_string_lossy().to_lowercase().bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+    }
+    format!("Local\\Hybris-{h:016x}")
+}
+
+/// true se questa è la prima Hybris aperta con questi dati. Se ce n'è già una, la sua finestra
+/// torna in primo piano (anche se era ridotta a icona) e questa deve chiudersi: due copie
+/// insieme raddoppiano la memoria e si contendono audio e tasti multimediali.
+pub fn single_instance(data_dir: &std::path::Path) -> bool {
+    let name = wide(&instance_name(data_dir));
+    // Chi tiene il mutex scrive qui il suo pid: la seconda copia porta avanti proprio quella
+    // finestra, non una Hybris qualsiasi (con dati diversi ce ne possono essere altre aperte).
+    let pid_file = data_dir.join("instance.pid");
+    // Il mutex resta aperto finché vive il processo: Windows lo chiude da solo all'uscita.
+    let m = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+    if m.is_null() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+        let _ = std::fs::write(&pid_file, unsafe { GetCurrentProcessId() }.to_string());
+        return true;
+    }
+    let owner = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok());
+    if let Some(hwnd) = owner.and_then(window_of) {
+        unsafe {
+            ShowWindow(hwnd as *mut c_void, if IsIconic(hwnd as *mut c_void) != 0 { SW_RESTORE } else { SW_SHOW });
+            // Chi è appena stato avviato può dare il primo piano: la finestra viene davanti.
+            SetForegroundWindow(hwnd as *mut c_void);
+        }
+    }
+    false
+}
+
+/// Finestra principale della Hybris con questo pid (titolo "Hybris", classe delle finestre di
+/// winit). Mai la nostra: se il pid nel file fosse il nostro, non c'è niente da portare avanti.
+fn window_of(owner: u32) -> Option<isize> {
+    if owner == unsafe { GetCurrentProcessId() } {
+        return None;
+    }
+    struct Search {
+        owner: u32,
+        found: isize,
+    }
+    unsafe extern "system" fn each(hwnd: *mut c_void, data: isize) -> i32 {
+        let s = unsafe { &mut *(data as *mut Search) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != s.owner {
+            return 1;
+        }
+        let read = |f: unsafe extern "system" fn(*mut c_void, *mut u16, i32) -> i32| {
+            let mut buf = [0u16; 64];
+            let n = unsafe { f(hwnd, buf.as_mut_ptr(), buf.len() as i32) }.max(0) as usize;
+            String::from_utf16_lossy(&buf[..n])
+        };
+        if read(GetWindowTextW) == "Hybris" && read(GetClassNameW) == "Window Class" {
+            s.found = hwnd as isize;
+            return 0;
+        }
+        1
+    }
+    let mut s = Search { owner, found: 0 };
+    unsafe { EnumWindows(each, &mut s as *mut Search as isize) };
+    (s.found != 0).then_some(s.found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn instance_name_depends_on_data_dir_only() {
+        let a = instance_name(std::path::Path::new(r"C:\Users\X\AppData\Roaming\Hybris"));
+        assert_eq!(a, instance_name(std::path::Path::new(r"c:\users\x\appdata\roaming\HYBRIS")), "maiuscole uguali per Windows");
+        assert_ne!(a, instance_name(std::path::Path::new(r"D:\prova\roaming\Hybris")));
+        assert!(a.starts_with("Local\\Hybris-") && a.len() == "Local\\Hybris-".len() + 16);
+    }
 
     #[test]
     fn geometry_is_desktop_sized_and_centred() {

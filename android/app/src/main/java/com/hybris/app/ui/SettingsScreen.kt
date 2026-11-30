@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
@@ -108,6 +109,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                 }
                 pages.forEach { p -> item(key = p.name) { CategoryRow(p) { pageName = p.name } } }
             }
+            item(key = "kofi") { KofiRow() }
         }
         return
     }
@@ -147,6 +149,34 @@ private fun CategoryRow(page: SettingsPage, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(page.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             Text(page.subtitle, color = TextSecondary, fontSize = 13.sp)
+        }
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
+    }
+}
+
+/** Pagina Ko-fi del tasto in fondo alle Impostazioni. */
+const val KOFI_URL = "https://ko-fi.com/cascodombra"
+
+/** In fondo alle Impostazioni: sostieni il progetto su Ko-fi (apre il browser). */
+@Composable
+private fun KofiRow() {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Text(
+        "Supporta Hybris", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 4.dp)
+    )
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button) { runCatching { uri.openUri(KOFI_URL) } }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Outlined.FavoriteBorder, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(18.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Sostienimi su Ko-fi", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere", color = TextSecondary, fontSize = 13.sp)
         }
         Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
     }

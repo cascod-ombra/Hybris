@@ -23,7 +23,7 @@ enum class HybrisThemeChoice(val key: String, val label: String, val base: Color
     /** Segue la copertina del brano in riproduzione (grigio chiaro se è grigia); senza brano è Verde. */
     ADATTIVO("adattivo", "Adattivo", Color(0xFF1DB954), Color.Black),
     VERDE("verde", "Verde", Color(0xFF1DB954), Color.Black),
-    /** Tolto dalla 1.21 (né colore né icona): resta solo per riconoscere l'icona di chi l'aveva. */
+    /** Tolto dalla 1.21 come colore e nella 1.26 anche come icona: resta per le preferenze vecchie. */
     ORO("oro", "Oro", Color(0xFFD8B25A), Color.Black),
     EMERALD("emerald", "Smeraldo", Color(0xFF10B981), Color.Black),
     INDIGO("indigo", "Indaco", Color(0xFF6366F1), Color.White),
@@ -37,7 +37,7 @@ enum class HybrisThemeChoice(val key: String, val label: String, val base: Color
         /** Colori dell'app tra cui scegliere: Oro tolto nella 1.21. */
         val appChoices: List<HybrisThemeChoice> get() = entries.filter { it != ORO }
 
-        /** Icone tra cui scegliere: Verde e Oro tolte nella 1.21 (gli alias restano, spenti). */
+        /** Icone tra cui scegliere: Verde e Oro tolte (1.21 dalla scelta, 1.26 il disegno: gli alias spenti mostrano la Cromatica). */
         val iconChoices: List<HybrisThemeChoice> get() = entries.filter { it != VERDE && it != ORO }
 
         /** Chiave salvata → tema; Smeraldo se manca o non è valida. Dalla 1.14 "verde" e "oro" sono di nuovo temi veri. */

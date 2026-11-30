@@ -223,13 +223,14 @@ fn write_atomic(dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf>
 
 /// Brano ascoltato fino in fondo al download: resta in cache per i prossimi ascolti.
 /// `src` è l'ID da cui viene davvero l'audio (il brano, se ha sostituito il videoclip).
-pub fn put_cache(id: &str, src: &str, q: AudioQuality, opus: bool, data: &[u8]) {
+/// Restituisce il file scritto (None se il brano resta solo in memoria).
+pub fn put_cache(id: &str, src: &str, q: AudioQuality, opus: bool, data: &[u8]) -> Option<PathBuf> {
     if data.is_empty() || is_offline(id) {
-        return;
+        return None;
     }
     let limit = limit_mb() * 1024 * 1024;
     if data.len() as u64 > limit {
-        return;
+        return None;
     }
     let dir = cache_dir();
     for o in [true, false] {
@@ -238,10 +239,14 @@ pub fn put_cache(id: &str, src: &str, q: AudioQuality, opus: bool, data: &[u8]) 
         }
     }
     match write_atomic(&dir, &format!("{}.{}.{}", stem(id, src), qtag(q), ext(opus)), data) {
-        Ok(_) => {
+        Ok(path) => {
             evict_in(&dir, limit);
+            Some(path)
         }
-        Err(e) => diag::log(format!("Cache audio: {id} non salvato ({e})")),
+        Err(e) => {
+            diag::log(format!("Cache audio: {id} non salvato ({e})"));
+            None
+        }
     }
 }
 

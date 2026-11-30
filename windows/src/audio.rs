@@ -147,10 +147,58 @@ impl DlError {
 
 #[derive(Default)]
 struct DlState {
+    /// Byte arrivati finora (riservati subito della misura del brano, se si conosce).
     data: Vec<u8>,
+    /// Download finito: i byte non cambiano più e si possono scrivere su disco senza copiarli.
+    frozen: Option<Arc<Vec<u8>>>,
+    /// Brano salvato nella cache su disco: si legge dal file e i byte in memoria si liberano.
+    disk: Option<std::fs::File>,
     total: u64,
     done: bool,
     error: Option<DlError>,
+}
+
+/// Oltre questa misura non si riserva in anticipo (un contentLength sbagliato non blocca la RAM).
+const MAX_RESERVE: u64 = 128 * 1024 * 1024;
+
+impl DlState {
+    fn new(total: u64) -> DlState {
+        DlState { data: Vec::with_capacity(total.min(MAX_RESERVE) as usize), total, ..Default::default() }
+    }
+
+    /// Byte che si possono già leggere.
+    fn have(&self) -> u64 {
+        if self.disk.is_some() {
+            self.total
+        } else if let Some(f) = &self.frozen {
+            f.len() as u64
+        } else {
+            self.data.len() as u64
+        }
+    }
+
+    /// Copia in `out` i byte da `pos` (già controllato: `pos < have()`).
+    fn read_at(&self, pos: u64, out: &mut [u8]) -> std::io::Result<usize> {
+        if let Some(f) = &self.disk {
+            use std::os::windows::fs::FileExt;
+            let n = ((self.total - pos) as usize).min(out.len());
+            return f.seek_read(&mut out[..n], pos);
+        }
+        let src: &[u8] = self.frozen.as_deref().map(Vec::as_slice).unwrap_or(&self.data);
+        let p = pos as usize;
+        let n = (src.len() - p).min(out.len());
+        out[..n].copy_from_slice(&src[p..p + n]);
+        Ok(n)
+    }
+
+    /// Fine del download: i byte diventano condivisibili (per la cache) senza copia.
+    fn freeze(&mut self) {
+        let mut data = std::mem::take(&mut self.data);
+        if data.capacity() > data.len() + 1024 * 1024 {
+            data.shrink_to_fit();
+        }
+        self.frozen = Some(Arc::new(data));
+    }
 }
 
 struct DlShared {
@@ -194,7 +242,7 @@ impl HttpStream {
     /// `save`: qualità e formato con cui mettere il brano in cache quando il download finisce.
     fn open(http: ureq::Agent, url: String, known_len: u64, resolved_at: Instant, ctl: Arc<SessionCtl>, refresh: Refresh, save: Option<(AudioQuality, bool, String)>) -> Self {
         let sh = Arc::new(DlShared {
-            st: Mutex::new(DlState { total: known_len, ..Default::default() }),
+            st: Mutex::new(DlState::new(known_len)),
             cv: Condvar::new(),
             cancel: AtomicBool::new(false),
             ctl,
@@ -215,12 +263,12 @@ impl HttpStream {
     /// Aspetta il primo blocco.
     fn wait_first(&self) -> Result<(), DlError> {
         let mut st = self.sh.st.lock().unwrap();
-        while st.data.is_empty() && !st.done && st.error.is_none() && !self.sh.cancelled() {
+        while st.have() == 0 && !st.done && st.error.is_none() && !self.sh.cancelled() {
             st = self.sh.cv.wait_timeout(st, Duration::from_millis(100)).unwrap().0;
         }
         match &st.error {
-            Some(e) if st.data.is_empty() => Err(e.clone()),
-            _ if st.data.is_empty() && !st.done => Err(DlError::Recoverable("fermato".into())),
+            Some(e) if st.have() == 0 => Err(e.clone()),
+            _ if st.have() == 0 && !st.done => Err(DlError::Recoverable("fermato".into())),
             _ => Ok(()),
         }
     }
@@ -324,7 +372,10 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
         if total == 0 {
             let t = resp.headers().get("content-range").and_then(|v| v.to_str().ok()).and_then(parse_total);
             if let Some(t) = t {
-                sh.st.lock().unwrap().total = t;
+                let mut st = sh.st.lock().unwrap();
+                st.total = t;
+                let more = (t.min(MAX_RESERVE) as usize).saturating_sub(st.data.len());
+                st.data.reserve_exact(more);
             }
         }
         let mut reader = resp.body_mut().as_reader();
@@ -379,6 +430,7 @@ fn download(http: ureq::Agent, mut url: String, mut resolved_at: Instant, sh: Ar
     if st.total == 0 {
         st.total = st.data.len() as u64;
     }
+    st.freeze();
     drop(st);
     sh.cv.notify_all();
 }
@@ -388,14 +440,28 @@ fn save_complete(sh: &DlShared, q: AudioQuality, opus: bool, src: &str) {
     if sh.cancel.load(Ordering::Relaxed) {
         return;
     }
-    let data = {
+    // Stessi byte di chi suona (Arc), senza una seconda copia del brano in memoria.
+    let (data, total) = {
         let st = sh.st.lock().unwrap();
-        if !st.done || st.error.is_some() || st.data.is_empty() || st.data.len() as u64 != st.total {
-            return;
+        match &st.frozen {
+            Some(d) if !st.done || st.error.is_some() || d.is_empty() || d.len() as u64 != st.total => return,
+            Some(d) => (d.clone(), st.total),
+            None => return,
         }
-        st.data.clone()
     };
-    crate::store::put_cache(&sh.ctl.video_id, src, q, opus, &data);
+    let Some(path) = crate::store::put_cache(&sh.ctl.video_id, src, q, opus, &data) else { return };
+    drop(data);
+    // Da qui si legge dal file: i byte in memoria si liberano (il file resta aperto, quindi
+    // anche se la cache lo togliesse si continuerebbe a leggerlo fino alla fine del brano).
+    match std::fs::File::open(&path) {
+        Ok(f) if f.metadata().map(|m| m.len()).ok() == Some(total) => {
+            let mut st = sh.st.lock().unwrap();
+            st.disk = Some(f);
+            st.frozen = None;
+        }
+        Ok(_) => diag::log(format!("Cache audio: {} su disco con una misura diversa, resta in memoria", sh.ctl.video_id)),
+        Err(e) => diag::log(format!("Cache audio: {} non riaperto ({e}), resta in memoria", sh.ctl.video_id)),
+    }
 }
 
 fn fail(sh: &DlShared, e: DlError) {
@@ -413,11 +479,8 @@ impl Read for HttpStream {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         let mut st = self.sh.st.lock().unwrap();
         loop {
-            let have = st.data.len() as u64;
-            if self.pos < have {
-                let n = ((have - self.pos) as usize).min(out.len());
-                let p = self.pos as usize;
-                out[..n].copy_from_slice(&st.data[p..p + n]);
+            if self.pos < st.have() {
+                let n = st.read_at(self.pos, out)?;
                 self.pos += n as u64;
                 return Ok(n);
             }
@@ -1506,7 +1569,7 @@ fn play_track(
                 };
                 let (got, total, err) = {
                     let s = dl.st.lock().unwrap();
-                    (s.data.len(), s.total, s.error.clone())
+                    (s.have(), s.total, s.error.clone())
                 };
                 return Some(match err {
                     Some(DlError::Unplayable(r)) => Outcome::Unplayable(r),
@@ -1555,7 +1618,7 @@ fn play_track(
         if let Some(dl) = &dl {
             let downloaded = {
                 let s = dl.st.lock().unwrap();
-                (s.data.len() as u64, s.total)
+                (s.have(), s.total)
             };
             set_status(sh, ctl, |st| st.downloaded = downloaded);
         }
@@ -1725,5 +1788,49 @@ mod webm_tests {
         h.extend(0f32.to_be_bytes());
         assert_eq!(webm_duration_ms(&h), None);
         assert_eq!(webm_duration_ms(&[0x15, 0x49, 0xA9, 0x66, 0x88, 0x44, 0x89, 0x88, 1, 2]), None);
+    }
+}
+
+#[cfg(test)]
+mod dl_tests {
+    use super::*;
+
+    #[test]
+    fn bytes_read_the_same_from_memory_frozen_and_disk() {
+        let bytes: Vec<u8> = (0..=255u8).cycle().take(5000).collect();
+        let mut st = DlState::new(bytes.len() as u64);
+        assert!(st.data.capacity() >= 5000, "riservato subito");
+        st.data.extend_from_slice(&bytes[..3000]);
+        let mut out = [0u8; 4096];
+        assert_eq!(st.have(), 3000);
+        assert_eq!(st.read_at(2990, &mut out).unwrap(), 10);
+        assert_eq!(out[..10], bytes[2990..3000]);
+        st.data.extend_from_slice(&bytes[3000..]);
+        st.freeze();
+        assert!(st.data.is_empty() && st.data.capacity() == 0, "i byte passano a frozen");
+        assert_eq!(st.have(), 5000);
+        assert_eq!(st.read_at(1000, &mut out).unwrap(), 4000);
+        assert_eq!(out[..4000], bytes[1000..5000]);
+        // Su disco: stessa lettura, e la memoria del brano si libera.
+        let path = std::env::temp_dir().join(format!("hybris-dl-test-{}.bin", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        st.disk = Some(std::fs::File::open(&path).unwrap());
+        st.frozen = None;
+        assert_eq!(st.have(), 5000);
+        assert_eq!(st.read_at(4990, &mut out).unwrap(), 10);
+        assert_eq!(out[..10], bytes[4990..5000]);
+        assert_eq!(st.read_at(0, &mut out[..7]).unwrap(), 7);
+        assert_eq!(out[..7], bytes[..7]);
+        // Il file aperto si può togliere (pulizia della cache): la lettura continua.
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(st.read_at(100, &mut out[..5]).unwrap(), 5);
+        assert_eq!(out[..5], bytes[100..105]);
+    }
+
+    #[test]
+    fn wrong_length_does_not_reserve_too_much() {
+        let st = DlState::new(u64::MAX);
+        assert!(st.data.capacity() as u64 <= MAX_RESERVE);
+        assert_eq!(DlState::new(0).data.capacity(), 0);
     }
 }

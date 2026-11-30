@@ -7,6 +7,8 @@ mod cloud;
 mod config;
 /// Versione mostrata e usata nei rilasci (Telegram, Drive): +0.01 a ogni EXE inviato.
 pub const APP_VERSION: &str = "0.05(alpha)";
+/// Pagina Ko-fi del tasto "Sostienimi" in fondo alle Impostazioni .
+pub const KOFI_URL: &str = "https://ko-fi.com/cascodombra";
 
 mod connect;
 mod covercache;
@@ -97,6 +99,27 @@ fn main() {
                         Err(e) => println!("errore: {e}"),
                     }
                 }
+                // Playlist editoriali di YouTube Music ("RDCLAK…"), per sostituire quelle sparite
+                // da Sfoglia tutto: hybris yt featured <testo>.
+                Some("featured") => match it.music("search", serde_json::json!({ "query": arg, "params": "EgeKAQQoADgBagwQDhAKEAMQBBAJEAU=" })) {
+                    Ok(v) => {
+                        let text = v.to_string();
+                        if let Ok(p) = std::env::var("HYBRIS_DUMP") {
+                            let _ = std::fs::write(p, &text);
+                        }
+                        let re = regex_lite::Regex::new(r#""title":\{"runs":\[\{"text":"([^"]+)"[^\[]*?"browseId":"VL(RDCLAK5uy_[A-Za-z0-9_-]{33})""#).expect("regex");
+                        let mut seen = std::collections::HashSet::new();
+                        for c in re.captures_iter(&text) {
+                            if seen.insert(c[2].to_string()) {
+                                println!("{} | {}", &c[2], &c[1]);
+                            }
+                        }
+                        let ids = regex_lite::Regex::new(r"RDCLAK5uy_[A-Za-z0-9_-]{33}").expect("regex");
+                        let all: std::collections::BTreeSet<&str> = ids.find_iter(&text).map(|m| m.as_str()).collect();
+                        println!("({} playlist editoriali nella risposta)", all.len());
+                    }
+                    Err(e) => println!("errore: {e}"),
+                },
                 Some("playlist-thumb") => match yt.playlist_thumb(&arg) {
                     Ok(u) => println!("{u}"),
                     Err(e) => println!("errore: {e}"),

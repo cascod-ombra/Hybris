@@ -329,6 +329,7 @@ impl App {
             },
             Act::Search(text) => self.search_for(&text),
             Act::Add(t) => self.add_act(&t, list == "dialog"),
+            Act::Mix(key) => self.play_mix(key),
         }
     }
 
@@ -582,6 +583,15 @@ impl App {
                 }
                 self.render();
             }
+            ("render-light", _) | ("render-gpu", _) => {
+                let gpu = k == "render-gpu";
+                if self.settings.gpu() != gpu {
+                    self.settings.renderer = if gpu { "gpu" } else { "software" }.into();
+                    self.save_settings();
+                    self.toast("Grafica cambiata: vale dal prossimo avvio di Hybris");
+                }
+                self.render();
+            }
             ("quality-saver", _) | ("quality-high", _) => {
                 let q = if k == "quality-saver" { AudioQuality::DataSaver } else { AudioQuality::High };
                 self.settings.set_quality(q);
@@ -607,6 +617,9 @@ impl App {
                 }
             }
             ("cloud-lic", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) => self.cloud_key(k, j),
+            ("kofi", _) => {
+                let _ = std::process::Command::new("explorer.exe").arg(crate::KOFI_URL).spawn();
+            }
             ("update-open", _) => {
                 self.open_dialog(Dialog::Update);
                 self.update_dialog_status();
@@ -1272,6 +1285,7 @@ impl App {
 
     /// Copertine delle Tendenze e uscite degli artisti seguiti (una volta per avvio, come Android).
     pub fn home_loads(&mut self) {
+        self.refresh_mix_profiles();
         if !self.trend_loading {
             self.trend_loading = true;
             for (id, _, _) in pages::TRENDS_ITALY.iter().chain(pages::TRENDS_GLOBAL.iter()) {

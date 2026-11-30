@@ -25,7 +25,8 @@ pub const TRENDS_ITALY: [(&str, &str, &str); 4] = [
     ("PL4fGSI1pDJn5JiDypHxveEplQrd7XQMlX", "Top 100 Italia", "Classifica settimanale"),
     ("RDCLAK5uy_ln-TybP1LA9wDmD21Xd2wOPuVYd3kZJYA", "Pop Italiano", "YouTube Music"),
     ("RDCLAK5uy_nM3xMi4xm4GLY9G62gDHjx7vI_CDD9DVc", "Rap Italiano", "YouTube Music"),
-    ("RDCLAK5uy_n3z_KOk95XGtBGDkAz6sGPEDbQ93bkjJw", "IT POP 10", "Indie e it-pop"),
+    // "IT POP 10" non c'è più (novembre 2026): al suo posto le novità pop italiane di Vevo.
+    ("PLkqz3S84Tw-T1aVx6gk_TbSbc_KFBufbr", "Novità Pop Italiano", "Vevo"),
 ];
 pub const TRENDS_GLOBAL: [(&str, &str, &str); 4] = [
     ("RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "The Hit List", "Le hit del momento"),
@@ -101,6 +102,8 @@ pub enum Act {
     Search(Rc<str>),
     /// "+" di un brano consigliato o trovato: va nella playlist aperta (suggest.rs).
     Add(Rc<Track>),
+    /// "Mix per te" di una categoria: si prepara e si suona (mixes.rs).
+    Mix(&'static str),
 }
 
 impl Act {
@@ -500,6 +503,9 @@ impl App {
                 },
                 Act::Cards(Rc::new((0..recent.len()).map(|i| Act::Track(TrackAct { list: recent.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false })).collect())),
             );
+        }
+        if show_playlists {
+            self.home_mixes(&mut out);
         }
         let followed: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
         if !followed.is_empty() && show_tracks {
@@ -1365,6 +1371,9 @@ impl App {
                 out.push(B { kind: K::Category, title: (*t).into(), subtitle: (*s).into(), icon: *ic, ..Default::default() }, Act::Open(Target::Settings(*page)));
             }
         }
+        // In fondo: sostieni il progetto su Ko-fi (apre il browser).
+        out.add(B::titled(K::Group, "Supporta Hybris"));
+        out.push(B { kind: K::Category, title: "Sostienimi su Ko-fi".into(), subtitle: "Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere".into(), icon: Ic::Favorite, ..Default::default() }, Act::Key("kofi"));
         out
     }
 
@@ -1399,6 +1408,11 @@ impl App {
                     },
                     Act::Key("theme"),
                 );
+                out.section("Grafica");
+                out.text("", "Leggera disegna con il processore e usa molta meno memoria. Con la scheda video le animazioni pesano meno sul processore, ma il driver occupa circa 300 MB di RAM in più. Vale dal prossimo avvio.");
+                let gpu = self.settings.gpu();
+                out.push(B { kind: K::Radio, title: "Leggera (meno memoria)".into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
+                out.push(B { kind: K::Radio, title: "Scheda video".into(), flag: gpu, ..Default::default() }, Act::Key("render-gpu"));
             }
             SettingsPage::Privacy => {
                 out.back_title = "Statistiche e privacy".into();

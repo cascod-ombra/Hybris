@@ -69,12 +69,13 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Icona "Verde": tolta dalla scelta nella 1.21; l alias resta spento per chi l aveva sulla home -->
+        <!-- Icona "Verde": tolta dalla scelta nella 1.21 e del tutto nella 1.26. L alias resta spento, con la
+             Cromatica: un telefono che lo avesse ancora acceso non resta senza icona sulla home. -->
         <activity-alias
             android:name=".LauncherVerde"
             android:targetActivity=".HybrisActivity"
-            android:icon="@mipmap/ic_launcher_verde"
-            android:roundIcon="@mipmap/ic_launcher_verde"
+            android:icon="@mipmap/ic_launcher_adattivo"
+            android:roundIcon="@mipmap/ic_launcher_adattivo"
             android:enabled="false"
             android:exported="true">
             <intent-filter>
@@ -83,12 +84,12 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Icona "Oro": tolta dalla scelta nella 1.21; l alias resta spento per chi l aveva sulla home -->
+        <!-- Icona "Oro": come la Verde, tolta nella 1.26; l alias spento mostra la Cromatica. -->
         <activity-alias
             android:name=".LauncherOro"
             android:targetActivity=".HybrisActivity"
-            android:icon="@mipmap/ic_launcher_oro"
-            android:roundIcon="@mipmap/ic_launcher_oro"
+            android:icon="@mipmap/ic_launcher_adattivo"
+            android:roundIcon="@mipmap/ic_launcher_adattivo"
             android:enabled="false"
             android:exported="true">
             <intent-filter>

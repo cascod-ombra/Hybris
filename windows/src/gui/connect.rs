@@ -53,14 +53,31 @@ fn start() -> Option<Connect> {
     let handler = Box::new(|r: Request| {
         let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.connect_request(r)));
     });
-    match Connect::start(&crate::diag::data_dir(), None, handler) {
+    // Solo nelle build di prova: abbinamento senza leggere il PIN sullo schermo, e senza
+    // annunciarsi sulla rete (i telefoni veri non vedono il PC di prova).
+    #[cfg(debug_assertions)]
+    let test_pin = std::env::var("HYBRIS_TEST_PIN_FILE").ok();
+    #[cfg(not(debug_assertions))]
+    let test_pin: Option<String> = None;
+    let started = match &test_pin {
+        Some(_) => Connect::start_on(&crate::diag::data_dir(), crate::connect::server::PORT, Some(true), false, handler),
+        None => Connect::start(&crate::diag::data_dir(), None, handler),
+    };
+    match started {
         Ok(c) => {
-            // Solo nelle build di prova: abbinamento senza leggere il PIN sullo schermo.
-            #[cfg(debug_assertions)]
-            if let Ok(f) = std::env::var("HYBRIS_TEST_PIN_FILE") {
-                if let Some(p) = c.start_pairing() {
-                    let _ = std::fs::write(f, p.pin);
-                }
+            if let Some(f) = test_pin {
+                // "PIN porta", sempre valido finché nessun telefono è abbinato (il PIN dura 60 s).
+                let c2 = c.clone();
+                std::thread::spawn(move || {
+                    while c2.devices().is_empty() {
+                        if c2.port() > 0 {
+                            if let Some(p) = c2.pairing().or_else(|| c2.start_pairing()) {
+                                let _ = std::fs::write(&f, format!("{} {}", p.pin, c2.port()));
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                });
             }
             Some(c)
         }

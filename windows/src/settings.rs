@@ -27,11 +27,14 @@ pub struct Settings {
     pub last_accent: u32,
     /// Pannello In riproduzione a destra (finestra larga): aperto finché non lo chiudi.
     pub side_panel: bool,
+    /// Grafica: "software" (Leggera, disegna il processore) o "gpu" (scheda video, OpenGL). Con
+    /// la scheda video il driver resta caricato nel processo: su NVIDIA 300–350 MB di RAM in più.
+    pub renderer: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into() }
     }
 }
 
@@ -46,6 +49,11 @@ impl Settings {
             AudioQuality::DataSaver => "DATA_SAVER",
         }
         .into();
+    }
+
+    /// Grafica con la scheda video (quella di base; la Leggera solo se scelta).
+    pub fn gpu(&self) -> bool {
+        self.renderer == "gpu"
     }
 
     pub fn path() -> PathBuf {

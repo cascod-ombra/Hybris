@@ -16,6 +16,8 @@ export global NowPlaying {
     in-out property <string> artist;
     in-out property <image> cover;
     in-out property <image> big-cover;
+    /// Copertina alla misura del pannello a destra (rimpicciolire la 1080 px la sgranava).
+    in-out property <image> panel-cover;
     in-out property <bool> has-tint;
     in-out property <color> tint: Theme.card;
     in-out property <string> source;
@@ -1368,7 +1370,7 @@ export component NowPlayingPanel inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         border-radius: 8px;
-                        source: NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
+                        source: NowPlaying.panel-cover.width > 0 ? NowPlaying.panel-cover : NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
                     }
                     TouchArea {
                         mouse-cursor: pointer;

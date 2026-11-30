@@ -10,5 +10,4 @@
     <color name="app_background">#050505</color>
     <color name="ic_launcher_background">#121212</color>
     <!-- Icona "Oro": il logo originale, oro e nero su bianco -->
-    <color name="ic_launcher_background_oro">#FFFFFF</color>
 </resources>

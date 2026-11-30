@@ -54,10 +54,12 @@ object Appearance {
     /** L'icona attiva si legge dal sistema, non da una preferenza: è lui a decidere cosa mostra il launcher. */
     fun iconTheme(context: Context): HybrisThemeChoice {
         val pm = context.packageManager
-        return HybrisThemeChoice.entries.firstOrNull {
+        val on = HybrisThemeChoice.entries.firstOrNull {
             it != HybrisThemeChoice.EMERALD &&
                 pm.getComponentEnabledSetting(alias(context, it)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } ?: HybrisThemeChoice.EMERALD
+        // Icone Verde e Oro tolte nella 1.26: i loro alias, se ancora accesi, mostrano la Cromatica.
+        return if (on == HybrisThemeChoice.VERDE || on == HybrisThemeChoice.ORO) HybrisThemeChoice.ADATTIVO else on
     }
 
     /**

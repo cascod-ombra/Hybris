@@ -24,10 +24,15 @@ pub const MEDIUM: u32 = 192;
 pub const BIG: u32 = 544;
 /// Copertina dei riquadri di "Sfoglia tutto" (quadrato alto quanto il riquadro 16:9).
 pub const TILE: u32 = 288;
+/// Foto dell'intestazione artista: larga quanto la finestra, ritagliata in altezza (con 544 px
+/// veniva allargata più di 2 volte e si vedeva sgranata).
+pub const HERO: u32 = 1280;
+/// Copertina del pannello In riproduzione a destra (lato 270–370 px).
+pub const PANEL: u32 = 384;
 /// Copertina del player: fino a 1080 px come Android 1.24 (alta risoluzione anche a schermo intero).
 pub const PLAYER: u32 = 1080;
 /// Oltre questo lato non serve chiedere di più (e la memoria resta sotto controllo).
-const MAX_PX: u32 = 1600;
+const MAX_PX: u32 = 2048;
 
 /// Scala dello schermo (1.0 = 96 DPI), in bit di f32: le misure qui sopra la moltiplicano.
 static SCALE: AtomicU32 = AtomicU32::new(0x3F80_0000);
@@ -50,6 +55,11 @@ pub struct Loaded {
     pub tint: Option<[u8; 3]>,
     /// Accento del tema Adattivo per questa copertina (solo con `tint`).
     pub accent: Option<[u8; 3]>,
+    /// Non arrivata per un errore che può passare (rete lenta, offline, 5xx): non si ricorda come
+    /// copertina mancante, così la riga la richiede di nuovo.
+    pub transient: bool,
+    /// La richiesta voleva anche il colore (per richiederla uguale).
+    pub wants_tint: bool,
 }
 
 struct Job {
@@ -66,6 +76,8 @@ enum Src {
     Net,
     Disk,
     Missing,
+    /// Errore di rete anche dopo i tentativi.
+    Failed,
 }
 
 impl Src {
@@ -74,6 +86,7 @@ impl Src {
             Src::Net => "rete",
             Src::Disk => "disco",
             Src::Missing => "niente",
+            Src::Failed => "errore",
         }
     }
 }
@@ -144,7 +157,8 @@ impl Loader {
                             src.label()
                         ));
                     }
-                    done(Loaded { key: job.key, pixels, tint, accent });
+                    let transient = src == Src::Failed;
+                    done(Loaded { key: job.key, pixels, tint, accent, transient, wants_tint: job.tint });
                 }
             });
         }
@@ -189,7 +203,17 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
                 return None;
             }
         }
-        match fetch(http, u) {
+        // Un errore che può passare (timeout con molte copertine insieme, 5xx, 429) si riprova due
+        // volte: prima la copertina restava vuota per tutta la sessione (es. i brani in coda).
+        let mut got = fetch(http, u);
+        for wait in [700, 2500] {
+            if !matches!(got, Fetched::Failed) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(wait));
+            got = fetch(http, u);
+        }
+        match got {
             Fetched::Bytes(b) => {
                 bytes += b.len();
                 let img = prepare(&b, crop)?;
@@ -205,7 +229,10 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
                 }
                 None
             }
-            Fetched::Failed => None,
+            Fetched::Failed => {
+                src = Src::Failed;
+                None
+            }
         }
     };
     let img = big.as_deref().and_then(|u| get(u, u)).or_else(|| get(&sized_url(url, want), url));

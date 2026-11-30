@@ -186,7 +186,8 @@ pub fn rgb(c: Option<Rgb>) -> Color {
 fn main_size(kind: BlockKind) -> u32 {
     match kind {
         BlockKind::Track | BlockKind::Browse => covers::SMALL,
-        BlockKind::Artist | BlockKind::Collection => covers::BIG,
+        BlockKind::Artist => covers::HERO,
+        BlockKind::Collection => covers::BIG,
         _ => covers::MEDIUM,
     }
 }
@@ -313,8 +314,12 @@ struct Cache {
     bytes: usize,
 }
 
-/// Tetto della cache delle copertine (pixel RGBA in memoria).
-const CACHE_BYTES: usize = 48 * 1024 * 1024;
+/// Tetto della cache delle copertine (pixel RGBA in memoria): ~140 copertine delle schede.
+const CACHE_BYTES: usize = 32 * 1024 * 1024;
+/// Copertine grandi (player a 1080 px: fino a 7 MB l'una): ne restano al massimo due in cache,
+/// quella appena arrivata e la precedente (tornare al brano di prima resta immediato).
+const BIG_ENTRY: usize = 1024 * 1024;
+const MAX_BIG: usize = 2;
 
 impl Cache {
     fn get(&mut self, key: &str) -> Option<CoverEntry> {
@@ -332,6 +337,15 @@ impl Cache {
             self.bytes -= old;
         }
         self.bytes += bytes;
+        if bytes >= BIG_ENTRY {
+            let mut big: Vec<(u64, String, usize)> = self.map.iter().filter(|(k, (_, _, b))| **k != key && *b >= BIG_ENTRY).map(|(k, (_, u, b))| (*u, k.clone(), *b)).collect();
+            big.sort_unstable();
+            let extra = (big.len() + 1).saturating_sub(MAX_BIG);
+            for (_, k, b) in big.into_iter().take(extra) {
+                self.map.remove(&k);
+                self.bytes -= b;
+            }
+        }
         if self.bytes > CACHE_BYTES {
             // Si scende all'80 %, così non si ripulisce a ogni copertina nuova.
             let mut by_age: Vec<(u64, String, usize)> = self.map.iter().filter(|(k, _)| **k != key).map(|(k, (_, u, b))| (*u, k.clone(), *b)).collect();
@@ -350,6 +364,8 @@ impl Cache {
 thread_local! {
     static COVERS: RefCell<Cache> = RefCell::new(Cache::default());
     static IN_FLIGHT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Tentativi già fatti per le copertine non arrivate per un errore di rete.
+    static RETRY: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
 }
 
@@ -388,7 +404,10 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
     false
 }
 
-/// Copertina scaricata (o fallita: immagine vuota, così non si richiede di continuo).
+/// Altri tentativi per una copertina non arrivata per un errore di rete (dopo 8, 16, 24 s).
+const RETRIES: u32 = 3;
+
+/// Copertina scaricata (o mancante: immagine vuota, così non si richiede di continuo).
 pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
     IN_FLIGHT.with(|f| f.borrow_mut().remove(&done.key));
     let (image, bytes) = match done.pixels {
@@ -400,9 +419,28 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
         None => (Image::default(), 64),
     };
     let entry = CoverEntry { image, tint: done.tint, accent: done.accent };
-    COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     let (size, url) = done.key.split_once('|').unwrap_or(("0", ""));
-    (url.to_string(), size.parse().unwrap_or(0), entry)
+    let size: u32 = size.parse().unwrap_or(0);
+    if done.transient {
+        // Un errore di rete non si ricorda come copertina mancante: si riprova più tardi, fino a
+        // RETRIES volte (la riga già a schermo non la richiederebbe da sola).
+        let n = RETRY.with(|r| {
+            let mut r = r.borrow_mut();
+            let n = r.entry(done.key.clone()).or_insert(0);
+            *n += 1;
+            *n
+        });
+        if n <= RETRIES {
+            let (u, tint) = (url.to_string(), done.wants_tint);
+            slint::Timer::single_shot(std::time::Duration::from_secs(8 * n as u64), move || {
+                request(&u, size, tint);
+            });
+        }
+    } else {
+        RETRY.with(|r| r.borrow_mut().remove(&done.key));
+        COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
+    }
+    (url.to_string(), size, entry)
 }
 
 #[cfg(test)]
@@ -416,18 +454,37 @@ mod tests {
     #[test]
     fn cache_drops_least_recently_used_over_budget() {
         let mut c = Cache::default();
-        let third = CACHE_BYTES / 3;
-        c.insert("a".into(), entry(), third);
-        c.insert("b".into(), entry(), third);
-        c.insert("c".into(), entry(), third);
-        assert!(c.get("a").is_some()); // "a" ora è la più recente dopo "c"
-        c.insert("d".into(), entry(), third);
-        assert!(c.bytes <= CACHE_BYTES);
-        assert!(c.map.contains_key("d") && c.map.contains_key("a"));
-        assert!(!c.map.contains_key("b"));
+        // Copertine appena sotto la misura "grande": conta solo il tetto totale.
+        let sz = BIG_ENTRY - 1;
+        let n = CACHE_BYTES / sz;
+        for i in 0..n {
+            c.insert(format!("k{i}"), entry(), sz);
+        }
+        assert_eq!(c.map.len(), n, "fino al tetto non si toglie niente");
+        assert!(c.get("k0").is_some()); // "k0" ora è la più recente
+        c.insert("d".into(), entry(), sz);
+        assert!(c.bytes <= CACHE_BYTES * 4 / 5 + sz);
+        assert!(c.map.contains_key("d") && c.map.contains_key("k0"));
+        assert!(!c.map.contains_key("k1"));
         // Rimettere la stessa chiave non conta due volte i byte.
         let before = c.bytes;
-        c.insert("d".into(), entry(), third);
+        c.insert("d".into(), entry(), sz);
         assert_eq!(c.bytes, before);
+    }
+
+    #[test]
+    fn cache_keeps_only_two_big_covers() {
+        let mut c = Cache::default();
+        c.insert("small".into(), entry(), 1000);
+        for k in ["p1", "p2", "p3"] {
+            c.insert(k.into(), entry(), BIG_ENTRY * 3);
+        }
+        assert!(!c.map.contains_key("p1"), "la più vecchia delle grandi va via");
+        assert!(c.map.contains_key("p2") && c.map.contains_key("p3") && c.map.contains_key("small"));
+        assert_eq!(c.bytes, 1000 + BIG_ENTRY * 6);
+        // Usata di recente: resta lei e va via l'altra.
+        assert!(c.get("p2").is_some());
+        c.insert("p4".into(), entry(), BIG_ENTRY * 3);
+        assert!(c.map.contains_key("p2") && c.map.contains_key("p4") && !c.map.contains_key("p3"));
     }
 }

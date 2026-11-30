@@ -328,12 +328,15 @@ impl App {
         if url.is_empty() {
             np.set_cover(Default::default());
             np.set_big_cover(Default::default());
+            np.set_panel_cover(Default::default());
             np.set_has_tint(false);
             self.ask_accent(super::accent::Target { accent: None, tint: None });
             return;
         }
         model::request(url, covers::SMALL, false);
         np.set_cover(model::image(url, covers::SMALL));
+        model::request(url, covers::PANEL, false);
+        np.set_panel_cover(model::image(url, covers::PANEL));
         model::request(url, covers::PLAYER, true);
         match model::cached(url, covers::PLAYER) {
             Some(e) => self.set_big(&e),
@@ -357,6 +360,8 @@ impl App {
         }
         if size == covers::SMALL {
             self.np().set_cover(e.image.clone());
+        } else if size == covers::PANEL {
+            self.np().set_panel_cover(e.image.clone());
         } else if size == covers::PLAYER {
             self.set_big(e);
         }
@@ -655,7 +660,7 @@ impl App {
 }
 
 /// Radio di YouTube Music per ogni seme, alternate, senza doppioni né brani già in coda.
-fn recommendations(n: &super::Net, seeds: &[String], exclude: &HashSet<String>, wanted: usize) -> Vec<Track> {
+pub(crate) fn recommendations(n: &super::Net, seeds: &[String], exclude: &HashSet<String>, wanted: usize) -> Vec<Track> {
     let radios: Vec<Vec<Track>> = std::thread::scope(|s| {
         let hs: Vec<_> = seeds.iter().map(|seed| s.spawn(move || n.yt().radio(seed).unwrap_or_default())).collect();
         hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
