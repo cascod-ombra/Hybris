@@ -475,6 +475,7 @@ class MusicPlaybackService : MediaLibraryService() {
             if (playbackState == Player.STATE_READY) {
                 tracker.updateDuration(player.duration.takeIf { it != C.TIME_UNSET } ?: 0L)
             }
+            if (playbackState == Player.STATE_ENDED) restartQueue()
         }
 
         override fun onTimelineChanged(timeline: Timeline, reason: Int) {
@@ -503,6 +504,25 @@ class MusicPlaybackService : MediaLibraryService() {
         override fun onPlayerError(error: PlaybackException) {
             handlePlayerError(error)
         }
+    }
+
+    /**
+     * Coda finita (playlist, ascoltati di recente, top 50 di un artista…): si ricomincia dal primo
+     * brano. Con lo shuffle acceso l'ordine si rimescola, così il secondo giro è diverso dal primo.
+     */
+    private fun restartQueue() {
+        val count = player.mediaItemCount
+        if (count == 0 || player.repeatMode != Player.REPEAT_MODE_OFF) return
+        if (player.shuffleModeEnabled && count > 1) {
+            player.setShuffleOrder(
+                androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder(count, System.nanoTime())
+            )
+        }
+        val first = player.currentTimeline.getFirstWindowIndex(player.shuffleModeEnabled)
+        if (first == C.INDEX_UNSET) return
+        PlaybackDiagnostics.log("coda finita: si ricomincia" + if (player.shuffleModeEnabled) " rimescolata" else "")
+        player.seekTo(first, 0L)
+        player.play()
     }
 
     /**

@@ -267,11 +267,10 @@ private fun ArtistContent(
                         )
                     }
                 }
-                IconButton(onClick = { viewModel.playArtist(page, shuffle = true) }) {
-                    Icon(com.hybris.app.ui.components.ShuffleGlyph, tr("Riproduzione casuale"), tint = Color.White, modifier = Modifier.size(28.dp))
-                }
+                val listState = rememberListPlayback(viewModel, page.name)
+                ListShuffleButton(viewModel, listState) { viewModel.playArtist(page, shuffle = true) }
                 Spacer(Modifier.width(8.dp))
-                GreenPlayButton(tr("Riproduci {0}", page.name)) { viewModel.playArtist(page, shuffle = false) }
+                ListPlayButton(viewModel, listState, tr("Riproduci {0}", page.name)) { viewModel.playArtist(page, shuffle = false) }
             }
         }
         if (shown.isNotEmpty()) {
@@ -583,15 +582,14 @@ private fun CollectionContent(
         }
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { viewModel.saveToLibrary(title, tracks) }, enabled = tracks.isNotEmpty()) {
-                    Icon(Icons.Outlined.AddCircleOutline, tr("Salva nella libreria"), tint = TextSecondary, modifier = Modifier.size(28.dp))
-                }
+                val libraryLists by viewModel.playlists.collectAsStateWithLifecycle()
+                val saved = libraryLists.any { it.playlist.name == title }
+                ListSaveButton(saved, enabled = tracks.isNotEmpty()) { viewModel.saveToLibrary(title, tracks) }
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { viewModel.playTracks(tracks, 0, sourceLabel, shuffle = true) }, enabled = tracks.isNotEmpty()) {
-                    Icon(com.hybris.app.ui.components.ShuffleGlyph, tr("Riproduzione casuale"), tint = Color.White, modifier = Modifier.size(28.dp))
-                }
+                val listState = rememberListPlayback(viewModel, sourceLabel)
+                ListShuffleButton(viewModel, listState, enabled = tracks.isNotEmpty()) { viewModel.playTracks(tracks, 0, sourceLabel, shuffle = true) }
                 Spacer(Modifier.width(8.dp))
-                GreenPlayButton(tr("Riproduci {0}", title)) { viewModel.playTracks(tracks, 0, sourceLabel) }
+                ListPlayButton(viewModel, listState, tr("Riproduci {0}", title)) { if (tracks.isNotEmpty()) viewModel.playTracks(tracks, 0, sourceLabel) }
                 Spacer(Modifier.width(8.dp))
             }
         }

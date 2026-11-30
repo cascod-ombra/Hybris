@@ -1041,6 +1041,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Pulsante "Casuale" di una lista che sta già suonando: accende o spegne lo shuffle normale
+     * (senza passare per quello intelligente, come invece fa il tasto del player).
+     */
+    fun setNormalShuffle(on: Boolean) {
+        remoteRouted()?.let { return app.connect.shuffle(on) }
+        val c = controller ?: return
+        if (smartJob?.isActive == true) return
+        when (shuffleModeOf(c)) {
+            ShuffleMode.OFF -> if (on) {
+                dropCarriedHistory(c)
+                c.shuffleModeEnabled = true
+            }
+            ShuffleMode.ON -> if (!on) c.shuffleModeEnabled = false
+            ShuffleMode.SMART -> if (!on) disableSmartShuffle(c)
+        }
+    }
+
+    /**
      * Pulsante dello shuffle intelligente nelle playlist: se sta già suonando questa lista in
      * shuffle intelligente lo spegne (come nel player), altrimenti la avvia così.
      */

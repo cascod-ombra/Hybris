@@ -333,7 +333,8 @@ internal fun PlaylistDetailScreen(
                             onPlay = { viewModel.playTracks(visible, 0, label, filtered = filtered) },
                             onShuffle = { viewModel.playTracks(visible, 0, label, shuffle = true, filtered = filtered) },
                             onSmartShuffle = { viewModel.playSmartShuffle(visible, label, filtered) },
-                            smartActive = player.shuffleMode == ShuffleMode.SMART && player.sourceLabel == label
+                            smartActive = player.shuffleMode == ShuffleMode.SMART && player.sourceLabel == label,
+                            viewModel = viewModel, sourceLabel = label
                         )
                     }
                     itemsIndexed(visible, key = { _, t -> t.id }) { index, track ->

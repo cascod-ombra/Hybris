@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -1458,7 +1459,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
             onShuffle = { viewModel.playTracks(visible, 0, label, shuffle = true, filtered = filtered) },
             onSmartShuffle = { viewModel.playSmartShuffle(visible, label, filtered) },
             // Verde solo se lo shuffle intelligente sta suonando proprio questa lista.
-            smartActive = player.shuffleMode == ShuffleMode.SMART && player.sourceLabel == label
+            smartActive = player.shuffleMode == ShuffleMode.SMART && player.sourceLabel == label,
+            viewModel = viewModel, sourceLabel = label
         )
     }
     itemsIndexed(visible, key = { _, t -> t.id }) { index, track ->
@@ -1473,24 +1475,38 @@ internal fun PlayButtonsRow(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     onSmartShuffle: (() -> Unit)? = null,
-    smartActive: Boolean = false
+    smartActive: Boolean = false,
+    /** Con questi due i pulsanti mostrano se la lista sta suonando (Pausa) o è in casuale. */
+    viewModel: MainViewModel? = null,
+    sourceLabel: String? = null
 ) {
+    val state = if (viewModel != null && sourceLabel != null) rememberListPlayback(viewModel, sourceLabel) else ListPlayback(false, false, false)
+    val shuffleColor by androidx.compose.animation.animateColorAsState(
+        if (state.shuffled && !smartActive) Accent else Color.White, androidx.compose.animation.core.tween(200), label = "shuffle-color"
+    )
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Button(
-            onClick = onPlay,
+            onClick = { if (state.mine && viewModel != null) viewModel.togglePlayPause() else onPlay() },
             colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent)
         ) {
-            Icon(Icons.Filled.PlayArrow, null)
-            Spacer(Modifier.width(6.dp))
-            Text(tr("Riproduci"), fontWeight = FontWeight.Bold)
+            androidx.compose.animation.AnimatedContent(state.playing, label = "list-play") { playing ->
+                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (playing) tr("Pausa") else tr("Riproduci"), fontWeight = FontWeight.Bold)
+                }
+            }
         }
-        OutlinedButton(onClick = onShuffle) {
-            Icon(com.hybris.app.ui.components.ShuffleGlyph, null, tint = Color.White)
+        OutlinedButton(
+            onClick = { if (state.mine && viewModel != null && !smartActive) viewModel.setNormalShuffle(!state.shuffled) else onShuffle() },
+            border = androidx.compose.foundation.BorderStroke(1.dp, if (state.shuffled && !smartActive) Accent else TextSecondary)
+        ) {
+            Icon(com.hybris.app.ui.components.ShuffleGlyph, null, tint = shuffleColor)
             Spacer(Modifier.width(6.dp))
-            Text(tr("Casuale"), color = Color.White)
+            Text(tr("Casuale"), color = shuffleColor)
         }
         if (onSmartShuffle != null) {
             IconButton(onClick = onSmartShuffle) {
