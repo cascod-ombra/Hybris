@@ -1467,9 +1467,9 @@ impl App {
                     },
                 );
                 out.section("Grafica");
-                out.text("", "Leggera disegna con il processore e usa molta meno memoria. Con la scheda video le animazioni pesano meno sul processore, ma il driver occupa circa 300 MB di RAM in più. Vale dal prossimo avvio.");
+                out.text("", "Leggera disegna con il processore e usa circa 50 MB di RAM. Con la scheda video il driver grafico resta caricato in Hybris e ne aggiunge circa 200, senza un vantaggio visibile. Vale dal prossimo avvio.");
                 let gpu = self.settings.gpu();
-                out.push(B { kind: K::Radio, title: "Leggera (meno memoria)".into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
+                out.push(B { kind: K::Radio, title: "Leggera (consigliata)".into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
                 out.push(B { kind: K::Radio, title: "Scheda video".into(), flag: gpu, ..Default::default() }, Act::Key("render-gpu"));
             }
             SettingsPage::Privacy => {
