@@ -14,6 +14,7 @@ mod connect;
 mod covercache;
 mod covers;
 mod diag;
+mod discord;
 mod extractor;
 mod gate;
 mod gui;

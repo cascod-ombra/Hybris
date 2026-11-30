@@ -30,11 +30,13 @@ pub struct Settings {
     /// Grafica: "software" (Leggera, disegna il processore) o "gpu" (scheda video, OpenGL). Con
     /// la scheda video il driver resta caricato nel processo: su NVIDIA 300–350 MB di RAM in più.
     pub renderer: String,
+    /// Stato su Discord ("Sta ascoltando"): spento finché non lo accendi tu.
+    pub discord: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into() }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "gpu".into(), discord: false }
     }
 }
 

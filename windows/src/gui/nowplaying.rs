@@ -44,6 +44,8 @@ pub struct NowState {
     last_error: String,
     last_play: u64,
     tracker: Tracker,
+    /// Stato su Discord, acceso solo con l'impostazione (e un ID nella build).
+    discord: Option<crate::discord::Discord>,
     started: Instant,
     lyrics: LyricsView,
     /// Timer di spegnimento (sleep.rs).
@@ -100,6 +102,7 @@ impl NowState {
             last_error: String::new(),
             last_play: 0,
             tracker: Tracker::default(),
+            discord: None,
             started: Instant::now(),
             lyrics: LyricsView::default(),
             sleep: Default::default(),
@@ -213,6 +216,15 @@ impl App {
                     self.render();
                 }
             }
+        }
+        // Stato su Discord: il brano solo mentre suona (in pausa sparisce dopo qualche secondo).
+        let discord_on = self.settings.discord && crate::discord::app_id().is_some();
+        if discord_on != self.now.discord.is_some() {
+            self.now.discord = if discord_on { crate::discord::app_id().map(crate::discord::Discord::start) } else { None };
+        }
+        if let Some(d) = self.now.discord.as_mut() {
+            let p = track.as_ref().filter(|_| s.state == PlayState::Playing).map(|t| crate::discord::Presence::new(t, s.position_ms, known, wall));
+            d.update(p);
         }
         // Avvisi del player.
         for m in self.player.take_messages() {

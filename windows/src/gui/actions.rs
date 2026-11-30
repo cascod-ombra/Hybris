@@ -583,6 +583,14 @@ impl App {
                 }
                 self.render();
             }
+            ("discord-on", _) | ("discord-off", _) => {
+                let on = k == "discord-on";
+                if self.settings.discord != on {
+                    self.settings.discord = on;
+                    self.save_settings();
+                }
+                self.render();
+            }
             ("render-light", _) | ("render-gpu", _) => {
                 let gpu = k == "render-gpu";
                 if self.settings.gpu() != gpu {
