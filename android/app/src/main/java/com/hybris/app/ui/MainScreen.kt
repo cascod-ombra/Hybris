@@ -215,7 +215,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val animatedAccent = androidx.compose.animation.animateColorAsState(
         accentTarget, tween(MINI_PLAYER_TINT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "adaptiveAccent"
     )
-    val adaptive = com.hybris.app.ui.theme.HybrisThemeState.choice == com.hybris.app.ui.theme.HybrisThemeChoice.ADATTIVO
+    val adaptive = com.hybris.app.ui.theme.HybrisThemeState.effective == com.hybris.app.ui.theme.HybrisThemeChoice.ADATTIVO
     // Ogni fotogramma dell'animazione va al tema. Fino alla 1.22 il valore si leggeva in un
     // SideEffect, che non viene seguito da Compose: il tema si aggiornava solo quando questa
     // schermata si ridisegnava per altri motivi, e spesso restava sul colore del brano prima
@@ -266,6 +266,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     }
     // Aggiornamento dell'app: si apre da solo solo per le versioni importanti (data/update).
     AppUpdateDialog()
+    // Primo collegamento a OneDrive su questo telefono: proposta di ripristino (ovunque si sia).
+    CloudFirstRestoreDialog()
 
     BackHandler(enabled = openPlaylistId != null) { openPlaylistId = null }
     BackHandler(enabled = openPlaylistId == null && tab != Tab.HOME) { tab = Tab.HOME }

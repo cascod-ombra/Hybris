@@ -6,18 +6,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::cloud::file::{self, Device};
+use crate::audio::Cmd;
+use crate::cloud::file::{self, Device, Parts, Prefs};
 use crate::cloud::license::{self, LicErr};
 use crate::cloud::onedrive::OdErr;
+use crate::cloud::ops::{CopyInfo, Fetched};
 use crate::cloud::state::{CloudState, Lic};
 use crate::cloud::{self, Http, Ids, ops};
-use crate::{diag, timeutil};
+use crate::extractor::AudioQuality;
+use crate::{diag, theme, timeutil};
 
 use super::actions::Dialog;
 use super::model::{B, C, Ic};
-use super::pages::{Act, Built};
+use super::pages::{Act, Built, Target};
 use super::BlockKind as K;
-use super::{App, DialogState, with_app};
+use super::{App, DialogState, SettingsPage, with_app};
 use slint::ComponentHandle;
 
 /// Attesa dopo l'ultima modifica prima del salvataggio automatico.
@@ -35,6 +38,25 @@ pub(crate) struct CloudView {
     /// Da quando la libreria è cambiata senza un salvataggio (o quando riprovare).
     dirty_at: Option<Instant>,
     link_cancel: Arc<AtomicBool>,
+    /// Prossimo controllo della copia del giorno (dopo un errore si aspetta).
+    next_daily: Instant,
+    /// Pagina del ripristino selettivo.
+    pub restore: RestoreView,
+}
+
+/// Pagina "Ripristina da OneDrive": elenco delle copie, scelta e caselle.
+pub(crate) struct RestoreView {
+    /// None = elenco in arrivo; Err = frase dell'errore.
+    pub copies: Option<Result<Vec<CopyInfo>, String>>,
+    /// 0 = l'ultima copia di tutti i dispositivi, i = copies[i - 1].
+    pub pick: usize,
+    pub parts: Parts,
+}
+
+impl Default for RestoreView {
+    fn default() -> Self {
+        RestoreView { copies: None, pick: 0, parts: Parts::ALL }
+    }
 }
 
 impl CloudView {
@@ -43,7 +65,22 @@ impl CloudView {
         let ids = Ids::build();
         // All'avvio si controlla se c'è qualcosa da salvare (es. un salvataggio fallito prima di chiudere).
         let dirty_at = (st.linked() && st.instance_id.len() > 0).then(Instant::now);
-        CloudView { ids, st, busy: None, http: Arc::new(cloud::Real::new()), seen_gen: 0, dirty_at, link_cancel: Arc::new(AtomicBool::new(false)) }
+        CloudView {
+            ids,
+            st,
+            busy: None,
+            http: Arc::new(cloud::Real::new()),
+            seen_gen: 0,
+            dirty_at,
+            link_cancel: Arc::new(AtomicBool::new(false)),
+            next_daily: Instant::now() + AUTO_DELAY,
+            restore: RestoreView::default(),
+        }
+    }
+
+    /// Colori riservati sbloccati: licenza attiva (anche da ricontrollare).
+    pub fn unlocked(&self) -> bool {
+        self.st.lic(cloud::now_ms()) != Lic::None
     }
 
     /// Generazione della libreria all'avvio: solo le modifiche successive fanno salvare.
@@ -70,13 +107,49 @@ pub(crate) fn stamp(ms: i64) -> String {
     format!("{:02}/{:02}/{} alle {:02}:{:02}", d.d, d.m, d.y, mins / 60, mins % 60)
 }
 
-pub(crate) const WHAT: &str = "Salva sul tuo OneDrive personale le playlist (con l'ordine dei brani) e i preferiti. Niente audio, testi, ascolti o statistiche. Un file per dispositivo, nella cartella App › Hybris: va direttamente da questo PC a Microsoft, senza server di Hybris in mezzo.";
+/// "30/11/2026".
+fn day_label(d: timeutil::Date) -> String {
+    format!("{:02}/{:02}/{}", d.d, d.m, d.y)
+}
 
-const LINK_BODY: &str = "Cosa si salva: le playlist con l'ordine dei brani e i preferiti (titolo, artista, copertina di ogni brano). Niente audio, testi, ascolti o statistiche.\n\nDove: nella cartella App › Hybris del tuo OneDrive personale, un file per questo PC. Il file va direttamente da qui a Microsoft.\n\nPermesso chiesto: \"Files.ReadWrite.AppFolder\", cioè leggere e scrivere solo nella cartella di Hybris. Il resto del tuo OneDrive resta invisibile all'app.\n\nL'accesso si fa nel browser, sul sito di Microsoft: Hybris non vede la tua password.";
+/// Data di OneDrive ("2026-11-30T10:05:00Z", UTC) come "30/11/2026 alle 11:05" (ora locale).
+fn iso_stamp(iso: &str) -> String {
+    let Some(d) = iso.get(..10).and_then(file::parse_day) else { return "data sconosciuta".into() };
+    let num = |r: std::ops::Range<usize>| iso.get(r).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    stamp(d.days() * 86_400_000 + num(11..13) * 3_600_000 + num(14..16) * 60_000 + num(17..19) * 1000)
+}
+
+fn today() -> timeutil::Date {
+    timeutil::local_date(cloud::now_ms())
+}
+
+pub(crate) const WHAT: &str = "Salva sul tuo OneDrive personale le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti, il tema e la qualità audio, con una copia al giorno tenuta 30 giorni. Niente audio né testi. I file vanno nella cartella App › Hybris, direttamente da questo PC a Microsoft, senza server di Hybris in mezzo.";
+
+const LINK_BODY: &str = "Cosa si salva: le playlist con l'ordine dei brani, i preferiti (titolo, artista, copertina di ogni brano), gli ultimi 10.000 ascolti, il tema e la qualità audio. Niente audio né testi.\n\nDove: nella cartella App › Hybris del tuo OneDrive personale, l'ultima copia di questo PC più una copia al giorno, tenuta 30 giorni. I file vanno direttamente da qui a Microsoft.\n\nPermesso chiesto: \"Files.ReadWrite.AppFolder\", cioè leggere e scrivere solo nella cartella di Hybris. Il resto del tuo OneDrive resta invisibile all'app.\n\nL'accesso si fa nel browser, sul sito di Microsoft: Hybris non vede la tua password.";
+
+/// Righe "Cosa ripristinare", nell'ordine di [Parts::get].
+const PART_LABELS: [(&str, &str); 4] = [
+    ("Playlist", "Le playlist che mancano e i brani che mancano in quelle che hai"),
+    ("Preferiti", "I cuori"),
+    ("Cronologia", "Gli ascolti, per statistiche e Wrapped"),
+    ("Impostazioni", "Tema e qualità audio"),
+];
 
 impl App {
     fn cloud_now() -> i64 {
         cloud::now_ms()
+    }
+
+    /// Tema da mostrare: un colore riservato senza licenza diventa Adattivo.
+    pub fn theme_key(&self) -> &str {
+        theme::effective(&self.settings.theme, self.cloud.unlocked())
+    }
+
+    /// La licenza è cambiata: un colore riservato si accende o si spegne subito.
+    fn cloud_licence_changed(&mut self) {
+        if theme::is_premium(&self.settings.theme) {
+            self.apply_theme_now();
+        }
     }
 
     /// Lavoro di rete in sottofondo; `done` torna sul thread dell'interfaccia.
@@ -148,9 +221,9 @@ impl App {
                 B { kind: K::Buttons, cards: vec![button("Salva su OneDrive", Ic::Upload, 1), button("Ripristina da OneDrive", Ic::Download, 1)], ..Default::default() },
                 Act::Key("cloud-drive"),
             );
-            out.push(B { kind: K::Text, subtitle: "Ripristinare aggiunge solo quello che manca, dai backup di tutti i tuoi dispositivi: non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva il suo file.".into(), ..Default::default() }, Act::None);
+            out.push(B { kind: K::Text, subtitle: "Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.".into(), ..Default::default() }, Act::None);
             out.section("Salvataggio automatico");
-            out.push(B { kind: K::Radio, title: "Acceso (dopo ogni modifica a playlist o preferiti)".into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
+            out.push(B { kind: K::Radio, title: "Acceso (dopo ogni modifica e una copia al giorno)".into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
             out.push(B { kind: K::Radio, title: "Spento (salvi tu quando vuoi)".into(), flag: !c.st.auto, ..Default::default() }, Act::Key("cloud-auto-off"));
             out.push(B { kind: K::Buttons, cards: vec![button("Scollega OneDrive", Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-unlink"));
         }
@@ -159,7 +232,101 @@ impl App {
         }
     }
 
+    /// Pagina "Ripristina da OneDrive".
+    pub(super) fn cloud_restore_page(&self, out: &mut Built) {
+        let c = &self.cloud;
+        let r = &c.restore;
+        out.back_title = "Ripristina da OneDrive".into();
+        if let Some(b) = c.busy {
+            out.push(B { kind: K::Info, title: "In corso".into(), subtitle: b.into(), ..Default::default() }, Act::None);
+        }
+        out.section("Quale copia");
+        let copies = match &r.copies {
+            None => {
+                out.push(B { kind: K::Info, title: "Elenco delle copie in arrivo…".into(), ..Default::default() }, Act::None);
+                return;
+            }
+            Some(Err(e)) => {
+                out.push(B { kind: K::Info, title: "Elenco non disponibile".into(), subtitle: e.clone(), ..Default::default() }, Act::None);
+                return;
+            }
+            Some(Ok(v)) if v.is_empty() => {
+                out.push(B { kind: K::Info, title: "Nessun backup".into(), subtitle: "Su OneDrive non c'è ancora nessun backup di Hybris.".into(), ..Default::default() }, Act::None);
+                return;
+            }
+            Some(Ok(v)) => v,
+        };
+        out.push(
+            B { kind: K::Radio, title: "L'ultima copia di tutti i dispositivi".into(), subtitle: "Dalla più recente".into(), flag: r.pick == 0, ..Default::default() },
+            Act::KeyN("cloud-copy", 0),
+        );
+        let mut day_section = false;
+        for (i, cp) in copies.iter().enumerate() {
+            if cp.day.is_some() && !day_section {
+                day_section = true;
+                out.section("Copie giornaliere");
+            }
+            let (title, subtitle) = self.copy_label(cp);
+            out.push(B { kind: K::Radio, title, subtitle, flag: r.pick == i + 1, ..Default::default() }, Act::KeyN("cloud-copy", i + 1));
+        }
+        out.section("Cosa ripristinare");
+        for (i, (t, s)) in PART_LABELS.iter().enumerate() {
+            out.push(B { kind: K::Radio, title: (*t).into(), subtitle: (*s).into(), flag: r.parts.get(i), flag2: true, ..Default::default() }, Act::KeyN("cloud-part", i));
+        }
+        out.push(B { kind: K::Text, subtitle: "Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC.".into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Buttons, cards: vec![button("Ripristina", Ic::Download, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
+    }
+
+    /// Titolo e sottotitolo di una copia nell'elenco.
+    fn copy_label(&self, c: &CopyInfo) -> (String, String) {
+        let mine = c.platform == file::PLATFORM && !c.id.is_empty() && self.cloud.st.device_id.starts_with(&c.id);
+        let short: String = c.id.chars().take(6).collect();
+        let who = match c.platform.as_str() {
+            _ if mine => "Questo PC".to_string(),
+            "windows" => format!("PC Windows {short}"),
+            "android" => format!("Telefono Android {short}"),
+            _ => "Backup messo a mano nella cartella".to_string(),
+        };
+        match c.day {
+            Some(d) => (day_label(d), who),
+            None => (who, format!("Ultima copia, {}", iso_stamp(&c.modified))),
+        }
+    }
+
+    fn cloud_open_restore(&mut self) {
+        self.cloud.restore = RestoreView::default();
+        self.open_target(Target::Settings(SettingsPage::CloudRestore));
+        let Some(refresh) = self.cloud.st.refresh_token() else { return };
+        let id = self.cloud.ids.ms_client_id.clone();
+        self.cloud_spawn(
+            "Elenco delle copie su OneDrive…",
+            move |http| ops::list_copies(http, &id, &refresh),
+            |app, d| {
+                app.cloud_keep_refresh(&d.new_refresh);
+                app.cloud.restore.copies = Some(match d.result {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        let msg = e.message();
+                        app.cloud_failed(e, false);
+                        Err(msg)
+                    }
+                });
+            },
+        );
+    }
+
     pub fn cloud_key(&mut self, k: &str, j: usize) {
+        match k {
+            "cloud-copy" => {
+                self.cloud.restore.pick = j;
+                return self.render();
+            }
+            "cloud-part" => {
+                self.cloud.restore.parts.toggle(j);
+                return self.render();
+            }
+            _ => {}
+        }
         if self.cloud.busy.is_some() && !matches!(k, "cloud-auto-on" | "cloud-auto-off") {
             self.toast("Aspetta che finisca l'operazione in corso");
             return;
@@ -174,7 +341,8 @@ impl App {
             ("cloud-lic", _) => self.open_dialog(Dialog::CloudDeactivate),
             ("cloud-link", _) => self.open_dialog(Dialog::CloudLink { waiting: false }),
             ("cloud-drive", 0) => self.cloud_backup(true),
-            ("cloud-drive", _) => self.cloud_restore(),
+            ("cloud-drive", _) => self.cloud_open_restore(),
+            ("cloud-restore-go", _) => self.cloud_restore_go(),
             ("cloud-unlink", _) => self.open_dialog(Dialog::CloudUnlink),
             ("cloud-auto-on", _) | ("cloud-auto-off", _) => {
                 self.cloud.st.auto = k == "cloud-auto-on";
@@ -222,12 +390,21 @@ impl App {
             ),
             Dialog::CloudDeactivate => (
                 "Disattivare la licenza su questo PC?".into(),
-                "Il posto si libera per un altro dispositivo e il backup automatico si ferma. Puoi riattivarla qui con lo stesso codice.".into(),
+                "Il posto si libera per un altro dispositivo, il backup automatico si ferma e i colori Corallo, Lavanda e Ghiaccio tornano bloccati. Puoi riattivarla qui con lo stesso codice.".into(),
                 false,
                 "",
                 "Disattiva",
                 true,
                 "Annulla",
+            ),
+            Dialog::CloudFirstRestore { label, .. } => (
+                "Ripristinare il backup?".into(),
+                format!("Su OneDrive c'è un backup di Hybris: {label}.\n\nVuoi ripristinarlo su questo PC? Aggiunge le playlist, i preferiti, la cronologia e le impostazioni che qui mancano, senza cancellare niente.\n\nPuoi farlo anche più tardi da Impostazioni › Backup OneDrive › Ripristina da OneDrive."),
+                false,
+                "",
+                "Ripristina",
+                false,
+                "Non ora",
             ),
             _ => return None,
         })
@@ -272,6 +449,10 @@ impl App {
                 self.close_dialog();
                 self.cloud_deactivate();
             }
+            Dialog::CloudFirstRestore { path, .. } => {
+                self.close_dialog();
+                self.cloud_restore_paths(Some(vec![path]), Parts::ALL);
+            }
             other @ (Dialog::CloudCode { busy: true } | Dialog::CloudLink { waiting: true }) => self.dialog = Some(other),
             other => return Err(other),
         }
@@ -302,6 +483,7 @@ impl App {
                         if still_open {
                             app.close_dialog();
                         }
+                        app.cloud_licence_changed();
                         app.toast("Backup OneDrive attivato");
                     }
                     Err(e) => {
@@ -337,6 +519,7 @@ impl App {
                 Ok(()) => {
                     app.cloud.st.clear_license();
                     app.cloud.save();
+                    app.cloud_licence_changed();
                     diag::log("OneDrive: licenza disattivata su questo PC");
                     app.toast("Licenza disattivata: il posto è libero");
                 }
@@ -371,6 +554,7 @@ impl App {
                     app.cloud.st.clear_license();
                     app.cloud.st.set_error("La licenza non è più valida (rimborsata, disattivata o di un altro prodotto). Il backup su OneDrive si è fermato.", Self::cloud_now());
                     app.cloud.save();
+                    app.cloud_licence_changed();
                     app.toast("Backup OneDrive: licenza non più valida");
                 }
             },
@@ -404,6 +588,7 @@ impl App {
                             app.close_dialog();
                         }
                         app.toast("OneDrive collegato: ora puoi salvare o ripristinare");
+                        app.cloud_offer_restore();
                     }
                     Err(e) => {
                         diag::log(format!("OneDrive: collegamento non riuscito ({e:?})"));
@@ -423,35 +608,57 @@ impl App {
         Device { platform: file::PLATFORM.into(), id: self.cloud.st.device_id[..12].into(), name: crate::connect::server::pc_name() }
     }
 
-    /// Carica il file di questo PC. `manual`: chiesto dall'utente (avvisi e caricamento anche se
-    /// niente è cambiato).
+    /// Tema e qualità audio da salvare con il backup.
+    fn cloud_prefs(&self) -> Prefs {
+        Prefs { theme: self.settings.theme.clone(), audio_quality: self.settings.audio_quality.clone() }
+    }
+
+    /// Carica il file di questo PC e la copia del giorno. `manual`: chiesto dall'utente (avvisi e
+    /// caricamento anche se niente è cambiato). In automatico si carica se playlist o preferiti
+    /// sono cambiati, o se oggi la copia del giorno non c'è ancora.
     fn cloud_backup(&mut self, manual: bool) {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
+        if self.cloud.st.lic(Self::cloud_now()) == Lic::None {
+            return;
+        }
         let snap = self.lib.snapshot(crate::APP_VERSION);
         let reduced = file::reduce(&snap);
         let hash = file::content_hash(&reduced);
-        if !manual && hash == self.cloud.st.last_hash {
+        let today = today();
+        let day = file::day_string(today);
+        let new_day = self.cloud.st.version_day != day;
+        if !manual && !new_day && hash == self.cloud.st.last_hash {
             return;
         }
         let id = self.cloud.ids.ms_client_id.clone();
-        let name = self.cloud.st.file_name();
+        let target = ops::Target { platform: file::PLATFORM.into(), device_id: self.cloud.st.device_id.clone(), today, prune: new_day };
         let dev = self.cloud_device();
+        let prefs = self.cloud_prefs();
         let n = reduced.playlists.len();
         self.cloud_spawn(
             "Salvataggio su OneDrive…",
-            move |http| ops::upload(http, &id, &refresh, &name, &reduced, &dev),
+            move |http| ops::upload(http, &id, &refresh, &target, &reduced, &dev, &prefs),
             move |app, d| {
                 app.cloud_keep_refresh(&d.new_refresh);
                 let now = Self::cloud_now();
                 match d.result {
-                    Ok(()) => {
+                    Ok(up) => {
                         app.cloud.st.last_backup_at = now;
                         app.cloud.st.last_hash = hash;
                         app.cloud.st.last_error.clear();
+                        // La copia del giorno c'è: una pulizia fallita si annota e si rifà domani
+                        // (come su Android), senza ricaricare il file ogni pochi minuti.
+                        app.cloud.st.version_day = day;
                         app.cloud.save();
                         diag::log(format!("OneDrive: backup salvato ({n} playlist{})", if manual { "" } else { ", automatico" }));
+                        if !up.pruned.is_empty() {
+                            diag::log(format!("OneDrive: {} copie giornaliere vecchie cancellate", up.pruned.len()));
+                        }
+                        if let Some(e) = up.prune_error {
+                            diag::log(format!("OneDrive: pulizia delle copie vecchie non riuscita ({e}), riprovo domani"));
+                        }
                         if manual {
-                            app.toast(format!("Salvato su OneDrive: {n} playlist e i preferiti"));
+                            app.toast(format!("Salvato su OneDrive: {n} playlist, i preferiti e la cronologia"));
                         }
                     }
                     Err(e) => app.cloud_failed(e, manual),
@@ -460,13 +667,40 @@ impl App {
         );
     }
 
-    fn cloud_restore(&mut self) {
+    /// "Ripristina" nella pagina del ripristino: la copia scelta, solo le parti spuntate.
+    fn cloud_restore_go(&mut self) {
+        let r = &self.cloud.restore;
+        if !r.parts.any() {
+            self.toast("Scegli almeno una cosa da ripristinare");
+            return;
+        }
+        let paths = match (r.pick, &r.copies) {
+            (0, _) => None,
+            (i, Some(Ok(v))) => match v.get(i - 1) {
+                Some(c) => Some(vec![c.path.clone()]),
+                None => return,
+            },
+            _ => return,
+        };
+        let parts = r.parts;
+        self.cloud_restore_paths(paths, parts);
+    }
+
+    /// Ripristina le copie indicate (None = l'ultima di tutti i dispositivi), solo le parti scelte.
+    fn cloud_restore_paths(&mut self, paths: Option<Vec<String>>, parts: Parts) {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
+        if self.cloud.st.lic(Self::cloud_now()) == Lic::None {
+            self.toast("Il ripristino da OneDrive richiede la licenza");
+            return;
+        }
         let id = self.cloud.ids.ms_client_id.clone();
         self.cloud_spawn(
             "Ripristino da OneDrive…",
-            move |http| ops::fetch_all(http, &id, &refresh),
-            |app, d| {
+            move |http| match paths {
+                Some(p) => ops::fetch(http, &id, &refresh, &p),
+                None => ops::fetch_all(http, &id, &refresh),
+            },
+            move |app, d| {
                 app.cloud_keep_refresh(&d.new_refresh);
                 let files = match d.result {
                     Ok(f) => f,
@@ -476,32 +710,97 @@ impl App {
                     app.toast("Su OneDrive non c'è ancora nessun backup di Hybris");
                     return;
                 }
-                let mut added = Vec::new();
-                let mut bad = 0;
-                for f in files {
-                    match f.data {
-                        Ok((snap, dev)) => {
-                            let plan = crate::backup::plan(&app.lib.snapshot(crate::APP_VERSION), &snap);
-                            if !plan.is_empty() {
-                                diag::log(format!("OneDrive: ripristino da {} ({}): {}", f.name, dev.platform, plan.describe()));
-                                added.push(plan.describe());
-                                app.lib.apply(plan);
-                            }
-                        }
-                        Err(e) => {
-                            bad += 1;
-                            diag::log(format!("OneDrive: {} non letto ({e})", f.name));
-                        }
-                    }
-                }
+                let msg = app.cloud_apply(files, parts);
                 app.cloud.st.last_error.clear();
                 app.cloud.save();
-                let tail = if bad > 0 { format!(" ({bad} file illeggibili saltati)") } else { String::new() };
-                if added.is_empty() {
-                    app.toast(format!("Ripristino fatto: la libreria aveva già tutto{tail}"));
-                } else {
-                    app.toast(format!("Ripristinato da OneDrive: {}{tail}", added.join("; ")));
-                    app.update_track_flags();
+                app.toast(msg);
+            },
+        );
+    }
+
+    /// Aggiunge alla libreria le parti scelte dei file scaricati (il più recente per primo) e
+    /// applica le impostazioni del più recente che le ha. Restituisce l'avviso da mostrare.
+    fn cloud_apply(&mut self, files: Vec<Fetched>, parts: Parts) -> String {
+        let mut added = Vec::new();
+        let mut bad = 0;
+        let mut prefs: Option<Prefs> = None;
+        for f in files {
+            match f.data {
+                Ok(d) => {
+                    let plan = crate::backup::plan(&self.lib.snapshot(crate::APP_VERSION), &file::select(&d.snap, parts));
+                    if !plan.is_empty() {
+                        diag::log(format!("OneDrive: ripristino da {} ({}): {}", f.name, d.device.platform, plan.describe()));
+                        added.push(plan.describe());
+                        self.lib.apply(plan);
+                    }
+                    if parts.settings && prefs.is_none() {
+                        prefs = d.prefs;
+                    }
+                }
+                Err(e) => {
+                    bad += 1;
+                    diag::log(format!("OneDrive: {} non letto ({e})", f.name));
+                }
+            }
+        }
+        if !added.is_empty() {
+            self.update_track_flags();
+        }
+        if let Some(p) = prefs {
+            if self.cloud_apply_prefs(&p) {
+                added.push("impostazioni".into());
+            }
+        }
+        let tail = if bad > 0 { format!(" ({bad} file illeggibili saltati)") } else { String::new() };
+        if added.is_empty() { format!("Ripristino fatto: qui c'era già tutto{tail}") } else { format!("Ripristinato da OneDrive: {}{tail}", added.join("; ")) }
+    }
+
+    /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
+    fn cloud_apply_prefs(&mut self, p: &Prefs) -> bool {
+        let mut changed = false;
+        if theme::THEMES.iter().any(|t| t.0 == p.theme) && p.theme != self.settings.theme {
+            self.settings.theme = p.theme.clone();
+            changed = true;
+            self.apply_theme_now();
+        }
+        let q = match p.audio_quality.as_str() {
+            "HIGH" => Some(AudioQuality::High),
+            "DATA_SAVER" => Some(AudioQuality::DataSaver),
+            _ => None,
+        };
+        if let Some(q) = q.filter(|&q| q != self.settings.quality()) {
+            self.settings.set_quality(q);
+            self.player.send(Cmd::Quality(q));
+            changed = true;
+        }
+        if changed {
+            self.save_settings();
+            diag::log(format!("OneDrive: impostazioni ripristinate (tema {}, qualità {})", self.settings.theme, self.settings.audio_quality));
+        }
+        changed
+    }
+
+    /// Dopo il primo collegamento su questo PC: se su OneDrive c'è il backup di un altro
+    /// dispositivo, si propone di ripristinare il più recente. Una volta sola per dispositivo.
+    fn cloud_offer_restore(&mut self) {
+        if self.cloud.st.restore_offered {
+            return;
+        }
+        self.cloud.st.restore_offered = true;
+        self.cloud.save();
+        let Some(refresh) = self.cloud.st.refresh_token() else { return };
+        let id = self.cloud.ids.ms_client_id.clone();
+        let own = self.cloud.st.file_name();
+        self.cloud_spawn(
+            "Controllo dei backup su OneDrive…",
+            move |http| ops::list_copies(http, &id, &refresh),
+            move |app, d| {
+                app.cloud_keep_refresh(&d.new_refresh);
+                let Ok(copies) = d.result else { return };
+                if let Some(c) = ops::first_restore_candidate(&copies, &own) {
+                    let (who, when) = app.copy_label(c);
+                    let label = format!("{who}, {}", when.to_lowercase());
+                    app.open_dialog(Dialog::CloudFirstRestore { path: c.path.clone(), label });
                 }
             },
         );
@@ -530,12 +829,20 @@ impl App {
         }
     }
 
-    /// Ogni 200 ms: salvataggio automatico 30 s dopo l'ultima modifica a playlist o preferiti.
+    /// Ogni 200 ms: salvataggio automatico 30 s dopo l'ultima modifica a playlist o preferiti, e
+    /// la copia del giorno appena cambia la data.
     pub fn cloud_tick(&mut self) {
         let g = self.lib.sync_gen();
         if g != self.cloud.seen_gen {
             self.cloud.seen_gen = g;
             self.cloud.dirty_at = Some(Instant::now());
+        }
+        if self.cloud.dirty_at.is_none() && Instant::now() >= self.cloud.next_daily {
+            self.cloud.next_daily = Instant::now() + RETRY_AFTER;
+            if self.cloud.st.version_day != file::day_string(today()) {
+                // Subito (senza i 30 s di attesa): cloud_backup carica perché il giorno è nuovo.
+                self.cloud.dirty_at = Instant::now().checked_sub(AUTO_DELAY);
+            }
         }
         let Some(at) = self.cloud.dirty_at else { return };
         if at.elapsed() < AUTO_DELAY || self.cloud.busy.is_some() {

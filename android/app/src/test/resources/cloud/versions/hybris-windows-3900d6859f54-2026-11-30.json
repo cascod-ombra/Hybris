@@ -1,0 +1,119 @@
+{
+  "appVersion": "0.05(alpha)",
+  "device": {
+    "id": "3900d6859f54",
+    "name": "PC di prova",
+    "platform": "windows"
+  },
+  "exportedAt": 123,
+  "followed": [],
+  "format": "hybris-backup",
+  "kind": "onedrive",
+  "lyrics": [],
+  "playlists": [
+    {
+      "createdAt": 1,
+      "name": "Viaggio",
+      "source": "local",
+      "trackIds": [
+        "c",
+        "a"
+      ],
+      "uid": "p1",
+      "updatedAt": 2
+    },
+    {
+      "createdAt": 10,
+      "name": "Creata sul PC",
+      "source": "local",
+      "trackIds": [
+        "d",
+        "b"
+      ],
+      "uid": "p2",
+      "updatedAt": 20
+    }
+  ],
+  "plays": [
+    {
+      "artist": "A",
+      "completed": false,
+      "durationMs": 200000,
+      "listenedMs": 60000,
+      "primaryArtist": "A",
+      "recommended": false,
+      "skipped": false,
+      "source": "home",
+      "startedAt": 1000,
+      "thumbUrl": "",
+      "title": "T a",
+      "trackId": "a"
+    },
+    {
+      "artist": "A",
+      "completed": false,
+      "durationMs": 200000,
+      "listenedMs": 60000,
+      "primaryArtist": "A",
+      "recommended": false,
+      "skipped": false,
+      "source": "home",
+      "startedAt": 2000,
+      "thumbUrl": "",
+      "title": "T d",
+      "trackId": "d"
+    }
+  ],
+  "settings": {
+    "audioQuality": "DATA_SAVER",
+    "theme": "lavanda"
+  },
+  "tags": [],
+  "tracks": [
+    {
+      "artist": "A",
+      "durationSec": 200,
+      "favorite": false,
+      "favoriteAt": 0,
+      "highThumb": "",
+      "id": "a",
+      "lastPlayedAt": 999,
+      "lowThumb": "",
+      "title": "T a"
+    },
+    {
+      "artist": "A",
+      "durationSec": 200,
+      "favorite": true,
+      "favoriteAt": 5,
+      "highThumb": "",
+      "id": "b",
+      "lastPlayedAt": 999,
+      "lowThumb": "",
+      "title": "T b"
+    },
+    {
+      "artist": "A",
+      "durationSec": 200,
+      "favorite": false,
+      "favoriteAt": 0,
+      "highThumb": "",
+      "id": "c",
+      "lastPlayedAt": 999,
+      "lowThumb": "",
+      "title": "T c"
+    },
+    {
+      "artist": "A",
+      "durationSec": 200,
+      "favorite": false,
+      "favoriteAt": 0,
+      "highThumb": "",
+      "id": "d",
+      "lastPlayedAt": 999,
+      "lowThumb": "",
+      "title": "T d"
+    }
+  ],
+  "version": 1
+}

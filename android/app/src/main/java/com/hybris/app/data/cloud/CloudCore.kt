@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
  * - licenza Lemon Squeezy (License API pubblica, nessuna chiave segreta nell'app), 2 attivazioni;
  * - login Microsoft nel browser (OAuth 2 + PKCE, account personali), solo Files.ReadWrite.AppFolder;
  * - un file per dispositivo nella cartella App/Hybris, nel formato del backup manuale ridotto a
- *   playlist e preferiti; il ripristino aggiunge e basta.
+ *   playlist, preferiti, ascolti e impostazioni, più una copia al giorno in versions/ (30 giorni);
+ *   il ripristino aggiunge e basta.
  * Gli identificativi arrivano dalla build (BuildConfig): senza, la funzione è "non configurata".
  */
 
@@ -54,6 +55,9 @@ sealed interface Method {
     data object Get : Method
     data class PostForm(val form: List<Pair<String, String>>) : Method
     class Put(val body: ByteArray) : Method
+    /** POST con corpo JSON (creazione della cartella versions). */
+    class PostJson(val body: ByteArray) : Method
+    data object Delete : Method
 }
 
 /** Trasporto HTTP, sostituibile nei test con risposte simulate. */
@@ -75,6 +79,8 @@ class OkCloudHttp(base: OkHttpClient) : CloudHttp {
             Method.Get -> b.get()
             is Method.PostForm -> b.post(FormBody.Builder().apply { method.form.forEach { (k, v) -> add(k, v) } }.build())
             is Method.Put -> b.put(method.body.toRequestBody("application/json".toMediaType()))
+            is Method.PostJson -> b.post(method.body.toRequestBody("application/json".toMediaType()))
+            Method.Delete -> b.delete()
         }
         try {
             client.newCall(b.build()).execute().use { r ->

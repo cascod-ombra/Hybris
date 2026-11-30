@@ -40,6 +40,11 @@ pub struct CloudState {
     pub last_error_at: i64,
     #[serde(default = "yes")]
     pub auto: bool,
+    /// Ultimo giorno (locale, "AAAA-MM-GG") con una copia giornaliera salvata: il primo
+    /// salvataggio di un giorno nuovo pulisce le copie vecchie.
+    pub version_day: String,
+    /// Ripristino al primo collegamento già proposto su questo dispositivo (una volta sola).
+    pub restore_offered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

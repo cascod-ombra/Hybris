@@ -160,7 +160,7 @@ impl App {
                 let _ = self.settings.save_to(&crate::settings::Settings::path());
             }
         }
-        if step.accent_changed && theme::is_adaptive(&self.settings.theme) {
+        if step.accent_changed && theme::is_adaptive(self.theme_key()) {
             // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più).
             apply_palette(&self.ui, &self.palette(), step.finished);
             // I blocchi con colori calcolati in Rust (banner Wrapped, statistiche) si rifanno alla fine.
@@ -175,11 +175,11 @@ impl App {
 
     /// Palette mostrata ora: con Adattivo quella del colore della copertina.
     pub fn palette(&self) -> theme::Palette {
-        if theme::is_adaptive(&self.settings.theme) {
+        if theme::is_adaptive(self.theme_key()) {
             let a = self.accent.borrow().shown;
             theme::derived(a, theme::on_accent(a))
         } else {
-            theme::palette(&self.settings.theme)
+            theme::palette(self.theme_key())
         }
     }
 }

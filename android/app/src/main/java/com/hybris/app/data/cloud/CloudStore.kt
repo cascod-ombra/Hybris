@@ -28,7 +28,11 @@ data class CloudState(
     /** Login in corso (il processo può essere chiuso mentre si è nel browser). */
     val pendingState: String = "",
     val pendingVerifier: String = "",
-    val pendingAt: Long = 0
+    val pendingAt: Long = 0,
+    /** Ultimo giorno locale ("YYYY-MM-DD") con la copia del giorno salvata. */
+    val versionDay: String = "",
+    /** Proposta di ripristino al primo collegamento già fatta su questo dispositivo. */
+    val restoreOffered: Boolean = false
 ) {
     val fileName: String get() = CloudFile.fileName(CloudFile.PLATFORM, deviceId)
 

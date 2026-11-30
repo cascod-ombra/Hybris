@@ -115,6 +115,8 @@ pub(crate) enum SettingsPage {
     Backup,
     Connect,
     Cloud,
+    /// Ripristino selettivo da OneDrive (quale copia, cosa).
+    CloudRestore,
     Info,
 }
 
@@ -290,7 +292,7 @@ impl App {
     /// Tema scelto applicato subito (con Adattivo il colore attuale della copertina, senza attesa).
     pub fn apply_theme_now(&mut self) {
         self.accent.borrow_mut().jump();
-        self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(&self.settings.theme));
+        self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(self.theme_key()));
         apply_palette(&self.ui, &self.palette(), true);
     }
 }
@@ -581,9 +583,12 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
     ui.set_side_open(settings.side_panel);
     let accent = accent::AccentAnim::new(settings.last_accent);
+    let cloud_view = cloud::CloudView::new();
     {
-        let adaptive = theme::is_adaptive(&settings.theme);
-        let p = if adaptive { theme::derived(accent.shown, theme::on_accent(accent.shown)) } else { theme::palette(&settings.theme) };
+        // Un colore riservato senza licenza si mostra come Adattivo (cloud.rs).
+        let key = theme::effective(&settings.theme, cloud_view.unlocked());
+        let adaptive = theme::is_adaptive(key);
+        let p = if adaptive { theme::derived(accent.shown, theme::on_accent(accent.shown)) } else { theme::palette(key) };
         ui.global::<Theme>().set_adaptive(adaptive);
         apply_palette(&ui, &p, true);
     }
@@ -634,7 +639,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         releases_checking: false,
         now: nowplaying::NowState::new(),
         connect: connect::ConnectView::new(),
-        cloud: cloud::CloudView::new(),
+        cloud: cloud_view,
         home_filter: 0,
         accent: RefCell::new(accent),
     };

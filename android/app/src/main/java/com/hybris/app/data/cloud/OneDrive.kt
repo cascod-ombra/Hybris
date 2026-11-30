@@ -105,7 +105,13 @@ object OneDrive {
     data class Item(val name: String, val size: Long = 0, val lastModifiedDateTime: String = "")
 
     @Serializable
-    private data class Children(val value: List<Item> = emptyList())
+    private data class Children(
+        val value: List<Item> = emptyList(),
+        @kotlinx.serialization.SerialName("@odata.nextLink") val next: String? = null
+    )
+
+    /** Cartella delle copie del giorno, dentro la cartella dell'app. */
+    const val VERSIONS = "versions"
 
     private fun graphError(status: Int, body: ByteArray): DriveError {
         val code = runCatching {
@@ -132,11 +138,11 @@ object OneDrive {
             tokens = t
         }
 
-        private suspend fun call(url: String, put: ByteArray?): Resp {
+        private suspend fun call(url: String, method: Method): Resp {
             if (now() >= tokens.expiresAt) renew()
             repeat(2) { attempt ->
                 val r = try {
-                    http.send(url, if (put != null) Method.Put(put) else Method.Get, tokens.access)
+                    http.send(url, method, tokens.access)
                 } catch (e: CloudNetException) {
                     throw DriveException(DriveError.Network(e.message.orEmpty()))
                 }
@@ -145,24 +151,71 @@ object OneDrive {
             error("irraggiungibile")
         }
 
-        suspend fun upload(name: String, body: ByteArray) {
-            require(safeName(name))
-            val r = call("$APPROOT:/$name:/content", body)
+        /** Percorso dentro la cartella dell'app: "nome" oppure "cartella/nome". */
+        private fun path(name: String, folder: String?): String {
+            require(safeName(name) && (folder == null || safeName(folder)))
+            return if (folder == null) name else "$folder/$name"
+        }
+
+        /**
+         * Carica un file. In [VERSIONS], se OneDrive risponde 404 perché la cartella non c'è ancora,
+         * la crea e riprova una volta.
+         */
+        suspend fun upload(name: String, body: ByteArray, folder: String? = null) {
+            val url = "$APPROOT:/${path(name, folder)}:/content"
+            var r = call(url, Method.Put(body))
+            if (r.status == 404 && folder != null) {
+                createFolder(folder)
+                r = call(url, Method.Put(body))
+            }
             if (!r.ok) throw DriveException(graphError(r.status, r.body))
         }
 
-        suspend fun list(): List<Item> {
-            val r = call("$APPROOT/children?\$select=name,size,lastModifiedDateTime&\$top=200", null)
-            if (!r.ok) throw DriveException(graphError(r.status, r.body))
-            return runCatching { json.decodeFromString(Children.serializer(), r.body.toString(Charsets.UTF_8)).value }
-                .getOrElse { throw DriveException(DriveError.Service("elenco non leggibile")) }
+        /** Crea una cartella nella cartella dell'app; 409 = c'è già. */
+        suspend fun createFolder(folder: String) {
+            require(safeName(folder))
+            val body = """{"name":"$folder","folder":{},"@microsoft.graph.conflictBehavior":"fail"}""".toByteArray(Charsets.UTF_8)
+            val r = call("$APPROOT/children", Method.PostJson(body))
+            if (!r.ok && r.status != 409) throw DriveException(graphError(r.status, r.body))
         }
 
-        suspend fun download(name: String): ByteArray {
-            require(safeName(name))
-            val r = call("$APPROOT:/$name:/content", null)
+        /** File della cartella dell'app. */
+        suspend fun list(): List<Item> = listUrl("$APPROOT/children?\$select=name,size,lastModifiedDateTime&\$top=200", missingIsEmpty = false)
+
+        /** File di una sottocartella, tutte le pagine; cartella che non c'è = nessun file. */
+        suspend fun listFolder(folder: String): List<Item> {
+            require(safeName(folder))
+            return listUrl("$APPROOT:/$folder:/children?\$select=name,size,lastModifiedDateTime&\$top=200", missingIsEmpty = true)
+        }
+
+        private suspend fun listUrl(first: String, missingIsEmpty: Boolean): List<Item> {
+            val out = ArrayList<Item>()
+            var url: String? = first
+            var pages = 0
+            while (url != null && pages < 100) {
+                pages++
+                val r = call(url, Method.Get)
+                if (r.status == 404 && missingIsEmpty) return emptyList()
+                if (!r.ok) throw DriveException(graphError(r.status, r.body))
+                val page = runCatching { json.decodeFromString(Children.serializer(), r.body.toString(Charsets.UTF_8)) }
+                    .getOrElse { throw DriveException(DriveError.Service("elenco non leggibile")) }
+                out += page.value
+                // Il token va solo a Graph: un indirizzo diverso non si segue.
+                url = page.next?.takeIf { it.startsWith("https://graph.microsoft.com/") }
+            }
+            return out
+        }
+
+        suspend fun download(name: String, folder: String? = null): ByteArray {
+            val r = call("$APPROOT:/${path(name, folder)}:/content", Method.Get)
             if (!r.ok) throw DriveException(graphError(r.status, r.body))
             return r.body
+        }
+
+        /** Cancella un file; se non c'è già più va bene lo stesso. */
+        suspend fun delete(name: String, folder: String? = null) {
+            val r = call("$APPROOT:/${path(name, folder)}:", Method.Delete)
+            if (!r.ok && r.status != 404) throw DriveException(graphError(r.status, r.body))
         }
 
         companion object {

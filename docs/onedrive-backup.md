@@ -1,33 +1,132 @@
 # OneDrive backup (paid add-on)
 
-Automatic backup of playlists (with track order) and favourites to the user's own
-personal OneDrive, on Windows and Android. It is unlocked by a one-time Lemon Squeezy
-licence (one code, two devices). The free manual backup (Settings › Backup) is unchanged.
+Automatic backup of playlists (with track order), favourites, play history and the main
+settings to the user's own personal OneDrive, on Windows and Android, with one copy per
+day kept for 30 days. It is unlocked by a one-time Lemon Squeezy licence (one code, two
+devices). The licence also unlocks the supporter colours (see below). The free manual
+backup (Settings › Backup) is unchanged.
 
 There is no Hybris server: the licence is checked directly against the Lemon Squeezy
-License API, and the backup file goes directly from the device to Microsoft Graph.
+License API, and the backup files go directly from the device to Microsoft Graph.
 
 ## What the feature does
 
-- **File:** one per device, in the OneDrive app folder (`Apps/Hybris`), named
-  `hybris-<windows|android>-<id>.json`. Same format as the manual backup
-  (`hybris-backup` v1), reduced to playlists and favourites, plus `kind: "onedrive"`
-  and a `device` block. No audio, lyrics, play history or stats.
-- **Save:** "Salva su OneDrive" on demand. Afterwards, saves run automatically 30 s
-  after the last library change (switchable). Unchanged content is not uploaded again.
-  On network or service errors the app retries after 5 minutes.
-- **Restore:** "Ripristina da OneDrive" is explicit and additive. It reads the files of
-  every device, newest first, and adds only what is missing. It never deletes anything.
-  This is not two-way sync.
+- **Files:** in the OneDrive app folder (`Apps/Hybris`), see "File format on OneDrive"
+  below:
+  - one latest copy per device;
+  - one copy per day per device in `versions/`, kept for 30 days.
+- **Save:** "Salva su OneDrive" on demand. With auto-save on (switchable):
+  - a save runs 30 s after the last change to playlists or favourites; unchanged
+    content is not uploaded again;
+  - the first time the app runs on a new day, a save runs even if nothing changed, so
+    every day of use has its copy (and its play history);
+  - on network or service errors the app retries after 5 minutes.
+- **Versions:** each save also writes the copy of the day (the last save of the day
+  wins). After the first save of a day, the device deletes its own daily copies older
+  than 30 days. A device never deletes or overwrites another device's files.
+- **Selective restore:** "Ripristina da OneDrive" asks two things:
+  - which copy: "the latest copy of every device" (the default) or one daily copy (date
+    and device);
+  - what to restore: playlists, favourites, play history, settings (all on by default).
+
+  Restore is additive: it adds only what is missing and never deletes anything. This is
+  not two-way sync.
+- **Restore on a new device:** right after OneDrive is linked for the first time on a
+  device, if the folder holds a backup of another device, the app offers to restore the
+  newest one (everything). The offer is made once per device; the answer can be "not
+  now", and the normal restore stays available.
 - **Licence:** activation uses up one of the 2 slots. "Disattiva" frees the slot. The
   licence is re-validated every 7 days. After 45 days without a successful check,
   auto-save pauses until the device is online again. Network and service errors are
-  never reported as "invalid code".
+  never reported as "invalid code". Every OneDrive function (save, versions, restore)
+  needs the licence.
+- **Supporter colours:** three extra app colours, Corallo, Lavanda and Ghiaccio, are
+  shown in Settings › Aspetto with a lock and can be chosen only with an active licence
+  (also "to be re-checked", not with none). Adattivo and the other colours stay free.
+  If the licence goes away, the app shows Adattivo but keeps the saved choice, so the
+  colour comes back when the licence is activated again. These colours are for the app
+  only, not for the launcher icon.
 - **Storage:**
   - Windows: the licence key and the refresh token are protected with DPAPI in
     `%APPDATA%\Hybris\cloud.json`.
   - Android: they are protected with an Android Keystore key in
     `files/cloud/state.json`.
+
+## File format on OneDrive
+
+Windows (`windows/src/cloud/file.rs`) and Android (`data/cloud/CloudFile.kt`) write and
+read exactly this format. A file written by one platform is restored by the other.
+
+### Paths
+
+```
+Apps/Hybris/
+  hybris-<platform>-<id>.json                 latest copy of a device
+  versions/
+    hybris-<platform>-<id>-<YYYY-MM-DD>.json  copy of that day
+```
+
+- `<platform>` is `windows` or `android`.
+- `<id>` is the first 12 hex characters (lower case) of the random device id. It says
+  nothing about the device.
+- `<YYYY-MM-DD>` is the device's local date of the save.
+- Older app versions only read the top folder, so they ignore `versions/`.
+
+### Content
+
+The latest copy and the daily copy of a save are the same bytes: a manual backup
+(`format: "hybris-backup"`, `version: 1`, UTF-8 JSON) with these parts.
+
+| Key | Content |
+|---|---|
+| `tracks` | The tracks that are in a playlist or are favourites: id, title, artist, duration, covers, `favorite`, `favoriteAt`, `lastPlayedAt`. |
+| `playlists` | All playlists with name, source, dates and the ordered `trackIds`. |
+| `plays` | Play history: the 10,000 most recent plays (`startedAt`, listened time, completed or skipped…), oldest first. |
+| `tags`, `lyrics`, `followed` | Always empty. |
+| `kind` | `"onedrive"`. |
+| `device` | `{ "platform", "id", "name" }`. `name` is the PC or phone name shown in the restore list. |
+| `settings` | `{ "theme": "<key>", "audioQuality": "HIGH" \| "DATA_SAVER" }`. Theme keys are the same on both platforms (`adattivo`, `verde`, `emerald`, `indigo`, `cyan`, `amber`, `corallo`, `lavanda`, `ghiaccio`). Unknown keys and values are ignored. |
+
+Readers ignore unknown keys. Files without `plays` or `settings` (written before daily
+copies existed) restore as before.
+
+### Daily copies and clean-up
+
+1. Upload the latest copy: `PUT approot:/<latest name>:/content`.
+2. Upload the same bytes as the copy of the day:
+   `PUT approot:/versions/<day name>:/content`. If OneDrive answers 404 because
+   `versions` does not exist yet, create it
+   (`POST approot/children` with `{"name":"versions","folder":{},
+   "@microsoft.graph.conflictBehavior":"fail"}`; 409 means it already exists) and
+   retry once.
+3. Only after the first successful save of a day (the state remembers the last day
+   saved):
+   - list `approot:/versions:/children`, following `@odata.nextLink`;
+   - delete (`DELETE approot:/versions/<name>:`) the files of **this device** whose
+     date is older than 30 days. "Kept" means a date from today − 29 days to today, so
+     at most 30 copies. Dates in the future (wrong clock) are kept. Names that don't
+     parse and other devices' files are never touched.
+
+   A failed clean-up is only logged: it does not make the save fail, and it runs again
+   the next day.
+
+### Selective restore
+
+Restoring a copy with a set of parts means first reducing the copy, then running the
+usual additive import plan of the manual backup:
+
+- without **playlists**: `playlists` is emptied;
+- without **favourites**: every track gets `favorite = false`, `favoriteAt = 0`;
+- without **play history**: `plays` is emptied and every track gets `lastPlayedAt = 0`;
+- `tracks` keeps only the tracks that are in a kept playlist, or are favourites when
+  favourites are kept. A track is never added to the library only because it was played.
+  So restoring only the play history brings back the plays, but does not update the
+  `lastPlayedAt` of tracks already on the device.
+- **settings** (if chosen and present): the theme key and the audio quality are applied
+  if the key is known.
+
+"The latest copy of every device" applies each device's latest copy, newest first. The
+settings come only from the newest file that has them.
 
 ## Build configuration (no secrets)
 
@@ -113,7 +212,11 @@ convenience of the official, configured builds and the support behind them.
     - network loss, service errors and token renewal;
     - unlink and revoked access;
     - auto-save debounce;
-    - Windows→Android restore from a file written by the Windows code, with the PC off.
+    - Windows→Android restore from a file written by the Windows code, with the PC off;
+    - daily copy names, 30-day rotation (month, year and leap-day boundaries, future
+      dates, other devices), creating the `versions` folder, paging, a failed clean-up;
+    - selective restore of every part, alone and together, and repeating it;
+    - premium colours falling back to Adattivo without a licence.
 - **Ignored tests (Windows) that call the real Lemon Squeezy:**
 
   ```powershell
@@ -121,7 +224,8 @@ convenience of the official, configured builds and the support behind them.
   ```
 
 - **Tests that still need real accounts:**
-  - Microsoft login, upload, list and download on a real personal OneDrive.
+  - Microsoft login, upload, list and download on a real personal OneDrive, including
+    creating `versions/`, listing it with `@odata.nextLink` and deleting old copies.
   - Activating a real purchased key on two devices, and the "limit reached" message on
     a third.
   - Deactivation freeing a slot.

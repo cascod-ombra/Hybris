@@ -40,7 +40,7 @@ pub struct Palette {
 
 /// (chiave salvata, nome mostrato, colore base, testo sopra il colore pieno).
 /// Adattivo segue la copertina in riproduzione (Verde se non suona niente), come Android 1.21+.
-pub const THEMES: [(&str, &str, Rgb, Rgb); 7] = [
+pub const THEMES: [(&str, &str, Rgb, Rgb); 10] = [
     ("adattivo", "Adattivo", Rgb::hex(0x1DB954), BLACK),
     ("verde", "Verde", Rgb::hex(0x1DB954), BLACK),
     ("oro", "Oro", Rgb::hex(0xD8B25A), BLACK),
@@ -48,7 +48,24 @@ pub const THEMES: [(&str, &str, Rgb, Rgb); 7] = [
     ("indigo", "Indaco", Rgb::hex(0x6366F1), WHITE),
     ("cyan", "Ciano", Rgb::hex(0x06B6D4), BLACK),
     ("amber", "Ambra", Rgb::hex(0xF59E0B), BLACK),
+    // Colori per chi sostiene Hybris (licenza del backup OneDrive), uguali su Android.
+    ("corallo", "Corallo", Rgb::hex(0xFF7A59), BLACK),
+    ("lavanda", "Lavanda", Rgb::hex(0xA78BFA), BLACK),
+    ("ghiaccio", "Ghiaccio", Rgb::hex(0x7DD3FC), BLACK),
 ];
+
+/// Colori riservati a chi ha la licenza del backup OneDrive. Adattivo e gli altri restano liberi.
+pub const PREMIUM: [&str; 3] = ["corallo", "lavanda", "ghiaccio"];
+
+pub fn is_premium(key: &str) -> bool {
+    PREMIUM.contains(&key)
+}
+
+/// Tema da mostrare: un colore riservato senza licenza diventa Adattivo (la scelta salvata resta,
+/// così torna quando la licenza si riattiva).
+pub fn effective(key: &str, unlocked: bool) -> &str {
+    if is_premium(key) && !unlocked { "adattivo" } else { key }
+}
 
 /// Chiave → indice in [THEMES]; Smeraldo se manca o non è valida.
 pub fn index_of(key: &str) -> usize {
@@ -237,6 +254,26 @@ mod tests {
         assert_eq!(palette_with("indigo", Some(Rgb(255, 0, 0))), palette("indigo"));
         assert!(!app_choices().iter().any(|&i| THEMES[i].0 == "oro"));
         assert_eq!(THEMES[app_choices()[0]].0, "adattivo");
+    }
+
+    #[test]
+    fn premium_colours_need_the_licence() {
+        for k in PREMIUM {
+            assert_eq!(THEMES[index_of(k)].0, k, "{k} è nella lista dei temi");
+            assert!(app_choices().contains(&index_of(k)), "{k} si vede nella scelta");
+            assert_eq!(effective(k, false), "adattivo");
+            assert_eq!(effective(k, true), k);
+            let p = palette(k);
+            assert!(contrast(p.accent, BASE_DARK) >= 4.5, "{k} leggibile sul fondo");
+            assert_eq!(p.on_accent, on_accent(p.accent), "{k}: testo sopra il colore pieno leggibile");
+        }
+        for free in ["adattivo", "verde", "emerald", "indigo", "cyan", "amber"] {
+            assert!(!is_premium(free));
+            assert_eq!(effective(free, false), free);
+        }
+        // I colori riservati vengono dopo quelli liberi.
+        let c = app_choices();
+        assert!(c.iter().position(|&i| is_premium(THEMES[i].0)).unwrap() > c.iter().position(|&i| THEMES[i].0 == "amber").unwrap());
     }
 
     #[test]

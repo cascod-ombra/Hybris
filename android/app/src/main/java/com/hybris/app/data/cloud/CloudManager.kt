@@ -17,6 +17,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Quello che la pagina delle impostazioni mostra. */
 data class CloudUi(
@@ -28,7 +31,25 @@ data class CloudUi(
     /** Operazione in corso (testo), null se nessuna. */
     val busy: String? = null,
     /** Errore dell'ultimo codice inserito (resta sotto il campo). */
-    val codeError: String? = null
+    val codeError: String? = null,
+    /** Dopo il primo collegamento: il backup più recente di un altro dispositivo, da proporre. */
+    val firstRestore: CloudCopy? = null
+)
+
+/**
+ * Un file di backup su OneDrive. [folder] null = copia più recente del dispositivo (cartella
+ * dell'app), [OneDrive.VERSIONS] = copia del giorno [day] ("YYYY-MM-DD").
+ */
+data class CloudCopy(
+    val name: String,
+    val folder: String?,
+    val platform: String,
+    val id: String,
+    val day: String,
+    val lastModified: String,
+    /** Nome del dispositivo, se si conosce (per ora solo quello di questo telefono). */
+    val deviceName: String = "",
+    val own: Boolean = false
 )
 
 /**
@@ -48,7 +69,17 @@ class CloudManager(
     private val log: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
     private val autoDelayMs: Long = 30_000,
-    private val retryMs: Long = 5 * 60_000
+    private val retryMs: Long = 5 * 60_000,
+    /** Impostazioni da mettere nel file (tema, qualità audio). */
+    private val settings: suspend () -> CloudFile.Settings? = { null },
+    /** Applica tema e qualità audio ripristinati; i valori sconosciuti si ignorano. */
+    private val applySettings: suspend (theme: String?, audioQuality: String?) -> Unit = { _, _ -> },
+    /** Licenza cambiata (e all'avvio): true = c'è, attiva o da ricontrollare. */
+    private val onLicensed: (Boolean) -> Unit = {},
+    /** Fuso del giorno locale delle copie. */
+    private val zone: ZoneId = ZoneId.systemDefault(),
+    /** Ogni quanto si guarda se è cominciato un giorno nuovo. */
+    private val dailyCheckMs: Long = 3600_000
 ) {
     private val ops = Mutex()
     private val _ui = MutableStateFlow(snapshotUi())
@@ -58,6 +89,14 @@ class CloudManager(
     val events: SharedFlow<String> = _events.asSharedFlow()
     private var started = false
     private var retry: Job? = null
+    @Volatile private var firstRestore: CloudCopy? = null
+    private var licensed: Boolean? = null
+
+    init {
+        refresh()
+    }
+
+    private fun today(): LocalDate = Instant.ofEpochMilli(now()).atZone(zone).toLocalDate()
 
     private fun snapshotUi(busy: String? = null, codeError: String? = null) = CloudUi(
         configured = ids.licenseReady && ids.oneDriveReady,
@@ -66,11 +105,18 @@ class CloudManager(
         linked = store.linked,
         state = store.state,
         busy = busy,
-        codeError = codeError
+        codeError = codeError,
+        firstRestore = firstRestore
     )
 
     private fun refresh(busy: String? = _ui.value.busy, codeError: String? = _ui.value.codeError) {
-        _ui.value = snapshotUi(busy, codeError)
+        val u = snapshotUi(busy, codeError)
+        _ui.value = u
+        val l = u.lic != Lic.NONE
+        if (l != licensed) {
+            licensed = l
+            onLicensed(l)
+        }
     }
 
     private fun notify(msg: String) {
@@ -103,6 +149,14 @@ class CloudManager(
             changes.collectLatest {
                 delay(autoDelayMs)
                 scope.launch { autoBackup() }
+            }
+        }
+        scope.launch {
+            // Primo avvio di un giorno nuovo: si salva anche senza modifiche, così ogni giorno
+            // d'uso ha la sua copia (e i suoi ascolti). Poi si ricontrolla ogni ora.
+            while (true) {
+                if (store.state.versionDay != today().toString()) autoBackup()
+                delay(dailyCheckMs)
             }
         }
     }
@@ -212,7 +266,7 @@ class CloudManager(
                 val c = parsed.getOrThrow()
                 val t = OneDrive.exchangeCode(http, ids.msClientId, c, verifier, OneDrive.REDIRECT, now)
                 val session = OneDrive.Session(http, ids.msClientId, t, now)
-                session.list()
+                val first = session.list()
                 val enc = store.seal(session.tokens.refresh)
                 if (enc.isEmpty()) {
                     notify("Accesso non salvato: cifratura del telefono non disponibile")
@@ -221,6 +275,11 @@ class CloudManager(
                 store.update { it.copy(refreshEnc = enc, linkedAt = now(), lastError = "", lastHash = "") }
                 log("OneDrive collegato")
                 notify("OneDrive collegato: ora puoi salvare o ripristinare")
+                if (!store.state.restoreOffered) {
+                    store.update { it.copy(restoreOffered = true) }
+                    firstRestore = latestCopies(first).filter { !it.own }.maxByOrNull { it.lastModified }
+                    if (firstRestore != null) log("OneDrive: c'è il backup di un altro dispositivo, proposto il ripristino")
+                }
             } catch (e: DriveException) {
                 log("OneDrive: collegamento non riuscito (${e.error})")
                 notify(e.error.message)
@@ -286,16 +345,32 @@ class CloudManager(
         op("Salvataggio su OneDrive…") {
             val reduced = CloudFile.reduce(snapshot())
             val hash = CloudFile.contentHash(reduced)
-            if (!manual && hash == store.state.lastHash) return@op
-            val device = CloudFile.Device(CloudFile.PLATFORM, store.state.deviceId.take(12), deviceName)
+            val day = today()
+            val firstOfDay = store.state.versionDay != day.toString()
+            if (!manual && !firstOfDay && hash == store.state.lastHash) return@op
+            val id12 = store.state.deviceId.take(12)
+            val device = CloudFile.Device(CloudFile.PLATFORM, id12, deviceName)
+            val extra = try {
+                settings()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            val bytes = CloudFile.encode(reduced, device, extra)
             var session: OneDrive.Session? = null
             try {
                 session = OneDrive.Session.resume(http, ids.msClientId, refreshToken, now)
-                session.upload(store.state.fileName, CloudFile.encode(reduced, device))
-                keepRotated(session)
+                session.upload(store.state.fileName, bytes)
+                session.upload(CloudFile.versionName(CloudFile.PLATFORM, store.state.deviceId, day.toString()), bytes, OneDrive.VERSIONS)
                 store.update { it.copy(lastBackupAt = now(), lastHash = hash, lastError = "") }
-                log("OneDrive: backup salvato (${reduced.playlists.size} playlist${if (manual) "" else ", automatico"})")
-                if (manual) notify("Salvato su OneDrive: ${reduced.playlists.size} playlist e i preferiti")
+                if (firstOfDay) {
+                    prune(session, id12, day)
+                    store.update { it.copy(versionDay = day.toString()) }
+                }
+                keepRotated(session)
+                log("OneDrive: backup salvato (${reduced.playlists.size} playlist, ${reduced.plays.size} ascolti${if (manual) "" else ", automatico"})")
+                if (manual) notify("Salvato su OneDrive: ${reduced.playlists.size} playlist, i preferiti e la cronologia")
             } catch (e: DriveException) {
                 keepRotated(session)
                 failed(e.error, manual)
@@ -303,14 +378,95 @@ class CloudManager(
         }
     }
 
-    fun restore() = scope.launch {
+    /** Cancella le copie del giorno di questo dispositivo più vecchie di 30 giorni. Gli errori si annotano e basta. */
+    private suspend fun prune(session: OneDrive.Session, id12: String, today: LocalDate) {
+        try {
+            val names = session.listFolder(OneDrive.VERSIONS).map { it.name }
+            val old = CloudFile.toPrune(names, CloudFile.PLATFORM, id12, today)
+            for (n in old) session.delete(n, OneDrive.VERSIONS)
+            if (old.isNotEmpty()) log("OneDrive: ${old.size} copie vecchie cancellate")
+        } catch (e: DriveException) {
+            log("OneDrive: pulizia delle copie vecchie non riuscita (${e.error}), si riprova domani")
+        }
+    }
+
+    /** Copie più recenti dei dispositivi, dall'elenco della cartella dell'app. */
+    private fun latestCopies(items: List<OneDrive.Item>): List<CloudCopy> {
+        val own = store.state.fileName
+        return items.filter { CloudFile.isBackupName(it.name) && it.size <= MAX_FILE && CloudFile.parseVersionName(it.name) == null }.map { i ->
+            val parts = i.name.removePrefix(CloudFile.PREFIX).removeSuffix(".json").split("-")
+            CloudCopy(
+                name = i.name, folder = null,
+                platform = parts.getOrElse(0) { "" }, id = parts.getOrElse(1) { "" }, day = "",
+                lastModified = i.lastModifiedDateTime,
+                deviceName = if (i.name == own) deviceName else "",
+                own = i.name == own
+            )
+        }
+    }
+
+    /**
+     * Copie su OneDrive: la più recente di ogni dispositivo e le copie del giorno, dalla più nuova.
+     * null se non si è potuto leggere (l'avviso è già partito).
+     */
+    suspend fun listCopies(): List<CloudCopy>? {
+        val refreshToken = store.refreshToken() ?: return null
+        if (store.lic(now()) == Lic.NONE) return null
+        return op("Lettura delle copie su OneDrive…") {
+            var session: OneDrive.Session? = null
+            try {
+                session = OneDrive.Session.resume(http, ids.msClientId, refreshToken, now)
+                val latest = latestCopies(session.list())
+                val ownId = store.state.deviceId.take(12)
+                val versions = session.listFolder(OneDrive.VERSIONS).filter { it.size <= MAX_FILE }.mapNotNull { i ->
+                    val v = CloudFile.parseVersionName(i.name) ?: return@mapNotNull null
+                    val own = v.platform == CloudFile.PLATFORM && v.id == ownId
+                    CloudCopy(i.name, OneDrive.VERSIONS, v.platform, v.id, v.day, i.lastModifiedDateTime, if (own) deviceName else "", own)
+                }
+                keepRotated(session)
+                latest.sortedByDescending { it.lastModified } +
+                    versions.sortedWith(compareByDescending<CloudCopy> { it.day }.thenByDescending { it.lastModified })
+            } catch (e: DriveException) {
+                keepRotated(session)
+                failed(e.error, manual = true)
+                null
+            }
+        }
+    }
+
+    /** Proposta del primo collegamento: "Non ora". Il ripristino normale resta disponibile. */
+    fun dismissFirstRestore() {
+        firstRestore = null
+        refresh()
+    }
+
+    /** Proposta del primo collegamento: ripristina tutto da quella copia. */
+    fun acceptFirstRestore() {
+        val c = firstRestore ?: return
+        firstRestore = null
+        refresh()
+        restore(c, Part.entries.toSet())
+    }
+
+    /**
+     * Ripristino che aggiunge e basta. [copy] null = la copia più recente di ogni dispositivo, dalla
+     * più nuova; altrimenti solo quella. [parts] = cosa ripristinare. Le impostazioni vengono solo
+     * dal file più nuovo che le ha.
+     */
+    fun restore(copy: CloudCopy? = null, parts: Set<Part> = Part.entries.toSet()) = scope.launch {
         val refreshToken = store.refreshToken() ?: return@launch
+        if (store.lic(now()) == Lic.NONE) {
+            notify("Il ripristino da OneDrive richiede la licenza")
+            return@launch
+        }
+        if (parts.isEmpty()) return@launch
         op("Ripristino da OneDrive…") {
             var session: OneDrive.Session? = null
             try {
                 session = OneDrive.Session.resume(http, ids.msClientId, refreshToken, now)
-                val items = session.list().filter { CloudFile.isBackupName(it.name) && it.size <= 32L * 1024 * 1024 }
-                    .sortedByDescending { it.lastModifiedDateTime }
+                val items: List<Pair<String, String?>> = if (copy != null) listOf(copy.name to copy.folder) else
+                    session.list().filter { CloudFile.isBackupName(it.name) && it.size <= MAX_FILE }
+                        .sortedByDescending { it.lastModifiedDateTime }.map { it.name to null }
                 if (items.isEmpty()) {
                     keepRotated(session)
                     notify("Su OneDrive non c'è ancora nessun backup di Hybris")
@@ -318,9 +474,10 @@ class CloudManager(
                 }
                 val added = mutableListOf<String>()
                 var bad = 0
-                for (i in items) {
+                var settingsDone = Part.SETTINGS !in parts
+                for ((name, folder) in items) {
                     val bytes = try {
-                        session.download(i.name)
+                        session.download(name, folder)
                     } catch (e: DriveException) {
                         if (e.error is DriveError.Network || e.error is DriveError.Unlinked) throw e
                         bad++
@@ -332,12 +489,26 @@ class CloudManager(
                         throw e
                     } catch (e: Exception) {
                         bad++
-                        log("OneDrive: ${i.name} non letto (${e.message})")
+                        log("OneDrive: $name non letto (${e.message})")
                         continue
                     }
-                    val plan = importSnapshot(snap)
+                    if (!settingsDone) {
+                        val st = CloudFile.settings(bytes)
+                        if (st != null) {
+                            settingsDone = true
+                            try {
+                                applySettings(st.theme, st.audioQuality)
+                                added += "impostazioni"
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                log("OneDrive: impostazioni non applicate (${e.message})")
+                            }
+                        }
+                    }
+                    val plan = importSnapshot(CloudFile.select(snap, parts))
                     if (!plan.isEmpty) {
-                        log("OneDrive: ripristino da ${i.name} (${CloudFile.device(bytes).platform}): ${plan.describe()}")
+                        log("OneDrive: ripristino da $name (${CloudFile.device(bytes).platform}): ${plan.describe()}")
                         added += plan.describe()
                     }
                 }
@@ -350,5 +521,9 @@ class CloudManager(
                 failed(e.error, manual = true)
             }
         }
+    }
+
+    private companion object {
+        const val MAX_FILE = 32L * 1024 * 1024
     }
 }

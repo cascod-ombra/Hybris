@@ -16,10 +16,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /**
- * Temi disponibili, sia per l'app sia per l'icona: [key] è il valore salvato, [base] il colore
- * di partenza, [onBase] il colore di testo e icone sopra il colore pieno.
+ * Temi disponibili, sia per l'app sia per l'icona: [key] è il valore salvato (uguale su Windows),
+ * [base] il colore di partenza, [onBase] il colore di testo e icone sopra il colore pieno.
+ * [premium] = colore per chi ha la licenza del backup OneDrive: solo per l'app, senza icona.
  */
-enum class HybrisThemeChoice(val key: String, val label: String, val base: Color, val onBase: Color) {
+enum class HybrisThemeChoice(val key: String, val label: String, val base: Color, val onBase: Color, val premium: Boolean = false) {
     /** Segue la copertina del brano in riproduzione (grigio chiaro se è grigia); senza brano è Verde. */
     ADATTIVO("adattivo", "Adattivo", Color(0xFF1DB954), Color.Black),
     VERDE("verde", "Verde", Color(0xFF1DB954), Color.Black),
@@ -28,17 +29,27 @@ enum class HybrisThemeChoice(val key: String, val label: String, val base: Color
     EMERALD("emerald", "Smeraldo", Color(0xFF10B981), Color.Black),
     INDIGO("indigo", "Indaco", Color(0xFF6366F1), Color.White),
     CYAN("cyan", "Ciano", Color(0xFF06B6D4), Color.Black),
-    AMBER("amber", "Ambra", Color(0xFFF59E0B), Color.Black);
+    AMBER("amber", "Ambra", Color(0xFFF59E0B), Color.Black),
+    CORALLO("corallo", "Corallo", Color(0xFFFF7A59), Color.Black, premium = true),
+    LAVANDA("lavanda", "Lavanda", Color(0xFFA78BFA), Color.Black, premium = true),
+    GHIACCIO("ghiaccio", "Ghiaccio", Color(0xFF7DD3FC), Color.Black, premium = true);
 
     /** Nome nella scelta dell'icona: l'icona Adattivo non cambia colore, quindi è "Cromatica" (1.21). */
     val iconLabel: String get() = if (this == ADATTIVO) "Cromatica" else label
 
     companion object {
-        /** Colori dell'app tra cui scegliere: Oro tolto nella 1.21. */
-        val appChoices: List<HybrisThemeChoice> get() = entries.filter { it != ORO }
+        /** Colori dell'app tra cui scegliere: Oro tolto nella 1.21; quelli [premium] dopo i liberi. */
+        val appChoices: List<HybrisThemeChoice> get() = entries.filter { it != ORO }.sortedBy { it.premium }
 
-        /** Icone tra cui scegliere: Verde e Oro tolte nella 1.21 (gli alias restano, spenti). */
-        val iconChoices: List<HybrisThemeChoice> get() = entries.filter { it != VERDE && it != ORO }
+        /** Icone tra cui scegliere: Verde e Oro tolte nella 1.21 (gli alias restano, spenti); i colori [premium] non hanno icona. */
+        val iconChoices: List<HybrisThemeChoice> get() = entries.filter { it != VERDE && it != ORO && !it.premium }
+
+        /** Tema da un file di OneDrive: solo le chiavi dei colori sceglibili, il resto si ignora. */
+        fun fromRestoreKey(key: String?): HybrisThemeChoice? = appChoices.firstOrNull { it.key == key }
+
+        /** Tema mostrato: un colore [premium] senza licenza diventa Adattivo (la scelta salvata resta). */
+        fun effective(choice: HybrisThemeChoice, premiumUnlocked: Boolean) =
+            if (choice.premium && !premiumUnlocked) ADATTIVO else choice
 
         /** Chiave salvata → tema; Smeraldo se manca o non è valida. Dalla 1.14 "verde" e "oro" sono di nuovo temi veri. */
         fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: EMERALD
@@ -145,7 +156,14 @@ private fun derivedPalette(a: Color, onBase: Color): HybrisPalette {
  * viene ridisegnato quando il tema cambia, senza riavviare l'activity.
  */
 object HybrisThemeState {
+    /** Tema scelto e salvato. Per i colori si usa [effective]. */
     var choice by mutableStateOf(HybrisThemeChoice.EMERALD)
+
+    /** Colori [HybrisThemeChoice.premium] sbloccati: licenza del backup OneDrive attiva o da ricontrollare. */
+    var premiumUnlocked by mutableStateOf(false)
+
+    /** Tema mostrato: come [choice], ma Adattivo se è un colore riservato senza licenza. */
+    val effective: HybrisThemeChoice get() = HybrisThemeChoice.effective(choice, premiumUnlocked)
 
     /**
      * Accento ricavato dalla copertina in riproduzione (già animato tra un brano e l'altro);
@@ -154,7 +172,7 @@ object HybrisThemeState {
     var coverAccent by mutableStateOf<Color?>(null)
 }
 
-private val palette: HybrisPalette get() = paletteOf(HybrisThemeState.choice, HybrisThemeState.coverAccent)
+private val palette: HybrisPalette get() = paletteOf(HybrisThemeState.effective, HybrisThemeState.coverAccent)
 
 /** Fondo dell'app (#050505). */
 val AppBackground: Color get() = palette.background
@@ -218,7 +236,7 @@ private val HybrisTypography = Typography().let { t ->
 
 @Composable
 fun HybrisTheme(content: @Composable () -> Unit) {
-    val choice = HybrisThemeState.choice
+    val choice = HybrisThemeState.effective
     val cover = if (choice == HybrisThemeChoice.ADATTIVO) HybrisThemeState.coverAccent else null
     val scheme = remember(choice, cover) { schemeOf(paletteOf(choice, cover)) }
     MaterialTheme(colorScheme = scheme, shapes = HybrisShapes, typography = HybrisTypography, content = content)

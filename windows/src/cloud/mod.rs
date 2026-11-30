@@ -74,10 +74,14 @@ impl Resp {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NetErr(pub String);
 
+#[derive(Clone, Copy)]
 pub enum Method<'a> {
     Get,
     PostForm(&'a [(&'a str, &'a str)]),
+    /// POST con corpo JSON (creazione della cartella delle copie giornaliere).
+    PostJson(&'a [u8]),
     Put(&'a [u8]),
+    Delete,
 }
 
 /// Trasporto HTTP, sostituibile nei test con risposte simulate.
@@ -125,12 +129,26 @@ impl Http for Real {
                 }
                 q.send_form(form.iter().copied())
             }
+            Method::PostJson(body) => {
+                let mut q = self.agent.post(url).header("Accept", "application/json").header("Content-Type", "application/json");
+                if let Some(a) = &auth {
+                    q = q.header("Authorization", a);
+                }
+                q.send(body)
+            }
             Method::Put(body) => {
                 let mut q = self.agent.put(url).header("Content-Type", "application/json");
                 if let Some(a) = &auth {
                     q = q.header("Authorization", a);
                 }
                 q.send(body)
+            }
+            Method::Delete => {
+                let mut q = self.agent.delete(url).header("Accept", "application/json");
+                if let Some(a) = &auth {
+                    q = q.header("Authorization", a);
+                }
+                q.call()
             }
         };
         match r {

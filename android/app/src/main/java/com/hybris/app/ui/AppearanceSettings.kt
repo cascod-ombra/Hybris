@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +58,11 @@ internal fun AppearanceSettingsSection() {
         color = TextSecondary, fontSize = 12.sp
     )
     Spacer(Modifier.height(12.dp))
-    ChoiceGrid(HybrisThemeChoice.appChoices, selected = HybrisThemeState.choice, onPick = { Appearance.setAppTheme(context, it) }) { choice, isSel ->
+    val unlocked = HybrisThemeState.premiumUnlocked
+    ChoiceGrid(HybrisThemeChoice.appChoices, selected = HybrisThemeState.effective, onPick = {
+        if (it.premium && !unlocked) android.widget.Toast.makeText(context, PREMIUM_LOCKED, android.widget.Toast.LENGTH_LONG).show()
+        else Appearance.setAppTheme(context, it)
+    }) { choice, isSel ->
         // Solo il colore: un cerchio pieno, con la spunta su quello scelto.
         Box(
             Modifier
@@ -75,7 +80,15 @@ internal fun AppearanceSettingsSection() {
             contentAlignment = Alignment.Center
         ) {
             if (isSel) Icon(Icons.Filled.Check, contentDescription = null, tint = choice.onBase, modifier = Modifier.size(24.dp))
+            else if (choice.premium && !unlocked) Icon(Icons.Filled.Lock, contentDescription = "Riservato", tint = choice.onBase.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
         }
+    }
+    if (HybrisThemeChoice.appChoices.any { it.premium }) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            if (unlocked) "Colori riservati sbloccati: grazie per la licenza del backup OneDrive." else "Colori col lucchetto: con la licenza del backup OneDrive (Impostazioni › Backup OneDrive).",
+            color = TextSecondary, fontSize = 12.sp
+        )
     }
     Spacer(Modifier.height(20.dp))
     Text("Icona", color = Color.White, fontWeight = FontWeight.Bold)
@@ -117,7 +130,12 @@ private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
     HybrisThemeChoice.INDIGO -> R.mipmap.ic_launcher_foreground_indigo
     HybrisThemeChoice.CYAN -> R.mipmap.ic_launcher_foreground_cyan
     HybrisThemeChoice.AMBER -> R.mipmap.ic_launcher_foreground_amber
+    // Colori solo per l'app: non sono tra le icone.
+    HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.GHIACCIO -> R.mipmap.ic_launcher_foreground_adattivo
 }
+
+/** Tocco su un colore riservato senza licenza. */
+private const val PREMIUM_LOCKED = "Colore riservato a chi ha la licenza del backup OneDrive"
 
 /** Fondo dell'icona adattiva: bianco per l'Oro (il logo originale), #121212 per le altre. */
 private fun iconBackgroundOf(choice: HybrisThemeChoice) =
