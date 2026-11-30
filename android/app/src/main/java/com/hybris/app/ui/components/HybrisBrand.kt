@@ -3,6 +3,14 @@ package com.hybris.app.ui.components
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.keyframes
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -95,18 +103,53 @@ fun LaunchSplash(onDone: () -> Unit) {
     val alpha = remember { Animatable(1f) }
     val scale = remember { Animatable(0.86f) }
     LaunchedEffect(Unit) {
-        scale.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
-        kotlinx.coroutines.delay(250)
-        alpha.animateTo(0f, tween(300))
+        // Nei primi ~0,4 s l'app compone la Home sotto il logo e i fotogrammi durano 100-150 ms:
+        // un'animazione partita subito lì scatta. Il logo resta fermo finché arrivano 3 fotogrammi
+        // regolari di fila (al massimo 0,7 s), poi batte.
+        val start = withFrameNanos { it }
+        var last = start
+        var regular = 0
+        while (regular < 3 && last - start < 700_000_000L) {
+            val now = withFrameNanos { it }
+            regular = if (now - last < 20_000_000L) regular + 1 else 0
+            last = now
+        }
+        // Battito in due tempi come un cuore vero: uno forte e uno più lieve subito dopo, salita
+        // rapida e rilascio morbido. La dissolvenza parte mentre il secondo battito si rilassa,
+        // così non c'è una pausa ferma prima di entrare nell'app.
+        val rise = CubicBezierEasing(0.35f, 0f, 0.25f, 1f)
+        val relax = CubicBezierEasing(0.33f, 0f, 0.15f, 1f)
+        coroutineScope {
+            launch {
+                scale.animateTo(1.02f, keyframes {
+                    durationMillis = SPLASH_MS
+                    0.86f at 0 using relax
+                    1f at 240 using rise
+                    1.085f at 350 using relax
+                    0.985f at 510 using rise
+                    1.05f at 615 using relax
+                    1f at 860 using LinearEasing
+                })
+            }
+            launch {
+                alpha.animateTo(0f, keyframes {
+                    durationMillis = SPLASH_MS
+                    1f at 740 using FastOutLinearInEasing
+                })
+            }
+        }
         onDone()
     }
+    // Valori letti solo nel livello grafico: l'animazione ridisegna senza ricomporre.
     Box(
-        Modifier.fillMaxSize().alpha(alpha.value).background(AppBackground),
+        Modifier.fillMaxSize().graphicsLayer { this.alpha = alpha.value }.background(AppBackground),
         contentAlignment = Alignment.Center
     ) {
-        HybrisLogo(112.dp, Modifier.scale(scale.value), chromaInAdattivo = true)
+        HybrisLogo(112.dp, Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }, chromaInAdattivo = true)
     }
 }
+
+private const val SPLASH_MS = 1040
 
 /**
  * Spazio occupato in basso dalla barra di vetro (mini player + schede + barra di sistema).

@@ -18,8 +18,8 @@ impl Rgb {
 
 const BLACK: Rgb = Rgb(0, 0, 0);
 const WHITE: Rgb = Rgb(255, 255, 255);
-/// Fondo dell'app: quasi nero (#050505).
-pub const BASE_DARK: Rgb = Rgb::hex(0x050505);
+/// Fondo dell'app: nero pieno (#000000).
+pub const BASE_DARK: Rgb = Rgb::hex(0x000000);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
