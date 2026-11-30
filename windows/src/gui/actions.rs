@@ -77,6 +77,8 @@ pub enum Dialog {
     CloudLink { waiting: bool },
     CloudUnlink,
     CloudDeactivate,
+    /// Primo collegamento su un dispositivo nuovo: ripristinare la copia più recente di un altro?
+    CloudFirstRestore { path: String, label: String },
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -318,6 +320,7 @@ impl App {
                 }
             }
             Act::Key(k) => self.key(k, kind, sub, block),
+            Act::KeyN(k, n) => self.key(k, kind, n as i32, block),
             Act::Story(p, o) => self.open_story(p, o),
             Act::Remember(r, inner) => match kind {
                 "icon" => self.forget_search(&r),
@@ -602,6 +605,10 @@ impl App {
             }
             ("theme", "color") => {
                 if let Some((key, name, _, _)) = theme::app_choices().get(j).map(|&i| theme::THEMES[i]) {
+                    if theme::is_premium(key) && !self.cloud.unlocked() {
+                        self.toast("Colore per chi sostiene Hybris: si sblocca con la licenza del backup OneDrive");
+                        return;
+                    }
                     self.settings.theme = key.to_string();
                     self.save_settings();
                     self.apply_theme_now();
@@ -616,7 +623,7 @@ impl App {
                     self.import_backup();
                 }
             }
-            ("cloud-lic", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) => self.cloud_key(k, j),
+            ("cloud-lic", "button") | ("cloud-recheck", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
             ("kofi", _) => {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::KOFI_URL).spawn();
             }
@@ -673,7 +680,7 @@ impl App {
         self.ui.set_page_y(0.0);
     }
 
-    fn save_settings(&mut self) {
+    pub(super) fn save_settings(&mut self) {
         if let Err(e) = self.settings.save_to(&crate::settings::Settings::path()) {
             self.toast(format!("Impostazioni non salvate: {e}"));
         }
@@ -1450,7 +1457,7 @@ impl App {
                 let (title, body, confirm, cancel) = self.update_dialog_parts();
                 (0, title, body, false, "", confirm, false, cancel)
             }
-            Dialog::CloudCode { .. } | Dialog::CloudLink { .. } | Dialog::CloudUnlink | Dialog::CloudDeactivate => {
+            Dialog::CloudCode { .. } | Dialog::CloudLink { .. } | Dialog::CloudUnlink | Dialog::CloudDeactivate | Dialog::CloudFirstRestore { .. } => {
                 let (title, body, input, placeholder, confirm, danger, cancel) = self.cloud_dialog_parts(d).unwrap_or_default();
                 (0, title, body, input, placeholder, confirm, danger, cancel)
             }

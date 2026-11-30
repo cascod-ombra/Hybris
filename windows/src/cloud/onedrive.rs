@@ -246,7 +246,12 @@ pub struct Item {
 struct Children {
     #[serde(default)]
     value: Vec<Item>,
+    #[serde(default, rename = "@odata.nextLink")]
+    next: Option<String>,
 }
+
+/// Pagine di un elenco seguite al massimo (200 file l'una).
+const MAX_PAGES: usize = 100;
 
 /// Errore di Graph: 401 = token da rinnovare (lo gestisce `Session`).
 fn graph_err(status: u16, body: &[u8]) -> OdErr {
@@ -262,7 +267,7 @@ fn graph_err(status: u16, body: &[u8]) -> OdErr {
 
 /// Nomi dei file di Hybris: solo lettere, cifre, '-' e '.', così stanno nel percorso senza codifica.
 pub fn safe_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 100 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    !name.is_empty() && !name.starts_with('.') && name.len() <= 100 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
 /// Accesso a OneDrive con rinnovo automatico del token.
@@ -290,15 +295,11 @@ impl<'a> Session<'a> {
     }
 
     /// Una chiamata a Graph; con 401 rinnova il token e riprova una volta.
-    fn call(&mut self, url: &str, put: Option<&[u8]>) -> Result<super::Resp, OdErr> {
+    fn call(&mut self, url: &str, m: Method<'_>) -> Result<super::Resp, OdErr> {
         if Instant::now() >= self.tokens.expires_at {
             self.renew()?;
         }
         for attempt in 0..2 {
-            let m = match put {
-                Some(b) => Method::Put(b),
-                None => Method::Get,
-            };
             let r = self.http.send(url, m, Some(&self.tokens.access)).map_err(|e| OdErr::Network(e.0))?;
             if r.status == 401 && attempt == 0 {
                 self.renew()?;
@@ -309,23 +310,87 @@ impl<'a> Session<'a> {
         unreachable!()
     }
 
-    pub fn upload(&mut self, name: &str, body: &[u8]) -> Result<(), OdErr> {
-        assert!(safe_name(name));
-        let r = self.call(&format!("{APPROOT}:/{name}:/content"), Some(body))?;
+    /// `path` è il nome di un file nella cartella dell'app o `cartella/nome`.
+    pub fn upload(&mut self, path: &str, body: &[u8]) -> Result<(), OdErr> {
+        assert!(safe_path(path));
+        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Put(body))?;
         if r.ok() { Ok(()) } else { Err(graph_err(r.status, &r.body)) }
     }
 
-    pub fn list(&mut self) -> Result<Vec<Item>, OdErr> {
-        let r = self.call(&format!("{APPROOT}/children?$select=name,size,lastModifiedDateTime&$top=200"), None)?;
-        if !r.ok() {
+    /// Carica `dir/name`; se la cartella non c'è ancora (404) la crea e riprova una volta.
+    pub fn upload_in(&mut self, dir: &str, name: &str, body: &[u8]) -> Result<(), OdErr> {
+        let path = format!("{dir}/{name}");
+        assert!(safe_path(&path));
+        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Put(body))?;
+        if r.ok() {
+            return Ok(());
+        }
+        if r.status != 404 {
             return Err(graph_err(r.status, &r.body));
         }
-        serde_json::from_slice::<Children>(&r.body).map(|c| c.value).map_err(|_| OdErr::Service("elenco non leggibile".into()))
+        self.create_folder(dir)?;
+        self.upload(&path, body)
     }
 
-    pub fn download(&mut self, name: &str) -> Result<Vec<u8>, OdErr> {
-        assert!(safe_name(name));
-        let r = self.call(&format!("{APPROOT}:/{name}:/content"), None)?;
+    /// Cartella nella cartella dell'app (409 = c'è già: va bene lo stesso).
+    pub fn create_folder(&mut self, dir: &str) -> Result<(), OdErr> {
+        assert!(safe_name(dir));
+        let body = serde_json::json!({ "name": dir, "folder": {}, "@microsoft.graph.conflictBehavior": "fail" }).to_string();
+        let r = self.call(&format!("{APPROOT}/children"), Method::PostJson(body.as_bytes()))?;
+        if r.ok() || r.status == 409 { Ok(()) } else { Err(graph_err(r.status, &r.body)) }
+    }
+
+    /// File della cartella dell'app.
+    pub fn list(&mut self) -> Result<Vec<Item>, OdErr> {
+        self.list_pages(format!("{APPROOT}/children?$select=name,size,lastModifiedDateTime&$top=200"), false)
+    }
+
+    /// File di una sua sottocartella; se la cartella non esiste ancora, nessun file.
+    pub fn list_dir(&mut self, dir: &str) -> Result<Vec<Item>, OdErr> {
+        assert!(safe_name(dir));
+        self.list_pages(format!("{APPROOT}:/{dir}:/children?$select=name,size,lastModifiedDateTime&$top=200"), true)
+    }
+
+    fn list_pages(&mut self, first: String, missing_is_empty: bool) -> Result<Vec<Item>, OdErr> {
+        let mut out = Vec::new();
+        let mut url = first;
+        for page in 0..MAX_PAGES {
+            let r = self.call(&url, Method::Get)?;
+            if page == 0 && missing_is_empty && r.status == 404 {
+                return Ok(out);
+            }
+            if !r.ok() {
+                return Err(graph_err(r.status, &r.body));
+            }
+            let c = serde_json::from_slice::<Children>(&r.body).map_err(|_| OdErr::Service("elenco non leggibile".into()))?;
+            out.extend(c.value);
+            // Il link della pagina dopo deve restare su Graph: il token non va mandato altrove.
+            match c.next.filter(|n| n.starts_with("https://graph.microsoft.com/")) {
+                Some(n) => url = n,
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn download(&mut self, path: &str) -> Result<Vec<u8>, OdErr> {
+        assert!(safe_path(path));
+        let r = self.call(&format!("{APPROOT}:/{path}:/content"), Method::Get)?;
         if r.ok() { Ok(r.body) } else { Err(graph_err(r.status, &r.body)) }
+    }
+
+    /// Cancella un file (già assente = fatto).
+    pub fn delete(&mut self, path: &str) -> Result<(), OdErr> {
+        assert!(safe_path(path));
+        let r = self.call(&format!("{APPROOT}:/{path}:"), Method::Delete)?;
+        if r.ok() || r.status == 404 { Ok(()) } else { Err(graph_err(r.status, &r.body)) }
+    }
+}
+
+/// `nome` o `cartella/nome`, con nomi sicuri.
+pub fn safe_path(path: &str) -> bool {
+    match path.split_once('/') {
+        Some((dir, name)) => safe_name(dir) && safe_name(name),
+        None => safe_name(path),
     }
 }

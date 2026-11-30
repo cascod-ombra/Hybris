@@ -95,6 +95,9 @@ pub enum Act {
     Cards(Rc<Vec<Act>>),
     /// Azione con nome: la gestisce `actions::key` sapendo quale pagina è aperta.
     Key(&'static str),
+    /// Come `Key`, con il numero della riga al posto dell'elemento interno (righe di scelta
+    /// costruite da un elenco, es. le copie di OneDrive).
+    KeyN(&'static str, usize),
     Story(Period, i32),
     /// Voce della ricerca: aperta va tra le ricerche recenti, la X ("icon") la toglie.
     Remember(Rc<RecentSearch>, Rc<Act>),
@@ -1341,7 +1344,7 @@ impl App {
         out.fix(B::titled(K::Title, "Impostazioni"), Act::None);
         // Come SettingsScreen di Android: scheda dell'app e categorie divise in gruppi. "Riproduzione"
         // (interruzioni e risparmio energetico del telefono) su Windows non ha senso e non c'è.
-        let theme_name = theme::THEMES[theme::index_of(&self.settings.theme)].1;
+        let theme_name = theme::THEMES[theme::index_of(self.theme_key())].1;
         out.add(B { kind: K::Appcard, subtitle: format!("Versione {} • Tema {theme_name}", crate::APP_VERSION), ..Default::default() });
         // Solo se su GitHub c'è una versione più nuova (gui/updates.rs).
         if let Some(u) = &self.upd.avail {
@@ -1358,7 +1361,7 @@ impl App {
                     ("Dati e spazio", "Cache audio, brani offline, copertine", Ic::StorageOutline, SettingsPage::Storage),
                     ("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Ic::InsightsOutline, SettingsPage::Privacy),
                     ("Backup", "Esporta e importa la libreria", Ic::BackupOutline, SettingsPage::Backup),
-                    ("Backup OneDrive", "Playlist e preferiti al sicuro sul tuo OneDrive", Ic::BackupOutline, SettingsPage::Cloud),
+                    ("Backup OneDrive", "Playlist, preferiti e cronologia al sicuro sul tuo OneDrive", Ic::BackupOutline, SettingsPage::Cloud),
                 ],
             ),
             ("Personalizza", &[("Aspetto", "Tema dell'app", Ic::PaletteOutline, SettingsPage::Appearance)]),
@@ -1392,7 +1395,8 @@ impl App {
                 out.back_title = "Aspetto".into();
                 out.section("Colore dell'app");
                 out.text("", "Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente).");
-                let cur = theme::index_of(&self.settings.theme);
+                let unlocked = self.cloud.unlocked();
+                let cur = theme::index_of(self.theme_key());
                 out.push(
                     B {
                         kind: K::Colors,
@@ -1401,12 +1405,22 @@ impl App {
                             .into_iter()
                             .map(|i| {
                                 let (key, name, base, on) = theme::THEMES[i];
-                                C { title: name.into(), color: Some(base), color2: Some(on), selected: i == cur, state: theme::is_adaptive(key) as i32, ..Default::default() }
+                                // state: 1 = Adattivo (cerchio a sfumatura), 2 = riservato e bloccato.
+                                let state = if theme::is_adaptive(key) { 1 } else if theme::is_premium(key) && !unlocked { 2 } else { 0 };
+                                C { title: name.into(), color: Some(base), color2: Some(on), selected: i == cur, state, ..Default::default() }
                             })
                             .collect(),
                         ..Default::default()
                     },
                     Act::Key("theme"),
+                );
+                out.text(
+                    "",
+                    if unlocked {
+                        "Corallo, Lavanda e Ghiaccio: grazie per sostenere Hybris con la licenza del backup OneDrive."
+                    } else {
+                        "Corallo, Lavanda e Ghiaccio sono per chi sostiene Hybris: si sbloccano con la licenza del backup OneDrive (Impostazioni › Backup OneDrive)."
+                    },
                 );
                 out.section("Grafica");
                 out.text("", "Leggera disegna con il processore e usa molta meno memoria. Con la scheda video le animazioni pesano meno sul processore, ma il driver occupa circa 300 MB di RAM in più. Vale dal prossimo avvio.");
@@ -1511,6 +1525,7 @@ impl App {
                 }
             }
             SettingsPage::Cloud => self.cloud_page(&mut out),
+            SettingsPage::CloudRestore => self.cloud_restore_page(&mut out),
             SettingsPage::Info => {
                 out.back_title = "Info e diagnostica".into();
                 out.add(B { kind: K::Text, title: format!("Hybris {}", crate::APP_VERSION), subtitle: "Solo audio, nessun account.".into(), flag: true, value: 18.0, ..Default::default() });

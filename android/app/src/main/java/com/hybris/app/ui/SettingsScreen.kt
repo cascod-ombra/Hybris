@@ -198,7 +198,7 @@ private fun AppCard() {
         Column(Modifier.weight(1f)) {
             Text("Hybris", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Versione ${BuildConfig.VERSION_NAME} • Tema ${com.hybris.app.ui.theme.HybrisThemeState.choice.label}",
+                "Versione ${BuildConfig.VERSION_NAME} • Tema ${com.hybris.app.ui.theme.HybrisThemeState.effective.label}",
                 color = TextSecondary, fontSize = 13.sp
             )
         }

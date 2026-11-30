@@ -1454,7 +1454,8 @@ export component BlockView inherits VerticalLayout {
                 Icon {
                     width: 24px;
                     height: 24px;
-                    commands: root.block.flag ? Icons.radio-on : Icons.radio-off;
+                    // flag2: casella da spuntare invece del pallino (scelte multiple).
+                    commands: root.block.flag2 ? (root.block.flag ? Icons.checkbox-on : Icons.checkbox-off) : (root.block.flag ? Icons.radio-on : Icons.radio-off);
                     fill: root.block.flag ? Theme.accent : Theme.text-secondary;
                 }
             }
@@ -1495,6 +1496,8 @@ export component BlockView inherits VerticalLayout {
                 border-radius: 24px;
                 // Adattivo: cerchio a sfumatura, perché il colore cambia con la copertina.
                 background: c.state == 1 ? @conic-gradient(#7C3AED 0deg, #EC4899 72deg, #F97316 144deg, #FACC15 216deg, #1DB954 288deg, #7C3AED 360deg) : c.color;
+                // state 2: colore riservato a chi ha la licenza, ancora bloccato.
+                opacity: c.state == 2 ? 0.45 : 1.0;
                 border-width: c.selected ? 3px : 0px;
                 border-color: Theme.text;
                 if c.selected: Icon {
@@ -1505,6 +1508,14 @@ export component BlockView inherits VerticalLayout {
                     commands: Icons.check;
                     fill: c.color2;
                 }
+            }
+            if c.state == 2: Icon {
+                x: (parent.width - 20px) / 2;
+                y: 24px;
+                width: 20px;
+                height: 20px;
+                commands: Icons.lock;
+                fill: Theme.text;
             }
             Text {
                 y: 64px;

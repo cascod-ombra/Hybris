@@ -51,7 +51,7 @@ import com.hybris.app.ui.theme.HybrisThemeState
  */
 @Composable
 fun HybrisLogo(size: Dp, modifier: Modifier = Modifier, chromaInAdattivo: Boolean = false) {
-    if (chromaInAdattivo && HybrisThemeState.choice == HybrisThemeChoice.ADATTIVO) {
+    if (chromaInAdattivo && HybrisThemeState.effective == HybrisThemeChoice.ADATTIVO) {
         Image(painterResource(R.drawable.logo_mark_chroma), contentDescription = "Hybris", modifier = modifier.size(size))
     } else {
         Image(

@@ -214,7 +214,33 @@ class MusicApp : Application(), ImageLoaderFactory {
             importSnapshot = { backup.importSnapshot(it) },
             changes = database.connectDao().changes(),
             deviceName = listOf(android.os.Build.MANUFACTURER, android.os.Build.MODEL).joinToString(" ").trim().take(40),
-            log = { PlaybackDiagnostics.log(it) }
+            log = { PlaybackDiagnostics.log(it) },
+            settings = {
+                com.hybris.app.data.cloud.CloudFile.Settings(
+                    theme = com.hybris.app.ui.theme.HybrisThemeState.choice.key,
+                    audioQuality = prefsRepository.getCurrentQuality().name
+                )
+            },
+            applySettings = { theme, quality ->
+                // true solo se qualcosa cambia davvero: altrimenti il ripristino non dice "impostazioni".
+                var changed = false
+                com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme)
+                    ?.takeIf { it != com.hybris.app.ui.theme.HybrisThemeState.choice }
+                    ?.let { c ->
+                        kotlinx.coroutines.withContext(Dispatchers.Main) { com.hybris.app.ui.theme.Appearance.setAppTheme(this@MusicApp, c) }
+                        changed = true
+                    }
+                com.hybris.app.model.AudioQuality.entries.firstOrNull { it.name == quality }
+                    ?.takeIf { it != prefsRepository.getCurrentQuality() }
+                    ?.let { prefsRepository.setAudioQuality(it); changed = true }
+                changed
+            },
+            onLicensed = { on ->
+                // Colori riservati: sbloccati con la licenza (anche da ricontrollare). Stato Compose: dal thread principale.
+                val main = android.os.Looper.getMainLooper()
+                if (android.os.Looper.myLooper() == main) com.hybris.app.ui.theme.HybrisThemeState.premiumUnlocked = on
+                else android.os.Handler(main).post { com.hybris.app.ui.theme.HybrisThemeState.premiumUnlocked = on }
+            }
         )
     }
 

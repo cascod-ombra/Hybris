@@ -14,6 +14,9 @@ pub const VALIDATE_EVERY_MS: i64 = 7 * 24 * 3600 * 1000;
 /// Senza un controllo riuscito per così tanto (es. sempre offline per Lemon Squeezy), il
 /// salvataggio automatico si ferma finché la licenza non si ricontrolla.
 pub const GRACE_MS: i64 = 45 * 24 * 3600 * 1000;
+/// Senza un controllo riuscito per così tanto la licenza è scaduta: funzioni sospese come senza
+/// licenza finché un controllo non riesce. Il codice resta salvato e si ricontrolla da solo.
+pub const EXPIRE_MS: i64 = 90 * 24 * 3600 * 1000;
 
 fn yes() -> bool {
     true
@@ -40,6 +43,11 @@ pub struct CloudState {
     pub last_error_at: i64,
     #[serde(default = "yes")]
     pub auto: bool,
+    /// Ultimo giorno (locale, "AAAA-MM-GG") con una copia giornaliera salvata: il primo
+    /// salvataggio di un giorno nuovo pulisce le copie vecchie.
+    pub version_day: String,
+    /// Ripristino al primo collegamento già proposto su questo dispositivo (una volta sola).
+    pub restore_offered: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +56,15 @@ pub enum Lic {
     Active,
     /// Attiva, ma senza un controllo riuscito da troppo tempo.
     Stale,
+    /// Senza un controllo riuscito da più di [EXPIRE_MS]: il codice resta, le funzioni no.
+    Expired,
+}
+
+impl Lic {
+    /// Funzioni a pagamento disponibili (backup, ripristino, colori riservati).
+    pub fn usable(self) -> bool {
+        matches!(self, Lic::Active | Lic::Stale)
+    }
 }
 
 fn seal(s: &str) -> String {
@@ -130,6 +147,8 @@ impl CloudState {
     pub fn lic(&self, now: i64) -> Lic {
         if self.instance_id.is_empty() || self.license_key().is_none() {
             Lic::None
+        } else if now - self.validated_at > EXPIRE_MS {
+            Lic::Expired
         } else if now - self.validated_at > GRACE_MS {
             Lic::Stale
         } else {

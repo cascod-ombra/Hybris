@@ -18,7 +18,7 @@ object Appearance {
      * Gli alias del launcher. Quello Smeraldo si chiama ancora "MainActivity", come l'activity
      * delle prime versioni: così l'icona già messa sulla home resta valida dopo l'aggiornamento.
      */
-    private fun aliasName(choice: HybrisThemeChoice) = when (choice) {
+    private fun aliasName(choice: HybrisThemeChoice): String? = when (choice) {
         HybrisThemeChoice.ADATTIVO -> "com.hybris.app.LauncherAdattivo"
         HybrisThemeChoice.VERDE -> "com.hybris.app.LauncherVerde"
         HybrisThemeChoice.ORO -> "com.hybris.app.LauncherOro"
@@ -26,9 +26,15 @@ object Appearance {
         HybrisThemeChoice.INDIGO -> "com.hybris.app.LauncherIndigo"
         HybrisThemeChoice.CYAN -> "com.hybris.app.LauncherCyan"
         HybrisThemeChoice.AMBER -> "com.hybris.app.LauncherAmber"
+        // Colori solo per l'app: nessun alias nel manifest (chiedere al sistema un componente
+        // che non esiste fa un'eccezione).
+        HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.GHIACCIO -> null
     }
 
-    private fun alias(context: Context, choice: HybrisThemeChoice) = ComponentName(context.packageName, aliasName(choice))
+    private fun alias(context: Context, choice: HybrisThemeChoice) = aliasName(choice)?.let { ComponentName(context.packageName, it) }
+
+    /** Temi con un'icona nel manifest. */
+    private val withIcon get() = HybrisThemeChoice.entries.filter { aliasName(it) != null }
 
     fun loadAppTheme(context: Context) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -54,9 +60,9 @@ object Appearance {
     /** L'icona attiva si legge dal sistema, non da una preferenza: è lui a decidere cosa mostra il launcher. */
     fun iconTheme(context: Context): HybrisThemeChoice {
         val pm = context.packageManager
-        val on = HybrisThemeChoice.entries.firstOrNull {
+        val on = withIcon.firstOrNull {
             it != HybrisThemeChoice.EMERALD &&
-                pm.getComponentEnabledSetting(alias(context, it)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                pm.getComponentEnabledSetting(alias(context, it)!!) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         } ?: HybrisThemeChoice.EMERALD
         // Icone Verde e Oro tolte nella 1.26: i loro alias, se ancora accesi, mostrano la Cromatica.
         return if (on == HybrisThemeChoice.VERDE || on == HybrisThemeChoice.ORO) HybrisThemeChoice.ADATTIVO else on
@@ -75,8 +81,8 @@ object Appearance {
 
     private fun switchIcon(activity: Activity, choice: HybrisThemeChoice, openSettings: Boolean) {
         val pm = activity.packageManager
-        val target = alias(activity, choice)
-        val others = HybrisThemeChoice.entries.filter { it != choice }.map { alias(activity, it) }
+        val target = alias(activity, choice) ?: return
+        val others = withIcon.filter { it != choice }.mapNotNull { alias(activity, it) }
         pm.setComponentEnabledSetting(target, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
         activity.startActivity(
             Intent(Intent.ACTION_MAIN)
