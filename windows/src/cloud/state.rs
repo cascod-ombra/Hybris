@@ -48,6 +48,16 @@ pub struct CloudState {
     pub version_day: String,
     /// Ripristino al primo collegamento già proposto su questo dispositivo (una volta sola).
     pub restore_offered: bool,
+    /// PC segnato Pro dalla versione personale ([owner_build]): cifrato con DPAPI e legato a
+    /// `device_id`, quindi copiato su un altro PC o utente non vale. Lo legge ogni versione.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub owner_enc: String,
+}
+
+/// Versione personale (quella mandata su Telegram): compilata con HYBRIS_OWNER_PRO=1, mai
+/// l'EXE pubblico. Segna il PC Pro una volta per sempre, anche dopo gli aggiornamenti dall'app.
+pub fn owner_build() -> bool {
+    option_env!("HYBRIS_OWNER_PRO") == Some("1")
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,6 +116,24 @@ impl CloudState {
         open(&self.license_enc)
     }
 
+    fn owner_mark(&self) -> String {
+        format!("hybris-owner-pro:{}", self.device_id)
+    }
+
+    /// Pro senza licenza: segnato dalla versione personale su questo PC.
+    pub fn owner(&self) -> bool {
+        open(&self.owner_enc).is_some_and(|m| m == self.owner_mark())
+    }
+
+    /// Chiamata dalla versione personale all'avvio: true se ha appena segnato il PC.
+    pub fn mark_owner(&mut self) -> bool {
+        if self.owner() {
+            return false;
+        }
+        self.owner_enc = seal(&self.owner_mark());
+        !self.owner_enc.is_empty()
+    }
+
     pub fn refresh_token(&self) -> Option<String> {
         open(&self.refresh_enc)
     }
@@ -145,7 +173,9 @@ impl CloudState {
     }
 
     pub fn lic(&self, now: i64) -> Lic {
-        if self.instance_id.is_empty() || self.license_key().is_none() {
+        if self.owner() {
+            Lic::Active
+        } else if self.instance_id.is_empty() || self.license_key().is_none() {
             Lic::None
         } else if now - self.validated_at > EXPIRE_MS {
             Lic::Expired

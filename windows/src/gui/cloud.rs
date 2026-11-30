@@ -61,7 +61,11 @@ impl Default for RestoreView {
 
 impl CloudView {
     pub fn new() -> CloudView {
-        let st = CloudState::load(&diag::data_dir());
+        let mut st = CloudState::load(&diag::data_dir());
+        if cloud::state::owner_build() && st.mark_owner() {
+            st.save(&diag::data_dir());
+            diag::log("Versione personale: questo PC è Pro per sempre");
+        }
         let ids = Ids::build();
         // All'avvio si controlla se c'è qualcosa da salvare (es. un salvataggio fallito prima di chiudere).
         let dirty_at = (st.linked() && st.instance_id.len() > 0).then(Instant::now);
@@ -177,7 +181,11 @@ impl App {
         out.back_title = "Backup OneDrive".into();
         out.section("Le tue playlist al sicuro");
         out.push(B { kind: K::Text, subtitle: WHAT.into(), ..Default::default() }, Act::None);
-        if !c.ids.license_ready() || !c.ids.onedrive_ready() {
+        let owner = c.st.owner();
+        if owner {
+            out.push(B { kind: K::Info, title: "Pro".into(), subtitle: "Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app.".into(), ..Default::default() }, Act::None);
+        }
+        if !(c.ids.license_ready() || owner) || !c.ids.onedrive_ready() {
             out.push(
                 B { kind: K::Info, title: "Non disponibile".into(), subtitle: "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup) funziona sempre.".into(), ..Default::default() },
                 Act::None,
@@ -187,8 +195,12 @@ impl App {
         if let Some(b) = c.busy {
             out.push(B { kind: K::Info, title: "In corso".into(), subtitle: b.into(), ..Default::default() }, Act::None);
         }
-        out.section("Licenza");
+        // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
+        if !owner {
+            out.section("Licenza");
+        }
         match c.st.lic(now) {
+            _ if owner => {}
             Lic::None => {
                 out.push(B { kind: K::Info, title: "Non attiva".into(), subtitle: "Acquisto una tantum di 9,90 €: un codice vale per due dispositivi, un telefono e un PC.".into(), ..Default::default() }, Act::None);
                 let mut cards = vec![button("Inserisci il codice", Ic::Check, 1)];

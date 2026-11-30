@@ -498,6 +498,32 @@ fn state_is_encrypted_and_survives_reload() {
 }
 
 #[test]
+fn personal_version_stays_pro_after_updates_but_not_on_other_pcs() {
+    let dir = std::env::temp_dir().join(format!("hybris-cloud-test-{}", crate::connect::crypto::hex(&crate::connect::crypto::random::<6>())));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut s = CloudState::load(&dir);
+    assert_eq!(s.lic(0), Lic::None);
+    assert!(s.mark_owner());
+    assert!(!s.mark_owner(), "segnato una volta sola");
+    s.save(&dir);
+    // L'EXE pubblico rilegge lo stesso file: resta Pro, senza scadenza né controlli.
+    let updated = CloudState::load(&dir);
+    assert!(updated.owner());
+    assert_eq!(updated.lic(5000 * 86_400_000), Lic::Active);
+    assert!(!updated.validation_due(5000 * 86_400_000));
+    // Il segno copiato su un altro PC (altro device_id) non vale, né scritto a mano in chiaro.
+    let mut other = CloudState { device_id: "0".repeat(32), owner_enc: updated.owner_enc.clone(), ..Default::default() };
+    assert!(!other.owner());
+    other.owner_enc = crate::connect::crypto::hex(format!("hybris-owner-pro:{}", other.device_id).as_bytes());
+    assert!(!other.owner());
+    assert_eq!(other.lic(0), Lic::None);
+    // Senza segno il file resta come prima (il campo non si scrive).
+    let plain = CloudState { device_id: "1".repeat(32), ..Default::default() };
+    assert!(!serde_json::to_string(&plain).unwrap().contains("ownerEnc"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn unreadable_state_starts_clean() {
     let dir = std::env::temp_dir().join(format!("hybris-cloud-test-{}", crate::connect::crypto::hex(&crate::connect::crypto::random::<6>())));
     std::fs::create_dir_all(&dir).unwrap();

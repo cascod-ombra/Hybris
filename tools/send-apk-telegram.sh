@@ -11,7 +11,10 @@ APK="${2:-$DIR/android/app/build/outputs/owner/Hybris-owner.apk}"
 CONF="${USERPROFILE:-$HOME}/.hybris/telegram.json"
 
 [ -f "$APK" ] || { echo "APK non trovato: $APK (per la versione personale: tools/build-owner-apk.sh)" >&2; exit 1; }
-case "$APK" in *app-release.apk) echo "Questo è l'APK pubblico, senza Pro: manda quello di tools/build-owner-apk.sh" >&2; exit 1 ;; esac
+case "$APK" in
+  *app-release.apk) echo "Questo è l'APK pubblico, senza Pro: manda quello di tools/build-owner-apk.sh" >&2; exit 1 ;;
+  *release/hybris.exe|*release\hybris.exe) echo "Questo è l'EXE pubblico, senza Pro: manda quello di tools/build-owner-exe.sh" >&2; exit 1 ;;
+esac
 [ -f "$CONF" ] || { echo "Config Telegram non trovata" >&2; exit 1; }
 # Su Git Bash curl/python possono essere quelli di Windows: servono percorsi C:\...
 if command -v cygpath >/dev/null 2>&1; then APK="$(cygpath -w "$APK")"; CONF="$(cygpath -w "$CONF")"; fi
