@@ -51,7 +51,9 @@ data class ResolvedAudioStream(
     /** Validità dichiarata dall'endpoint player (0 = sconosciuta). */
     val expiresInSeconds: Long = 0L,
     /** Chi ha dato l'URL: nome del client InnerTube o "NewPipe". */
-    val source: String = ""
+    val source: String = "",
+    /** Volume percepito del brano (dB rispetto al riferimento di YouTube), se lo dice. */
+    val loudnessDb: Float? = null
 )
 
 data class PlaylistImportProgress(

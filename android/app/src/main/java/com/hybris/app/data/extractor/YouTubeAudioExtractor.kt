@@ -121,7 +121,13 @@ class YouTubeAudioExtractor(
      * Audio di [videoId]; se è un videoclip, quello del brano corrispondente. La prima volta il
      * tipo si controlla mentre si risolve il video, così i brani normali non aspettano niente.
      */
-    suspend fun extractBestAudioStream(videoId: String, quality: AudioQuality): ResolvedAudioStream {
+    suspend fun extractBestAudioStream(videoId: String, quality: AudioQuality): ResolvedAudioStream =
+        extractWithSwap(videoId, quality).also {
+            // Ricordato per ID in coda: vale poi anche per lo stesso brano in cache o offline.
+            com.hybris.app.player.Loudness.remember(videoId, it.loudnessDb)
+        }
+
+    private suspend fun extractWithSwap(videoId: String, quality: AudioQuality): ResolvedAudioStream {
         songSwap.known(videoId)?.let { return extractSource(it.ifEmpty { videoId }, quality) }
         return kotlinx.coroutines.coroutineScope {
             val check = async { songSwap.lookup(videoId) }
@@ -248,7 +254,8 @@ class YouTubeAudioExtractor(
                                 extension = best.extension,
                                 mimeType = best.baseMimeType,
                                 expiresInSeconds = result.expiresInSeconds,
-                                source = name
+                                source = name,
+                                loudnessDb = best.loudnessDb
                             ),
                             c
                         )

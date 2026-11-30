@@ -34,7 +34,9 @@ data class InnerTubeAudioFormat(
     val contentLength: Long,
     val isDefaultAudioTrack: Boolean,
     /** Versione a dinamica compressa (volume livellato): peggiore per la musica. */
-    val isDrc: Boolean = false
+    val isDrc: Boolean = false,
+    /** Volume percepito rispetto al riferimento di YouTube (dB): serve alla normalizzazione. */
+    val loudnessDb: Float? = null
 ) {
     val isOpus: Boolean get() = mimeType.startsWith("audio/webm")
     val extension: String get() = if (isOpus) "webm" else "m4a"
@@ -106,6 +108,9 @@ class InnerTubeClient(
         val status = playability.str("status").ifBlank { "UNKNOWN" }
         val reason = playability.strOrNull("reason")
         val streaming = response.obj("streamingData")
+        fun loud(e: kotlinx.serialization.json.JsonElement?): Float? =
+            (e as? kotlinx.serialization.json.JsonPrimitive)?.content?.toFloatOrNull()?.takeIf { it.isFinite() && kotlin.math.abs(it) < 60f }
+        val playerLoudness = loud((response["playerConfig"] as? JsonObject)?.let { (it["audioConfig"] as? JsonObject)?.get("loudnessDb") })
         val formats = streaming.arr("adaptiveFormats").objects()
             .filter { it.str("mimeType").startsWith("audio/") }
             .mapNotNull { f ->
@@ -119,7 +124,8 @@ class InnerTubeClient(
                     averageBitrate = f.int("averageBitrate"),
                     contentLength = f.long("contentLength"),
                     isDefaultAudioTrack = f.obj("audioTrack")?.bool("audioIsDefault") ?: true,
-                    isDrc = f.bool("isDrc") == true
+                    isDrc = f.bool("isDrc") == true,
+                    loudnessDb = loud(f["loudnessDb"]) ?: playerLoudness
                 )
             }
         return InnerTubePlayerResult(

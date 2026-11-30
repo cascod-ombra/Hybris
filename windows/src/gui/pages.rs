@@ -1351,7 +1351,13 @@ impl App {
             );
         }
         let groups: [(&str, &[(&str, &str, Ic, SettingsPage)]); 5] = [
-            ("Ascolto", &[("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality)]),
+            (
+                "Ascolto",
+                &[
+                    ("Qualità audio", "Streaming e download", Ic::GraphicEq, SettingsPage::Quality),
+                    ("Suono", "Normalizzazione, equalizzatore, crossfade", Ic::GraphicEq, SettingsPage::Sound),
+                ],
+            ),
             (
                 "Libreria e dati",
                 &[
@@ -1387,6 +1393,44 @@ impl App {
                 let q = self.settings.quality();
                 out.push(B { kind: K::Radio, title: "Risparmio dati (~70 kbps)".into(), flag: q == AudioQuality::DataSaver, ..Default::default() }, Act::Key("quality-saver"));
                 out.push(B { kind: K::Radio, title: "Alta qualità (massima disponibile)".into(), flag: q == AudioQuality::High, ..Default::default() }, Act::Key("quality-high"));
+            }
+            SettingsPage::Sound => {
+                out.back_title = "Suono".into();
+                let s = &self.settings;
+                out.section("Normalizzazione del volume");
+                out.text("", "Porta i brani allo stesso volume percepito, con i dati di volume di YouTube: niente salti tra un brano forte e uno piano. Abbassa i brani forti e alza poco quelli piani.");
+                out.push(B { kind: K::Radio, title: "Accesa".into(), flag: s.normalize, ..Default::default() }, Act::Key("norm-on"));
+                out.push(B { kind: K::Radio, title: "Spenta (volume originale)".into(), flag: !s.normalize, ..Default::default() }, Act::Key("norm-off"));
+                out.section("Equalizzatore");
+                out.text("", "10 bande, da -12 a +12 dB. Le bande alzate abbassano un po' il volume generale, così il suono non distorce.");
+                out.push(B { kind: K::Radio, title: "Acceso".into(), flag: s.eq_on, ..Default::default() }, Act::Key("eq-on"));
+                out.push(B { kind: K::Radio, title: "Spento".into(), flag: !s.eq_on, ..Default::default() }, Act::Key("eq-off"));
+                let gains = crate::dsp::gains_from(&s.eq_gains);
+                let preset = crate::dsp::preset_of(&gains);
+                let mut chips: Vec<C> = crate::dsp::PRESETS.iter().enumerate().map(|(i, p)| chip(p.1, preset == Some(i))).collect();
+                if preset.is_none() {
+                    chips.push(chip("Personalizzato", true));
+                }
+                out.push(B { kind: K::Chips, cards: chips, ..Default::default() }, Act::Key("eq-preset"));
+                let label = |f: f32| if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") };
+                let db = |g: f32| if g == 0.0 { "0".to_string() } else { format!("{g:+}") };
+                out.push(
+                    B {
+                        kind: K::Eq,
+                        flag: s.eq_on,
+                        cards: crate::dsp::BANDS
+                            .iter()
+                            .zip(gains)
+                            .map(|(f, g)| C { title: label(*f), subtitle: db(g), value: (g + crate::dsp::BAND_MAX_DB) / (2.0 * crate::dsp::BAND_MAX_DB), ..Default::default() })
+                            .collect(),
+                        ..Default::default()
+                    },
+                    Act::Key("eq-band"),
+                );
+                out.section("Crossfade");
+                out.text("", "Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu.");
+                let steps: Vec<C> = crate::dsp::CROSSFADE_STEPS.iter().map(|&x| chip(&if x == 0 { "Spento".to_string() } else { format!("{x} s") }, x == s.crossfade_s)).collect();
+                out.push(B { kind: K::Chips, cards: steps, ..Default::default() }, Act::Key("crossfade"));
             }
             SettingsPage::Appearance => {
                 out.back_title = "Aspetto".into();

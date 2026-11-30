@@ -111,6 +111,7 @@ pub(crate) struct LocalView {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SettingsPage {
     Quality,
+    Sound,
     Appearance,
     Privacy,
     Storage,
@@ -591,6 +592,8 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let ex = Arc::new(Extractor::new(InnerTube::new(http.clone(), repo.clone())));
     let player = Player::new(ex.clone(), settings.quality());
     player.send(Cmd::Volume(settings.volume));
+    player.send(Cmd::Fx(settings.fx()));
+    player.send(Cmd::Crossfade(settings.crossfade_s));
     let ui = AppWindow::new()?;
     covers::set_scale(ui.window().scale_factor());
     ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
