@@ -124,6 +124,124 @@ class AudioFxTest {
         assertFalse(AudioFx.crossfadeFits(180_000, 0))
     }
 
+    /** Bassi davvero suonati da un lato: volume del crossfade per guadagno dello shelving. */
+    private fun bassPower(vol: Float, db: Float): Double {
+        val g = vol * Math.pow(10.0, db / 20.0)
+        return g * g
+    }
+
+    @Test
+    fun bassSwapNeverStacksTwoBasslinesAndKeepsTheBassSteady() {
+        for (i in 0..100) {
+            val t = i / 100f
+            val pin = bassPower(AudioFx.fadeIn(t), AudioFx.bassIn(t))
+            val pout = bassPower(AudioFx.fadeOut(t), AudioFx.bassOut(t))
+            // Prima del 40 % il basso è solo di chi esce, dopo il 60 % solo di chi entra.
+            if (t <= 0.4f) assertTrue("t=$t in=${db(sqrt(pin))}", pin <= 1e-2 * pout + 1e-4)
+            if (t >= 0.6f) assertTrue("t=$t out=${db(sqrt(pout))}", pout <= 1e-2 * pin + 1e-4)
+            // Nel mezzo si passa il testimone, ma la potenza dei bassi non cala né cresce.
+            assertEquals("t=$t", 0.0, 10 * log10(pin + pout), 0.6)
+        }
+    }
+
+    @Test
+    fun bassGoesToTheIncomingTrackWhenTheOutgoingOneStops() {
+        assertEquals(AudioFx.SWAP_CUT_DB, AudioFx.bassInAt(0.2f, 0.2f), 0f)
+        var last = AudioFx.bassInAt(0.2f, AudioFx.forcedSwap(0.2f, 0f))
+        for (i in 1..30) {
+            val db = AudioFx.bassInAt(0.2f, AudioFx.forcedSwap(0.2f, i * 0.01f))
+            // Come un DJ che gira la manopola dei bassi: passi piccoli in ampiezza.
+            val step = Math.pow(10.0, db / 20.0) - Math.pow(10.0, last / 20.0)
+            assertTrue("$i: $last -> $db", db >= last && step < 0.25)
+            last = db
+        }
+        assertEquals(AudioFx.bassInAt(0.2f, 1f), last, 1e-4f)
+        assertTrue(last > 0f)
+        assertEquals(0.7f, AudioFx.forcedSwap(0.7f, 0f), 0f)
+        // Il fader parte dalla storia del brano: si accorge subito se si spegne.
+        val main = com.hybris.app.player.LevelMeter(48_000, 2)
+        val all = sine(220f, 48_000, 12f, 0.5f)
+        main.feed(all, all.size)
+        assertEquals(0.0, main.dropDb, 1.0)
+        val fader = com.hybris.app.player.LevelMeter(48_000, 2)
+        fader.seed(main.meanPower, main.count)
+        val low = sine(220f, 48_000, 1f, 0.05f)
+        fader.feed(low, low.size)
+        assertTrue("${fader.dropDb}", fader.dropDb > AudioFx.GONE_DB)
+    }
+
+    @Test
+    fun shelfCutsTheBassAndLeavesTheVoice() {
+        val c = AudioFx.Chain(48_000, 2)
+        c.configure(AudioFx.Settings(normalize = false), null)
+        c.setBass(-24f)
+        val low = sine(50f, 48_000, 1f, 0.5f).also { c.process(it) }
+        val c2 = AudioFx.Chain(48_000, 2)
+        c2.configure(AudioFx.Settings(normalize = false), null)
+        c2.setBass(-24f)
+        val mid = sine(2_000f, 48_000, 1f, 0.5f).also { c2.process(it) }
+        val ref = 0.5 / sqrt(2.0)
+        assertTrue("50 Hz ${db(rmsTail(low) / ref)}", db(rmsTail(low) / ref) < -20)
+        assertEquals(0.0, db(rmsTail(mid) / ref), 0.5)
+        c.setBass(0f)
+        assertTrue(c.idle)
+    }
+
+    @Test
+    fun meterFindsAFadingOrSilentEnding() {
+        val rate = 48_000
+        val m = com.hybris.app.player.LevelMeter(rate, 2)
+        fun feed(amp: Float, secs: Float) {
+            val b = sine(220f, rate, secs, amp)
+            var i = 0
+            while (i < b.size) { // a pezzi da 10 ms, come i buffer veri
+                val n = minOf(960, b.size - i)
+                m.feed(b.copyOfRange(i, i + n), n)
+                i += n
+            }
+        }
+        feed(0.5f, 30f)
+        assertEquals(0L, m.quietMs)
+        feed(0.3f, 2f) // un passaggio più piano (-4 dB): non è il finale
+        assertEquals(0L, m.quietMs)
+        feed(0.04f, 2f) // la coda sfuma (-22 dB)
+        assertTrue("quiet ${m.quietMs}", m.quietMs in 1_000L..2_000L)
+        assertEquals(0L, m.silentMs)
+        feed(0.0005f, 1.5f) // poi tace (-72 dBFS)
+        assertTrue("silent ${m.silentMs}", m.silentMs in 500L..1_200L)
+        feed(0.5f, 0.5f) // e torna il suono: si riparte da zero
+        assertEquals(0L, m.silentMs)
+        assertEquals(0L, m.quietMs)
+    }
+
+    @Test
+    fun leadingSilenceOfTheIncomingTrackIsSkipped() {
+        val p = com.hybris.app.player.AudioFxProcessor()
+        p.setSettings(AudioFx.Settings(normalize = false))
+        val fmt = androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, androidx.media3.common.C.ENCODING_PCM_FLOAT)
+        p.configure(fmt)
+        p.armLeadTrim()
+        p.flush()
+        // 0,5 s di silenzio e poi il suono: esce solo il suono.
+        val silence = FloatArray(48_000) // 0,5 s stereo
+        val tone = sine(440f, 48_000, 0.1f, 0.5f)
+        val all = silence + tone
+        val bb = java.nio.ByteBuffer.allocateDirect(all.size * 4).order(java.nio.ByteOrder.nativeOrder())
+        all.forEach { bb.putFloat(it) }
+        bb.flip()
+        p.queueInput(bb)
+        val out = p.output
+        // Il tono parte da sin(0) = 0: quel primo frame è silenzio anche lui.
+        assertTrue("${out.remaining()}", out.remaining() in (tone.size - 2) * 4..tone.size * 4)
+        // Al flush successivo senza richiesta, il silenzio resta (un brano normale non si tocca).
+        p.flush()
+        val bb2 = java.nio.ByteBuffer.allocateDirect(silence.size * 4).order(java.nio.ByteOrder.nativeOrder())
+        silence.forEach { bb2.putFloat(it) }
+        bb2.flip()
+        p.queueInput(bb2)
+        assertEquals(silence.size * 4, p.output.remaining())
+    }
+
     @Test
     fun loudnessIsRememberedWithoutAFileToo() {
         Loudness.remember("loudTest001", 6.5f)

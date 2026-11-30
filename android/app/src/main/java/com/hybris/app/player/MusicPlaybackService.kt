@@ -164,6 +164,7 @@ class MusicPlaybackService : MediaSessionService() {
         crossfader = Crossfader(
             scope = serviceScope,
             main = { player },
+            mainFx = fx,
             newFader = { id ->
                 val faderFx = AudioFxProcessor().apply {
                     setSettings(fxSettings)
@@ -172,7 +173,7 @@ class MusicPlaybackService : MediaSessionService() {
                 ExoPlayer.Builder(this, RenderersFactory { h, _, l, _, _ -> arrayOf(FxAudioRenderer(this, h, l, faderFx)) })
                     .setMediaSourceFactory(DefaultMediaSourceFactory(app.audioCacheProvider.createSmartDataSourceFactory(gatedForPlayback = false)))
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                    .build()
+                    .build() to faderFx
             },
             fadeMs = { crossfadeMs },
             log = { PlaybackDiagnostics.log(it) }
