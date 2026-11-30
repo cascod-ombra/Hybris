@@ -79,7 +79,8 @@ class CarLibrary(private val app: MusicApp) {
 
     /**
      * Ricerca vocale: brani della libreria il cui titolo o artista contiene tutte le parole
-     * cercate, preferiti prima. Richiesta vuota ("metti un po' di musica") = i preferiti, o i
+     * cercate, preferiti prima. Se in libreria non c'è niente si cerca su YouTube Music, come
+     * dalla ricerca dell'app. Richiesta vuota ("metti un po' di musica") = i preferiti, o i
      * recenti se non ce ne sono.
      */
     suspend fun searchQueue(query: String): Pair<List<MediaItem>, Int>? {
@@ -94,8 +95,13 @@ class CarLibrary(private val app: MusicApp) {
                     .sortedWith(compareByDescending<TrackEntity> { it.isFavorite }.thenByDescending { it.lastPlayedAt })
             }
         }
-        if (found.isEmpty()) return null
-        return found.take(MAX_SEARCH_RESULTS).map { playable(it, quality, "Ricerca vocale") } to 0
+        if (found.isNotEmpty()) return found.take(MAX_SEARCH_RESULTS).map { playable(it, quality, "Ricerca vocale") } to 0
+        if (words.isEmpty()) return null
+        val online = runCatching { app.youTubeMusic.searchSongs(query, MAX_ONLINE_RESULTS) }.getOrDefault(emptyList())
+        if (online.isEmpty()) return null
+        return online.map {
+            playable(it.id, it.title, it.artist, it.durationSec, it.lowResThumbUrl, it.localFilePath, quality, "Ricerca vocale")
+        } to 0
     }
 
     private suspend fun tracks(list: TrackList): List<TrackEntity> = when (list) {
@@ -147,24 +153,36 @@ class CarLibrary(private val app: MusicApp) {
         .build()
 
     /** Come Track.toMediaItem nel ViewModel: file offline se c'è, altrimenti lo streaming. */
-    private fun playable(track: TrackEntity, quality: AudioQuality, source: String): MediaItem {
-        val localFile = track.localFilePath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
-        val uri = localFile?.let { Uri.fromFile(it) } ?: AudioCacheProvider.buildUri(track.id, quality)
+    private fun playable(track: TrackEntity, quality: AudioQuality, source: String): MediaItem =
+        playable(track.id, track.title, track.artist, track.durationSec, track.lowResThumbUrl, track.localFilePath, quality, source)
+
+    private fun playable(
+        id: String,
+        title: String,
+        artist: String,
+        durationSec: Long,
+        thumb: String,
+        localPath: String?,
+        quality: AudioQuality,
+        source: String
+    ): MediaItem {
+        val localFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
+        val uri = localFile?.let { Uri.fromFile(it) } ?: AudioCacheProvider.buildUri(id, quality)
         val extras = Bundle().apply {
             putString(PlaybackStateStore.EXTRA_SOURCE, source)
-            putLong(PlaybackStateStore.EXTRA_DURATION, track.durationSec)
+            putLong(PlaybackStateStore.EXTRA_DURATION, durationSec)
             putString(PlaybackStateStore.EXTRA_MAIN_ARTIST, "")
             putBoolean(PlaybackStateStore.EXTRA_RECOMMENDED, false)
         }
         return MediaItem.Builder()
-            .setMediaId(track.id)
+            .setMediaId(id)
             .setUri(uri)
             .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(
                 MediaMetadata.Builder()
-                    .setTitle(track.title)
-                    .setArtist(track.artist)
-                    .setArtworkUri(track.lowResThumbUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setArtworkUri(thumb.takeIf { it.isNotBlank() }?.let(Uri::parse))
                     .setExtras(extras)
                     .build()
             )
@@ -173,6 +191,7 @@ class CarLibrary(private val app: MusicApp) {
 
     companion object {
         private const val MAX_SEARCH_RESULTS = 100
+        private const val MAX_ONLINE_RESULTS = 20
 
         /** Tutte le parole cercate compaiono nel titolo o nell'artista (senza maiuscole). */
         fun matches(title: String, artist: String, words: List<String>): Boolean {
