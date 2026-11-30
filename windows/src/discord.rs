@@ -46,7 +46,7 @@ impl Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
             artist: t.artists.clone(),
-            cover: if t.id.is_empty() { String::new() } else { t.high_thumb() },
+            cover: cover_for(t),
             start_ms,
             end_ms: (duration_ms > 0).then(|| start_ms + duration_ms as i64),
         }
@@ -60,6 +60,18 @@ impl Presence {
             && self.cover == o.cover
             && (self.start_ms - o.start_ms).abs() <= 2_000
             && self.end_ms.is_some() == o.end_ms.is_some()
+    }
+}
+
+/// Copertina per il riquadro quadrato di Discord: quella di YouTube Music (già quadrata). Per i video
+/// la miniatura hqdefault è 4:3 con bande nere nell'immagine: meglio mqdefault, 16:9 senza bande,
+/// che Discord ritaglia al centro.
+fn cover_for(t: &Track) -> String {
+    let video_frame = t.thumbnail.trim().is_empty() || t.thumbnail.contains("i.ytimg.com/");
+    match (video_frame, is_video_id(&t.id)) {
+        (false, _) => t.high_thumb(),
+        (true, true) => format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", t.id),
+        (true, false) => String::new(),
     }
 }
 
@@ -404,10 +416,22 @@ mod tests {
         assert_eq!(a["state"], "SHIVA e Sfera Ebbasta");
         assert_eq!(a["timestamps"]["start"], 970_000);
         assert_eq!(a["timestamps"]["end"], 1_150_000);
-        assert_eq!(a["assets"]["large_image"], "https://i.ytimg.com/vi/jXKYTBJG2ok/hqdefault.jpg");
+        assert_eq!(a["assets"]["large_image"], "https://i.ytimg.com/vi/jXKYTBJG2ok/mqdefault.jpg");
         assert_eq!(a["assets"]["small_image"], LOGO_URL);
         assert_eq!(a["buttons"][0]["url"], "https://music.youtube.com/watch?v=jXKYTBJG2ok");
         assert!(a["buttons"][0]["label"].as_str().unwrap().chars().count() <= 32);
+    }
+
+    #[test]
+    fn square_music_covers_are_kept_and_video_frames_lose_the_black_bars() {
+        let mut t = track("BKi8sIU-q9Q", "Ringo Starr", "Pinguini Tattici Nucleari");
+        t.thumbnail = "https://yt3.googleusercontent.com/abc=w226-h226-l90-rj".into();
+        assert_eq!(cover_for(&t), t.high_thumb());
+        assert!(cover_for(&t).contains("w544-h544"));
+        t.thumbnail = "https://i.ytimg.com/vi/BKi8sIU-q9Q/hqdefault.jpg?sqp=x".into();
+        assert_eq!(cover_for(&t), "https://i.ytimg.com/vi/BKi8sIU-q9Q/mqdefault.jpg");
+        t.id = "brano-locale".into();
+        assert_eq!(cover_for(&t), "", "senza video: il logo di Hybris");
     }
 
     #[test]
