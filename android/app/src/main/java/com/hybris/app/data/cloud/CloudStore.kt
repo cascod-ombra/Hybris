@@ -38,11 +38,23 @@ data class CloudState(
 
     companion object {
         const val VALIDATE_EVERY_MS = 7L * 24 * 3600 * 1000
+        /** Senza un controllo riuscito da tanto: la licenza è "da ricontrollare" (salvataggio automatico in pausa). */
         const val GRACE_MS = 45L * 24 * 3600 * 1000
+        /** Senza un controllo riuscito da tanto: la licenza è scaduta finché un controllo non riesce. */
+        const val EXPIRE_MS = 90L * 24 * 3600 * 1000
     }
 }
 
-enum class Lic { NONE, ACTIVE, STALE }
+/**
+ * Stato della licenza. EXPIRED: il codice resta salvato e si ricontrolla da solo, ma finché un
+ * controllo non riesce le funzioni a pagamento sono sospese come senza licenza.
+ */
+enum class Lic {
+    NONE, ACTIVE, STALE, EXPIRED;
+
+    /** Funzioni a pagamento disponibili (backup, ripristino, colori riservati). */
+    val usable: Boolean get() = this == ACTIVE || this == STALE
+}
 
 class CloudStore(private val file: File, private val cipher: TokenCipher) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -89,6 +101,7 @@ class CloudStore(private val file: File, private val cipher: TokenCipher) {
 
     fun lic(now: Long): Lic = when {
         state.instanceId.isEmpty() || licenseKey() == null -> Lic.NONE
+        now - state.validatedAt > CloudState.EXPIRE_MS -> Lic.EXPIRED
         now - state.validatedAt > CloudState.GRACE_MS -> Lic.STALE
         else -> Lic.ACTIVE
     }

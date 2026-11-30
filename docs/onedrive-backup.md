@@ -37,12 +37,15 @@ License API, and the backup files go directly from the device to Microsoft Graph
   now", and the normal restore stays available.
 - **Licence:** activation uses up one of the 2 slots. "Disattiva" frees the slot. The
   licence is re-validated every 7 days. After 45 days without a successful check,
-  auto-save pauses until the device is online again. Network and service errors are
+  auto-save pauses until the device is online again. After 90 days without a successful
+  check the licence expires: OneDrive functions and supporter colours are suspended as
+  without a licence, but the code stays saved and the licence comes back by itself at the
+  next successful check ("Ricontrolla ora" checks right away). Network and service errors are
   never reported as "invalid code". Every OneDrive function (save, versions, restore)
   needs the licence.
 - **Supporter colours:** three extra app colours, Corallo, Lavanda and Ghiaccio, are
   shown in Settings › Aspetto with a lock and can be chosen only with an active licence
-  (also "to be re-checked", not with none). Adattivo and the other colours stay free.
+  (also "to be re-checked", not with none or expired). Adattivo and the other colours stay free.
   If the licence goes away, the app shows Adattivo but keeps the saved choice, so the
   colour comes back when the licence is activated again. These colours are for the app
   only, not for the launcher icon.

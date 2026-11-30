@@ -613,7 +613,7 @@ impl App {
                     self.import_backup();
                 }
             }
-            ("cloud-lic", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
+            ("cloud-lic", "button") | ("cloud-recheck", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
             ("update-open", _) => {
                 self.open_dialog(Dialog::Update);
                 self.update_dialog_status();

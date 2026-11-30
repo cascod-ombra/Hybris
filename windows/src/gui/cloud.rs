@@ -11,7 +11,7 @@ use crate::cloud::file::{self, Device, Parts, Prefs};
 use crate::cloud::license::{self, LicErr};
 use crate::cloud::onedrive::OdErr;
 use crate::cloud::ops::{CopyInfo, Fetched};
-use crate::cloud::state::{CloudState, Lic};
+use crate::cloud::state::{CloudState, EXPIRE_MS, Lic};
 use crate::cloud::{self, Http, Ids, ops};
 use crate::extractor::AudioQuality;
 use crate::{diag, theme, timeutil};
@@ -78,9 +78,9 @@ impl CloudView {
         }
     }
 
-    /// Colori riservati sbloccati: licenza attiva (anche da ricontrollare).
+    /// Colori riservati sbloccati: licenza attiva (anche da ricontrollare, non scaduta).
     pub fn unlocked(&self) -> bool {
-        self.st.lic(cloud::now_ms()) != Lic::None
+        self.st.lic(cloud::now_ms()).usable()
     }
 
     /// Generazione della libreria all'avvio: solo le modifiche successive fanno salvare.
@@ -198,18 +198,31 @@ impl App {
                 out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Key("cloud-lic"));
             }
             lic => {
-                let sub = if lic == Lic::Stale {
-                    "Da ricontrollare: collegati a Internet e apri questa pagina. Il salvataggio automatico è in pausa.".to_string()
-                } else {
-                    format!("Attiva su questo PC dal {}", stamp(c.st.activated_at))
+                let (title, sub) = match lic {
+                    Lic::Expired => (
+                        "Scaduta",
+                        "Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. Collegati a Internet e premi Ricontrolla: torna attiva da sola, senza reinserire il codice.".to_string(),
+                    ),
+                    Lic::Stale => (
+                        "Da ricontrollare",
+                        format!(
+                            "Collegati a Internet e premi Ricontrolla. Il salvataggio automatico è in pausa; senza un controllo riuscito entro il {} la licenza scade.",
+                            day_label(timeutil::local_date(c.st.validated_at + EXPIRE_MS))
+                        ),
+                    ),
+                    _ => ("Attiva", format!("Attiva su questo PC dal {}", stamp(c.st.activated_at))),
                 };
-                out.push(B { kind: K::Info, title: "Attiva".into(), subtitle: sub, ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: title.into(), subtitle: sub, ..Default::default() }, Act::None);
+                if lic != Lic::Active {
+                    out.push(B { kind: K::Buttons, cards: vec![button("Ricontrolla ora", Ic::Check, 1)], ..Default::default() }, Act::Key("cloud-recheck"));
+                }
                 out.push(B { kind: K::Buttons, cards: vec![button("Disattiva su questo PC", Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-lic"));
             }
         }
         if c.st.lic(now) == Lic::None {
             return;
         }
+        let usable = c.st.lic(now).usable();
         out.section("OneDrive");
         if !c.st.linked() {
             out.push(B { kind: K::Info, title: "Non collegato".into(), subtitle: "Collega il tuo account Microsoft personale (Outlook, Hotmail, Live).".into(), ..Default::default() }, Act::None);
@@ -217,10 +230,12 @@ impl App {
         } else {
             out.push(B { kind: K::Info, title: "Collegato".into(), subtitle: format!("Dal {} · file {}", stamp(c.st.linked_at), c.st.file_name()), ..Default::default() }, Act::None);
             out.push(B { kind: K::Info, title: "Ultimo backup riuscito".into(), subtitle: stamp(c.st.last_backup_at), ..Default::default() }, Act::None);
-            out.push(
-                B { kind: K::Buttons, cards: vec![button("Salva su OneDrive", Ic::Upload, 1), button("Ripristina da OneDrive", Ic::Download, 1)], ..Default::default() },
-                Act::Key("cloud-drive"),
-            );
+            if usable {
+                out.push(
+                    B { kind: K::Buttons, cards: vec![button("Salva su OneDrive", Ic::Upload, 1), button("Ripristina da OneDrive", Ic::Download, 1)], ..Default::default() },
+                    Act::Key("cloud-drive"),
+                );
+            }
             out.push(B { kind: K::Text, subtitle: "Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.".into(), ..Default::default() }, Act::None);
             out.section("Salvataggio automatico");
             out.push(B { kind: K::Radio, title: "Acceso (dopo ogni modifica e una copia al giorno)".into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
@@ -339,6 +354,7 @@ impl App {
                 }
             }
             ("cloud-lic", _) => self.open_dialog(Dialog::CloudDeactivate),
+            ("cloud-recheck", _) => self.cloud_validate(true),
             ("cloud-link", _) => self.open_dialog(Dialog::CloudLink { waiting: false }),
             ("cloud-drive", 0) => self.cloud_backup(true),
             ("cloud-drive", _) => self.cloud_open_restore(),
@@ -533,22 +549,37 @@ impl App {
 
     /// All'avvio: ricontrollo periodico della licenza (in sottofondo, senza avvisi se va bene).
     pub fn cloud_startup(&mut self) {
-        let now = Self::cloud_now();
-        if !self.cloud.st.validation_due(now) {
-            return;
+        if self.cloud.st.validation_due(Self::cloud_now()) {
+            self.cloud_validate(false);
         }
+    }
+
+    /// Controllo della licenza con Lemon Squeezy. `manual`: "Ricontrolla ora", con l'esito a video.
+    fn cloud_validate(&mut self, manual: bool) {
         let Some(key) = self.cloud.st.license_key() else { return };
         let inst = self.cloud.st.instance_id.clone();
         let ids = self.cloud.ids.clone();
         self.cloud_spawn(
             "Controllo della licenza…",
             move |http| license::validate(http, &ids, &key, &inst),
-            |app, r| match r {
+            move |app, r| match r {
                 Ok(()) => {
+                    let was = app.cloud.unlocked();
                     app.cloud.st.validated_at = Self::cloud_now();
                     app.cloud.save();
+                    if !was {
+                        app.cloud_licence_changed();
+                    }
+                    if manual {
+                        app.toast("Licenza controllata: attiva");
+                    }
                 }
-                Err(e) if e.transient() || e == LicErr::NotConfigured => diag::log(format!("OneDrive: licenza non ricontrollata ({e:?}), riprovo più tardi")),
+                Err(e) if e.transient() || e == LicErr::NotConfigured => {
+                    diag::log(format!("OneDrive: licenza non ricontrollata ({e:?}), riprovo più tardi"));
+                    if manual {
+                        app.toast("Controllo non riuscito: verifica la connessione e riprova");
+                    }
+                }
                 Err(e) => {
                     diag::log(format!("OneDrive: licenza non più valida ({e:?})"));
                     app.cloud.st.clear_license();
@@ -618,7 +649,7 @@ impl App {
     /// sono cambiati, o se oggi la copia del giorno non c'è ancora.
     fn cloud_backup(&mut self, manual: bool) {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
-        if self.cloud.st.lic(Self::cloud_now()) == Lic::None {
+        if !self.cloud.st.lic(Self::cloud_now()).usable() {
             return;
         }
         let snap = self.lib.snapshot(crate::APP_VERSION);
@@ -689,8 +720,8 @@ impl App {
     /// Ripristina le copie indicate (None = l'ultima di tutti i dispositivi), solo le parti scelte.
     fn cloud_restore_paths(&mut self, paths: Option<Vec<String>>, parts: Parts) {
         let Some(refresh) = self.cloud.st.refresh_token() else { return };
-        if self.cloud.st.lic(Self::cloud_now()) == Lic::None {
-            self.toast("Il ripristino da OneDrive richiede la licenza");
+        if !self.cloud.st.lic(Self::cloud_now()).usable() {
+            self.toast("Il ripristino da OneDrive richiede una licenza attiva");
             return;
         }
         let id = self.cloud.ids.ms_client_id.clone();

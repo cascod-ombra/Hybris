@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hybris.app.MusicApp
 import com.hybris.app.data.cloud.CloudCopy
+import com.hybris.app.data.cloud.CloudState
 import com.hybris.app.data.cloud.Lic
 import com.hybris.app.data.cloud.Part
 import com.hybris.app.ui.components.Button
@@ -76,6 +77,7 @@ private const val LINK_BODY =
         "L'accesso si fa nel browser, sul sito di Microsoft: Hybris non vede la tua password."
 
 private fun stamp(ms: Long): String = if (ms <= 0) "mai" else SimpleDateFormat("dd/MM/yyyy 'alle' HH:mm", Locale.ITALY).format(Date(ms))
+private fun day(ms: Long): String = SimpleDateFormat("d MMMM yyyy", Locale.ITALY).format(Date(ms))
 
 /** Impostazioni › Backup OneDrive (come la pagina Cloud di Windows). */
 @OptIn(ExperimentalLayoutApi::class)
@@ -133,12 +135,29 @@ internal fun CloudSettingsSection() {
         Footer(ui)
         return
     }
-    Info(
-        "Attiva",
-        if (ui.lic == Lic.STALE) "Da ricontrollare: collegati a Internet e riapri l'app. Il salvataggio automatico è in pausa."
-        else "Attiva su questo telefono dal ${stamp(ui.state.activatedAt)}"
-    )
-    OutlinedButton(onClick = { dialog = "deactivate" }, enabled = !busy) { Text("Disattiva su questo telefono", color = Color.White) }
+    val expiresAt = ui.state.validatedAt + CloudState.EXPIRE_MS
+    when (ui.lic) {
+        Lic.EXPIRED -> Info(
+            "Scaduta",
+            "Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. " +
+                "Collegati a Internet e tocca Ricontrolla: torna attiva da sola, senza reinserire il codice."
+        )
+        Lic.STALE -> Info(
+            "Da ricontrollare",
+            "Collegati a Internet e tocca Ricontrolla. Il salvataggio automatico è in pausa; senza un controllo riuscito entro il ${day(expiresAt)} la licenza scade."
+        )
+        else -> Info("Attiva", "Attiva su questo telefono dal ${stamp(ui.state.activatedAt)}")
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ui.lic != Lic.ACTIVE) {
+            Button(
+                onClick = { cloud.recheck() }, enabled = !busy,
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+            ) { Text("Ricontrolla ora") }
+        }
+        OutlinedButton(onClick = { dialog = "deactivate" }, enabled = !busy) { Text("Disattiva su questo telefono", color = Color.White) }
+    }
+    val usable = ui.lic.usable
 
     Section("OneDrive")
     if (!ui.linked) {
@@ -148,8 +167,8 @@ internal fun CloudSettingsSection() {
         Info("Collegato", "Dal ${stamp(ui.state.linkedAt)} · file ${ui.state.fileName}")
         Info("Ultimo backup riuscito", stamp(ui.state.lastBackupAt))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CloudButton("Salva su OneDrive", Icons.Outlined.CloudUpload, enabled = !busy) { cloud.backupNow() }
-            CloudButton("Ripristina da OneDrive", Icons.Outlined.CloudDownload, enabled = !busy) { dialog = "restore" }
+            CloudButton("Salva su OneDrive", Icons.Outlined.CloudUpload, enabled = !busy && usable) { cloud.backupNow() }
+            CloudButton("Ripristina da OneDrive", Icons.Outlined.CloudDownload, enabled = !busy && usable) { dialog = "restore" }
         }
         Spacer(Modifier.height(6.dp))
         Text(

@@ -155,6 +155,45 @@ class CloudBackupTest {
         assertEquals(LicResult.Ok(Unit), License.deactivate(Mock().on("/deactivate", 404, """{"deactivated": false, "error": "license_key instance not found."}"""), ids, "K", "inst-1"))
     }
 
+    @Test fun licenceStatesFollowTheLastSuccessfulCheck() {
+        val store = CloudStore(File(tmp(), "state.json"), FakeCipher)
+        val day = 24L * 3600 * 1000
+        store.update { it.copy(licenseEnc = store.seal("KEY"), instanceId = "inst-1", validatedAt = 0) }
+        assertEquals(Lic.ACTIVE, store.lic(45 * day))
+        assertEquals(Lic.STALE, store.lic(45 * day + 1))
+        assertEquals(Lic.STALE, store.lic(90 * day))
+        assertEquals(Lic.EXPIRED, store.lic(90 * day + 1))
+        assertEquals(Lic.EXPIRED, store.lic(5000 * day))
+        assertTrue(Lic.ACTIVE.usable && Lic.STALE.usable)
+        assertFalse(Lic.EXPIRED.usable || Lic.NONE.usable)
+        assertEquals("scaduta ma il codice resta", "KEY", store.licenseKey())
+    }
+
+    @Test fun expiredLicenceBlocksOneDriveUntilARecheckSucceeds() = runTest(StandardTestDispatcher()) {
+        val http = Mock().offline("/validate").on("/token", 200, tokenOk("AT", "RT1"))
+        val licensed = mutableListOf<Boolean>()
+        val (m, store) = manager(tmp(), http, { library() }, mutableListOf(), licensed = licensed)
+        val now = testScheduler.currentTime + 1_000_000_000L
+        store.update { it.copy(licenseEnc = store.seal("KEY"), instanceId = "inst-1", validatedAt = now - 91L * 24 * 3600 * 1000, refreshEnc = store.seal("RT1"), linkedAt = 1) }
+        m.backupNow()
+        settle()
+        assertTrue("niente salvataggio con la licenza scaduta", http.calls.none { it.first.contains("/content") })
+        assertNull(m.listCopies())
+        // Ricontrollo senza rete: resta scaduta, il codice resta.
+        m.recheck()
+        settle()
+        assertEquals(Lic.EXPIRED, m.ui.value.lic)
+        assertEquals(false, licensed.lastOrNull())
+        assertEquals("KEY", store.licenseKey())
+        // Ricontrollo riuscito: torna attiva senza reinserire il codice.
+        http.rules.clear()
+        http.on("/validate", 200, lsOk("validate"))
+        m.recheck()
+        settle()
+        assertEquals(Lic.ACTIVE, m.ui.value.lic)
+        assertEquals(true, licensed.lastOrNull())
+    }
+
     // ------------------------------------------------------------ Microsoft
 
     @Test fun pkceMatchesRfc7636() {
@@ -748,13 +787,17 @@ class CloudBackupTest {
         val dir = tmp()
         val s0 = CloudStore(File(dir, "state.json"), FakeCipher)
         s0.update { it.copy(licenseEnc = s0.seal("KEY"), instanceId = "inst-1", validatedAt = 1) }
-        val again = mutableListOf<Boolean>()
-        CloudManager(
-            scope = backgroundScope, ids = ids, store = CloudStore(File(dir, "state.json"), FakeCipher), http = Mock(),
-            snapshot = { library() }, decode = BackupRepository::decodeBytes, importSnapshot = { BackupImport.plan(library(), it) },
-            changes = MutableSharedFlow(), deviceName = "x", log = {}, now = { 1L + 100L * 24 * 3600 * 1000 }, onLicensed = { again += it }
-        )
-        assertEquals("anche da ricontrollare", listOf(true), again)
+        fun startAfter(days: Long): List<Boolean> {
+            val seen = mutableListOf<Boolean>()
+            CloudManager(
+                scope = backgroundScope, ids = ids, store = CloudStore(File(dir, "state.json"), FakeCipher), http = Mock(),
+                snapshot = { library() }, decode = BackupRepository::decodeBytes, importSnapshot = { BackupImport.plan(library(), it) },
+                changes = MutableSharedFlow(), deviceName = "x", log = {}, now = { 1L + days * 24 * 3600 * 1000 }, onLicensed = { seen += it }
+            )
+            return seen
+        }
+        assertEquals("anche da ricontrollare", listOf(true), startAfter(60))
+        assertEquals("scaduta: colori riservati spenti", listOf(false), startAfter(100))
     }
 
     // ------------------------------------------------------------ copia del giorno scritta da Windows

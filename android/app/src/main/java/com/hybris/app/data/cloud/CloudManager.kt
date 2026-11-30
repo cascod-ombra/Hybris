@@ -112,7 +112,7 @@ class CloudManager(
     private fun refresh(busy: String? = _ui.value.busy, codeError: String? = _ui.value.codeError) {
         val u = snapshotUi(busy, codeError)
         _ui.value = u
-        val l = u.lic != Lic.NONE
+        val l = u.lic.usable
         if (l != licensed) {
             licensed = l
             onLicensed(l)
@@ -210,13 +210,22 @@ class CloudManager(
         }
     }
 
-    private suspend fun validate() {
+    /** "Ricontrolla ora" (licenza da ricontrollare o scaduta): lo stesso controllo dell'avvio. */
+    fun recheck() = scope.launch {
+        op("Controllo della licenza…") { validate(manual = true) }
+    }
+
+    private suspend fun validate(manual: Boolean = false) {
         val key = store.licenseKey() ?: return
         val inst = store.state.instanceId
         when (val r = License.validate(http, ids, key, inst)) {
-            is LicResult.Ok -> store.update { it.copy(validatedAt = now()) }
+            is LicResult.Ok -> {
+                store.update { it.copy(validatedAt = now()) }
+                if (manual) notify("Licenza controllata: attiva")
+            }
             is LicResult.Err -> if (r.error.transient || r.error == LicError.NotConfigured) {
                 log("OneDrive: licenza non ricontrollata (${r.error}), riprovo più tardi")
+                if (manual) notify("Controllo non riuscito: verifica la connessione e riprova")
             } else {
                 log("OneDrive: licenza non più valida (${r.error})")
                 store.update {
@@ -341,7 +350,7 @@ class CloudManager(
 
     private suspend fun backup(manual: Boolean) {
         val refreshToken = store.refreshToken() ?: return
-        if (store.lic(now()) == Lic.NONE) return
+        if (!store.lic(now()).usable) return
         op("Salvataggio su OneDrive…") {
             val reduced = CloudFile.reduce(snapshot())
             val hash = CloudFile.contentHash(reduced)
@@ -411,7 +420,7 @@ class CloudManager(
      */
     suspend fun listCopies(): List<CloudCopy>? {
         val refreshToken = store.refreshToken() ?: return null
-        if (store.lic(now()) == Lic.NONE) return null
+        if (!store.lic(now()).usable) return null
         return op("Lettura delle copie su OneDrive…") {
             var session: OneDrive.Session? = null
             try {
@@ -455,8 +464,8 @@ class CloudManager(
      */
     fun restore(copy: CloudCopy? = null, parts: Set<Part> = Part.entries.toSet()) = scope.launch {
         val refreshToken = store.refreshToken() ?: return@launch
-        if (store.lic(now()) == Lic.NONE) {
-            notify("Il ripristino da OneDrive richiede la licenza")
+        if (!store.lic(now()).usable) {
+            notify("Il ripristino da OneDrive richiede una licenza attiva")
             return@launch
         }
         if (parts.isEmpty()) return@launch

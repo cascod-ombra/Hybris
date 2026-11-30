@@ -481,6 +481,18 @@ fn state_is_encrypted_and_survives_reload() {
     assert_eq!(t.refresh_token().as_deref(), Some("REFRESH-TOKEN-1"));
     assert_eq!(t.lic(now_ms()), Lic::Active);
     assert_eq!(t.lic(now_ms() + state::GRACE_MS + 1000), Lic::Stale);
+    // Limiti esatti, contati dall'ultimo controllo riuscito: attiva fino a 45 giorni, da
+    // ricontrollare fino a 90, poi scaduta; il codice resta e il controllo continua.
+    let v = t.validated_at;
+    assert_eq!(t.lic(v + state::GRACE_MS), Lic::Active);
+    assert_eq!(t.lic(v + state::GRACE_MS + 1), Lic::Stale);
+    assert_eq!(t.lic(v + state::EXPIRE_MS), Lic::Stale);
+    assert_eq!(t.lic(v + state::EXPIRE_MS + 1), Lic::Expired);
+    assert_eq!(t.lic(v + 5000 * 86_400_000), Lic::Expired);
+    assert!(Lic::Active.usable() && Lic::Stale.usable());
+    assert!(!Lic::Expired.usable() && !Lic::None.usable());
+    assert_eq!(t.license_key().as_deref(), Some("SECRET-KEY-1"), "scaduta ma il codice resta");
+    assert!(t.validation_due(v + state::EXPIRE_MS + 1), "scaduta: si ricontrolla ancora");
     assert!(t.validation_due(now_ms() + state::VALIDATE_EVERY_MS + 1000));
     let _ = std::fs::remove_dir_all(&dir);
 }
