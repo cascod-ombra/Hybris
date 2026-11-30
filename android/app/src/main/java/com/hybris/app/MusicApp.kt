@@ -222,10 +222,18 @@ class MusicApp : Application(), ImageLoaderFactory {
                 )
             },
             applySettings = { theme, quality ->
-                com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme)?.let { c ->
-                    kotlinx.coroutines.withContext(Dispatchers.Main) { com.hybris.app.ui.theme.Appearance.setAppTheme(this@MusicApp, c) }
-                }
-                com.hybris.app.model.AudioQuality.entries.firstOrNull { it.name == quality }?.let { prefsRepository.setAudioQuality(it) }
+                // true solo se qualcosa cambia davvero: altrimenti il ripristino non dice "impostazioni".
+                var changed = false
+                com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme)
+                    ?.takeIf { it != com.hybris.app.ui.theme.HybrisThemeState.choice }
+                    ?.let { c ->
+                        kotlinx.coroutines.withContext(Dispatchers.Main) { com.hybris.app.ui.theme.Appearance.setAppTheme(this@MusicApp, c) }
+                        changed = true
+                    }
+                com.hybris.app.model.AudioQuality.entries.firstOrNull { it.name == quality }
+                    ?.takeIf { it != prefsRepository.getCurrentQuality() }
+                    ?.let { prefsRepository.setAudioQuality(it); changed = true }
+                changed
             },
             onLicensed = { on ->
                 // Colori riservati: sbloccati con la licenza (anche da ricontrollare). Stato Compose: dal thread principale.

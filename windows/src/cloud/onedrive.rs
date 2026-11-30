@@ -251,7 +251,7 @@ struct Children {
 }
 
 /// Pagine di un elenco seguite al massimo (200 file l'una).
-const MAX_PAGES: usize = 20;
+const MAX_PAGES: usize = 100;
 
 /// Errore di Graph: 401 = token da rinnovare (lo gestisce `Session`).
 fn graph_err(status: u16, body: &[u8]) -> OdErr {

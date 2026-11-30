@@ -64,15 +64,20 @@ object CloudFile {
 
     /**
      * Copie del giorno da cancellare: solo quelle di questo dispositivo ([platform], [id12]) con una
-     * data prima di oggi − ([keepDays] − 1). Date future (orologio sbagliato), nomi che non si
+     * data prima di oggi − ([keepDays] − 1) che non sono tra le [keepDays] più recenti. Date future (orologio sbagliato), nomi che non si
      * leggono e copie di altri dispositivi non si toccano mai.
      */
     fun toPrune(names: List<String>, platform: String, id12: String, today: LocalDate, keepDays: Int = KEEP_DAYS): List<String> {
+        // Si tengono sempre le [keepDays] copie più recenti: se l'orologio va avanti di mesi, la copia
+        // con la data sbagliata non fa sparire quelle vere.
         val oldestKept = today.minusDays((keepDays - 1).toLong())
-        return names.filter { n ->
-            val v = parseVersionName(n) ?: return@filter false
-            v.platform == platform && v.id == id12.lowercase() && LocalDate.parse(v.day).isBefore(oldestKept)
-        }
+        val id = id12.lowercase()
+        return names
+            .mapNotNull { n -> parseVersionName(n)?.takeIf { it.platform == platform && it.id == id }?.let { LocalDate.parse(it.day) to n } }
+            .sortedWith(compareByDescending<Pair<LocalDate, String>> { it.first }.thenBy { it.second })
+            .drop(keepDays)
+            .filter { it.first.isBefore(oldestKept) }
+            .map { it.second }
     }
 
     fun isBackupName(name: String) = name.startsWith(PREFIX) && name.endsWith(".json") && OneDrive.safeName(name)

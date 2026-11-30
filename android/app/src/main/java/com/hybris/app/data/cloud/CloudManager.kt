@@ -73,7 +73,7 @@ class CloudManager(
     /** Impostazioni da mettere nel file (tema, qualità audio). */
     private val settings: suspend () -> CloudFile.Settings? = { null },
     /** Applica tema e qualità audio ripristinati; i valori sconosciuti si ignorano. */
-    private val applySettings: suspend (theme: String?, audioQuality: String?) -> Unit = { _, _ -> },
+    private val applySettings: suspend (theme: String?, audioQuality: String?) -> Boolean = { _, _ -> false },
     /** Licenza cambiata (e all'avvio): true = c'è, attiva o da ricontrollare. */
     private val onLicensed: (Boolean) -> Unit = {},
     /** Fuso del giorno locale delle copie. */
@@ -497,8 +497,7 @@ class CloudManager(
                         if (st != null) {
                             settingsDone = true
                             try {
-                                applySettings(st.theme, st.audioQuality)
-                                added += "impostazioni"
+                                if (applySettings(st.theme, st.audioQuality)) added += "impostazioni"
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {

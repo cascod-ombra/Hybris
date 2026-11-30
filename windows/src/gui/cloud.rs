@@ -758,7 +758,7 @@ impl App {
     /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
     fn cloud_apply_prefs(&mut self, p: &Prefs) -> bool {
         let mut changed = false;
-        if theme::THEMES.iter().any(|t| t.0 == p.theme) && p.theme != self.settings.theme {
+        if theme::app_choices().into_iter().any(|i| theme::THEMES[i].0 == p.theme) && p.theme != self.settings.theme {
             self.settings.theme = p.theme.clone();
             changed = true;
             self.apply_theme_now();

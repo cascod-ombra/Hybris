@@ -242,7 +242,7 @@ class CloudBackupTest {
             importSnapshot = { s -> imported += s; BackupImport.plan(local(), s) },
             changes = changes, deviceName = "Telefono di prova", log = {}, now = { testScheduler.currentTime + 1_000_000_000L },
             settings = { settings },
-            applySettings = { t, q -> applied += t to q },
+            applySettings = { t, q -> applied += t to q; true },
             onLicensed = { licensed += it },
             zone = ZoneOffset.UTC
         )
@@ -383,26 +383,28 @@ class CloudBackupTest {
         val me = "0123456789ab"
         fun v(day: String, platform: String = "android", id: String = me) = "hybris-$platform-$id-$day.json"
         val today = java.time.LocalDate.parse("2026-11-30")
-        val names = listOf(
-            v("2026-11-30"), // oggi
-            v("2026-11-01"), // 29 giorni fa: resta
-            v("2026-10-31"), // 30 giorni fa: via
-            v("2026-10-30"), // 31 giorni fa: via
-            v("2025-01-01"), // molto vecchia: via
+        fun back(n: Long, from: java.time.LocalDate = today) = v(from.minusDays(n).toString())
+        // 40 copie di fila: restano le 30 più recenti (la futura conta tra queste) più quella di 29 giorni fa, ancora nei 30 giorni: via le 10 più vecchie.
+        val names = (0L until 40L).map { back(it) } + listOf(
             v("2027-03-01"), // nel futuro (orologio sbagliato): resta
             v("2020-01-01", id = "ffffffffffff"), // altro telefono
             v("2020-01-01", platform = "windows"), // stesso id ma altra piattaforma
             "hybris-android-$me-2020-13-01.json", "hybris-android-$me.json", "hybris-android-$me-2020-01-01.txt", "note.json"
         )
-        assertEquals(listOf(v("2026-10-31"), v("2026-10-30"), v("2025-01-01")), CloudFile.toPrune(names, "android", me, today))
+        val gone = CloudFile.toPrune(names, "android", me, today)
+        assertEquals((30L until 40L).map { back(it) }.sorted(), gone.sorted())
+        assertTrue("seconda pulizia: niente altro", CloudFile.toPrune(names - gone.toSet(), "android", me, today).isEmpty())
+        // Pochi file vecchi restano: si tengono sempre le 30 copie più recenti.
+        assertTrue(CloudFile.toPrune(listOf(v("2000-01-01"), back(0)), "android", me, today).isEmpty())
+        // Orologio avanti di mesi: la copia "del futuro" non fa sparire le 29 vere più recenti.
+        val ahead = java.time.LocalDate.parse("2027-06-01")
+        val real = (0L until 35L).map { back(it) } + v(ahead.toString())
+        assertEquals((29L until 35L).map { back(it) }.sorted(), CloudFile.toPrune(real, "android", me, ahead).sorted())
         // Confine di anno e di mese (anno bisestile).
         val jan = java.time.LocalDate.parse("2027-01-15")
-        assertEquals(listOf(v("2026-12-16")), CloudFile.toPrune(listOf(v("2026-12-16"), v("2026-12-17"), v("2027-01-15")), "android", me, jan))
+        assertEquals(listOf(v("2026-12-16")), CloudFile.toPrune((0L until 31L).map { back(it, jan) }, "android", me, jan))
         val mar = java.time.LocalDate.parse("2028-03-01")
-        assertEquals(listOf(v("2028-01-31")), CloudFile.toPrune(listOf(v("2028-01-31"), v("2028-02-01"), v("2028-02-29")), "android", me, mar))
-        // Al massimo 30 copie: 40 giorni di fila → ne restano 30.
-        val forty = (0L until 40L).map { v(today.minusDays(it).toString()) }
-        assertEquals(30, forty.size - CloudFile.toPrune(forty, "android", me, today).size)
+        assertEquals(listOf(v("2028-01-31")), CloudFile.toPrune((0L until 31L).map { back(it, mar) }, "android", me, mar))
         assertTrue(CloudFile.toPrune(emptyList(), "android", me, today).isEmpty())
     }
 
@@ -495,7 +497,8 @@ class CloudBackupTest {
         val todayName = v(today)
         val old1 = v(today.minusDays(30))
         val old2 = v(today.minusDays(45))
-        val kept = v(today.minusDays(29))
+        // Le 29 copie prima di oggi restano: con quella di oggi sono le 30 più recenti.
+        val keptJson = (1L..29L).joinToString(",") { """{"name":"${v(today.minusDays(it))}"}""" }
         val other = v(today.minusDays(100), id = "ffffffffffff")
         val pc = v(today.minusDays(100), platform = "windows")
         http.on("/token", 200, tokenOk("AT", "RT1"))
@@ -503,7 +506,7 @@ class CloudBackupTest {
             .on("/approot:/versions/$todayName:/content", 404, """{"error":{"code":"itemNotFound"}}""")
             .on("/approot/children", 201, """{"name":"versions","folder":{}}""")
             .on("/approot:/versions/$todayName:/content", 201, "{}")
-            .on("/approot:/versions:/children", 200, """{"value":[{"name":"$old1"},{"name":"$kept"},{"name":"$other"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/next-2"}""")
+            .on("/approot:/versions:/children", 200, """{"value":[{"name":"$old1"},$keptJson,{"name":"$other"}],"@odata.nextLink":"https://graph.microsoft.com/v1.0/next-2"}""")
             .on("/next-2", 200, """{"value":[{"name":"$old2"},{"name":"$pc"},{"name":"$todayName"},{"name":"leggimi.txt"}]}""")
             .on("/versions/$old1:", 204, "")
             .on("/versions/$old2:", 404, """{"error":{"code":"itemNotFound"}}""")

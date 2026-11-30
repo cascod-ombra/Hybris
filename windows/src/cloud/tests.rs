@@ -579,31 +579,44 @@ fn version_names_round_trip_and_reject_odd_names() {
 #[test]
 fn rotation_keeps_thirty_days_of_this_device_only() {
     let today = d(2026, 11, 30);
-    let all = names(&[
-        "hybris-windows-aa-2026-11-30.json", // oggi
-        "hybris-windows-aa-2026-11-01.json", // 29 giorni fa: ultimo tenuto
-        "hybris-windows-aa-2026-10-31.json", // 30 giorni fa: via
-        "hybris-windows-aa-2026-01-01.json", // molto vecchio: via
+    let day = |n: i64| format!("hybris-windows-aa-{}.json", Date::from_days(today.days() - n).iso());
+    // 40 copie di fila fino a oggi, più file che non vanno mai toccati.
+    let mut all: Vec<String> = (0..40).map(day).collect();
+    all.extend(names(&[
         "hybris-windows-aa-2026-12-25.json", // nel futuro (orologio): resta
         "hybris-windows-bb-2020-01-01.json", // altro PC: resta
         "hybris-android-aa-2020-01-01.json", // telefono con lo stesso id corto: resta
         "hybris-windows-aa.json",            // ultima copia: resta
         "hybris-windows-aa-2026-02-31.json", // data impossibile: resta
         "foto.jpg",
-    ]);
+    ]));
     let mut gone = file::to_prune(&all, "windows", "aa", today);
     gone.sort();
-    assert_eq!(gone, names(&["hybris-windows-aa-2026-01-01.json", "hybris-windows-aa-2026-10-31.json"]));
-    // Al cambio d'anno e di mese i giorni si contano bene.
-    let jan = names(&["hybris-windows-aa-2025-12-03.json", "hybris-windows-aa-2025-12-02.json"]);
-    assert_eq!(file::to_prune(&jan, "windows", "aa", d(2026, 1, 1)), names(&["hybris-windows-aa-2025-12-02.json"]));
-    let mar = names(&["hybris-windows-aa-2024-01-31.json", "hybris-windows-aa-2024-02-01.json"]);
-    assert_eq!(file::to_prune(&mar, "windows", "aa", d(2024, 3, 1)), names(&["hybris-windows-aa-2024-01-31.json"]), "29 febbraio contato");
-    // L'id completo del dispositivo vale come quello corto del nome.
-    assert_eq!(file::to_prune(&names(&["hybris-windows-3900d6859f54-2000-01-01.json"]), "windows", "3900D6859F54FFFFFFFF", today).len(), 1);
+    // Restano le 30 più recenti (la futura conta tra queste) e quella di 29 giorni fa, ancora nei 30 giorni: via le 10 più vecchie.
+    let mut expected: Vec<String> = (30..40).map(day).collect();
+    expected.sort();
+    assert_eq!(gone, expected);
     // Rifare la pulizia sullo stesso elenco già pulito non cancella altro.
     let left: Vec<String> = all.iter().filter(|n| !gone.contains(n)).cloned().collect();
     assert!(file::to_prune(&left, "windows", "aa", today).is_empty());
+    // Pochi file vecchi non si cancellano: si tengono sempre le 30 copie più recenti.
+    assert!(file::to_prune(&names(&["hybris-windows-aa-2000-01-01.json", "hybris-windows-aa-2026-11-30.json"]), "windows", "aa", today).is_empty());
+    // Orologio avanti di mesi: la copia "del futuro" non fa sparire le 29 vere più recenti.
+    let mut real: Vec<String> = (0..35).map(day).collect();
+    real.push("hybris-windows-aa-2027-06-01.json".into());
+    let mut gone = file::to_prune(&real, "windows", "aa", d(2027, 6, 1));
+    gone.sort();
+    let mut expected: Vec<String> = (29..35).map(day).collect();
+    expected.sort();
+    assert_eq!(gone, expected);
+    // Al cambio d'anno e di mese (29 febbraio) i giorni si contano bene.
+    let jan: Vec<String> = (0..31).map(|n| format!("hybris-windows-aa-{}.json", Date::from_days(d(2026, 1, 1).days() - n).iso())).collect();
+    assert_eq!(file::to_prune(&jan, "windows", "aa", d(2026, 1, 1)), names(&["hybris-windows-aa-2025-12-02.json"]));
+    let mar: Vec<String> = (0..31).map(|n| format!("hybris-windows-aa-{}.json", Date::from_days(d(2024, 3, 1).days() - n).iso())).collect();
+    assert_eq!(file::to_prune(&mar, "windows", "aa", d(2024, 3, 1)), names(&["hybris-windows-aa-2024-01-31.json"]), "29 febbraio contato");
+    // L'id completo del dispositivo vale come quello corto del nome.
+    let long: Vec<String> = (0..31).map(|n| format!("hybris-windows-3900d6859f54-{}.json", Date::from_days(today.days() - n).iso())).collect();
+    assert_eq!(file::to_prune(&long, "windows", "3900D6859F54FFFFFFFF", today).len(), 1);
 }
 
 #[test]
@@ -627,6 +640,11 @@ fn listing(v: &[&str], next: Option<&str>) -> String {
 
 #[test]
 fn first_save_of_the_day_prunes_old_copies_following_pages() {
+    // Oggi e i 29 giorni prima restano (le 30 copie più recenti); le due più vecchie vanno via.
+    let mut first: Vec<String> = (1..=29).map(|n| format!("hybris-windows-aa-2026-11-{n:02}.json")).collect();
+    first.insert(0, "hybris-windows-aa-2026-11-30.json".into());
+    first.push("hybris-windows-aa-2026-10-01.json".into());
+    let first: Vec<&str> = first.iter().map(String::as_str).collect();
     let m = Mock::default()
         .on("/token", 200, &token_ok("AT", "RT"))
         .on("approot:/hybris-windows-aa.json:/content", 200, "{}")
@@ -634,7 +652,7 @@ fn first_save_of_the_day_prunes_old_copies_following_pages() {
         .on(
             "approot:/versions:/children",
             200,
-            &listing(&["hybris-windows-aa-2026-11-30.json", "hybris-windows-aa-2026-10-01.json"], Some("https://graph.microsoft.com/v1.0/pagina2")),
+            &listing(&first, Some("https://graph.microsoft.com/v1.0/pagina2")),
         )
         .on("pagina2", 200, &listing(&["hybris-windows-aa-2026-09-01.json", "hybris-android-cc-2026-01-01.json"], None))
         .on("approot:/versions/hybris-windows-aa-2026-10-01.json:", 204, "")
@@ -687,11 +705,16 @@ fn missing_versions_folder_is_created_once() {
 
 #[test]
 fn failed_cleanup_does_not_fail_the_save() {
+    // 30 copie recenti più due vecchie da cancellare: la rete cade alla prima cancellazione.
+    let mut list: Vec<String> = (1..=30).map(|n| format!("hybris-windows-aa-2026-11-{n:02}.json")).collect();
+    list.extend(names(&["hybris-windows-aa-2026-01-01.json", "hybris-windows-aa-2026-01-02.json"]));
+    let list: Vec<&str> = list.iter().map(String::as_str).collect();
     let m = Mock::default()
         .on("/token", 200, &token_ok("AT", "RT"))
         .on("approot:/hybris-windows-aa.json:/content", 200, "{}")
         .on("versions/hybris-windows-aa-2026-11-30.json:/content", 201, "{}")
-        .on("approot:/versions:/children", 200, &listing(&["hybris-windows-aa-2026-01-01.json", "hybris-windows-aa-2026-01-02.json"], None))
+        .on("approot:/versions:/children", 200, &listing(&list, None))
+        .offline("approot:/versions/hybris-windows-aa-2026-01-02.json:")
         .offline("approot:/versions/hybris-windows-aa-2026-01-01.json:");
     let up = ops::upload(&m, "c", "RT", &tgt(true), &BackupSnapshot::default(), &Device::default(), &Prefs::default()).result.unwrap();
     assert!(up.prune_error.is_some());

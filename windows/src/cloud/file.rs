@@ -121,12 +121,19 @@ pub fn parse_version(name: &str) -> Option<VersionName> {
 }
 
 /// Copie giornaliere di questo dispositivo da cancellare: quelle con la data prima di
-/// oggi − 29 giorni. Le date future (orologio sbagliato), i nomi non riconosciuti e i file degli
-/// altri dispositivi restano.
+/// oggi − 29 giorni che non sono tra le [KEEP_DAYS] più recenti del dispositivo. Il secondo
+/// controllo protegge la cronologia se l'orologio va avanti di mesi: la copia con la data sbagliata
+/// non fa sparire quelle vere. Le date future, i nomi non riconosciuti e i file degli altri
+/// dispositivi restano.
 pub fn to_prune(names: &[String], platform: &str, device_id: &str, today: Date) -> Vec<String> {
     let id = short_id(device_id);
     let first_kept = today.days() - (KEEP_DAYS - 1);
-    names.iter().filter(|n| parse_version(n).is_some_and(|v| v.platform == platform && v.id == id && v.day.days() < first_kept)).cloned().collect()
+    let mut mine: Vec<(i64, &String)> = names
+        .iter()
+        .filter_map(|n| parse_version(n).filter(|v| v.platform == platform && v.id == id).map(|v| (v.day.days(), n)))
+        .collect();
+    mine.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    mine.into_iter().skip(KEEP_DAYS as usize).filter(|(day, _)| *day < first_kept).map(|(_, n)| n.clone()).collect()
 }
 
 /// Playlist, preferiti (con i brani che servono) e gli ultimi [PLAYS_MAX] ascolti, dal più vecchio.
