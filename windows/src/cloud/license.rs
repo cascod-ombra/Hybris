@@ -39,7 +39,7 @@ impl LicErr {
             LicErr::Service(_) => "Il servizio delle licenze non risponde come dovrebbe. Riprova tra qualche minuto.".into(),
             LicErr::Invalid(_) => "Codice non valido: controlla di averlo copiato tutto, senza spazi.".into(),
             LicErr::WrongProduct => "Questo codice non è del backup OneDrive di Hybris.".into(),
-            LicErr::Limit => "Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup OneDrive) e riprova.".into(),
+            LicErr::Limit => "Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup › Backup OneDrive) e riprova.".into(),
             LicErr::NotConfigured => "Questa versione di Hybris non ha il backup OneDrive (manca la configurazione della build).".into(),
         }
     }

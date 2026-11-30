@@ -66,6 +66,15 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/** I passi, per chi non l'ha mai usato; la versione personale non ha codice da attivare. */
+internal fun cloudHow(owner: Boolean): String = listOfNotNull(
+    if (owner) null else "Attiva Hybris Pro con il codice di licenza.",
+    "Collega il tuo OneDrive: l'accesso si fa sul sito di Microsoft, Hybris non vede la password.",
+    "Da lì il backup va da solo dopo ogni modifica.",
+    if (owner) "Su un telefono nuovo o sul PC colleghi lo stesso OneDrive e tocchi Ripristina."
+    else "Su un telefono nuovo o sul PC attivi lo stesso codice, colleghi lo stesso OneDrive e tocchi Ripristina.",
+).mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n")
+
 internal const val CLOUD_WHAT =
     "Salva sul tuo OneDrive personale le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti e le impostazioni principali (colore e qualità audio). Niente audio né testi. " +
         "Un file per dispositivo nella cartella App › Hybris, più una copia al giorno tenuta per 30 giorni: va direttamente da questo telefono a Microsoft, senza server di Hybris in mezzo."
@@ -79,10 +88,10 @@ private const val LINK_BODY =
 private fun stamp(ms: Long): String = if (ms <= 0) "mai" else SimpleDateFormat("dd/MM/yyyy 'alle' HH:mm", Locale.ITALY).format(Date(ms))
 private fun day(ms: Long): String = SimpleDateFormat("d MMMM yyyy", Locale.ITALY).format(Date(ms))
 
-/** Impostazioni › Backup OneDrive (come la pagina Cloud di Windows). */
+/** Impostazioni › Backup › Backup OneDrive (come la pagina Cloud di Windows). [onPro] apre Hybris Pro. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun CloudSettingsSection() {
+internal fun CloudSettingsSection(onPro: () -> Unit = {}) {
     val context = LocalContext.current
     val cloud = (context.applicationContext as MusicApp).cloud
     val ui by cloud.ui.collectAsStateWithLifecycle()
@@ -97,12 +106,17 @@ internal fun CloudSettingsSection() {
     Spacer(Modifier.height(4.dp))
     Text(CLOUD_WHAT, color = TextSecondary, fontSize = 13.sp)
     Spacer(Modifier.height(14.dp))
-    if (ui.owner) {
-        Info("Pro", "Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app.")
-        Spacer(Modifier.height(8.dp))
+    val (proState, proDetail) = proStatus(ui)
+    Info("Hybris Pro: $proState", proDetail)
+    TextButton(onClick = onPro) { Text("Cosa dà Hybris Pro", color = Accent) }
+    Spacer(Modifier.height(4.dp))
+    if (ui.configured) {
+        Section("Come funziona")
+        Text(cloudHow(ui.owner), color = Color.White, fontSize = 14.sp)
+        Spacer(Modifier.height(10.dp))
     }
     if (!ui.configured) {
-        Info("Non disponibile", "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup) funziona sempre.")
+        Info("Non disponibile", "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup › Backup manuale) funziona sempre.")
         return
     }
     ui.busy?.let { b ->
@@ -119,7 +133,7 @@ internal fun CloudSettingsSection() {
     // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
     if (!ui.owner) Section("Licenza")
     if (!ui.owner && ui.lic == Lic.NONE) {
-        Info("Non attiva", "Acquisto una tantum di 9,90 €: un codice vale per due dispositivi, un telefono e un PC.")
+        Info("Non attiva", "Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.")
         OutlinedTextField(
             value = code, onValueChange = { code = it.take(200) }, singleLine = true,
             label = { Text("Codice di licenza") },
@@ -386,7 +400,7 @@ internal fun CloudFirstRestoreDialog() {
             Text(
                 "Su OneDrive c'è il backup di un altro dispositivo: ${copyLabel(copy)}.\n\n" +
                     "Ripristinarlo aggiunge a questo telefono le playlist, i preferiti, la cronologia e le impostazioni che mancano. Niente di quello che hai qui viene cancellato.\n\n" +
-                    "Puoi farlo anche dopo da Impostazioni › Backup OneDrive.",
+                    "Puoi farlo anche dopo da Impostazioni › Backup › Backup OneDrive.",
                 fontSize = 14.sp
             )
         },

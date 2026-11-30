@@ -15,7 +15,7 @@ sealed class LicError(val message: String, val transient: Boolean) {
     class Service(val detail: String) : LicError("Il servizio delle licenze non risponde come dovrebbe. Riprova tra qualche minuto.", true)
     class Invalid(val detail: String) : LicError("Codice non valido: controlla di averlo copiato tutto, senza spazi.", false)
     data object WrongProduct : LicError("Questo codice non è del backup OneDrive di Hybris.", false)
-    data object Limit : LicError("Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup OneDrive) e riprova.", false)
+    data object Limit : LicError("Il codice è già attivo su due dispositivi. Disattivalo su uno dei due (Impostazioni › Backup › Backup OneDrive) e riprova.", false)
     data object NotConfigured : LicError("Questa versione di Hybris non ha il backup OneDrive (manca la configurazione della build).", false)
 
     override fun toString(): String = when (this) {

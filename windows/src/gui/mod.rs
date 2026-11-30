@@ -110,14 +110,20 @@ pub(crate) struct LocalView {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SettingsPage {
+    /// Categoria Audio: Qualità audio e Suono.
+    AudioHub,
     Quality,
     Sound,
     Appearance,
     Privacy,
     Storage,
+    /// Categoria Backup: manuale (file) e OneDrive.
+    BackupHub,
     Backup,
     Connect,
     Cloud,
+    /// Hybris Pro: cosa sblocca, quanto costa, come si attiva.
+    Pro,
     /// Ripristino selettivo da OneDrive (quale copia, cosa).
     CloudRestore,
     Info,

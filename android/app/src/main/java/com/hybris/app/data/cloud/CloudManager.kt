@@ -270,7 +270,7 @@ class CloudManager(
         store.update { it.copy(pendingState = "", pendingVerifier = "", pendingAt = 0) }
         if (parsed == null) {
             refresh(busy = null)
-            notify("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup OneDrive")
+            notify("Accesso a OneDrive scaduto: riprova da Impostazioni › Backup › Backup OneDrive")
             return@launch
         }
         op("Collegamento a OneDrive…") {
