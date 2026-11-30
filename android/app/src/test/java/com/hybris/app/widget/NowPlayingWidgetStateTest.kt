@@ -1,5 +1,6 @@
 package com.hybris.app.widget
 
+import androidx.compose.ui.unit.dp
 import com.hybris.app.widget.NowPlayingWidgetState.Source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,5 +46,13 @@ class NowPlayingWidgetStateTest {
         assertEquals(true, (NowPlayingWidgetState.source.value as Source.Live).track?.live)
         NowPlayingWidgetState.clear()
         assertEquals(Source.Offline, NowPlayingWidgetState.source.value)
+    }
+
+    @Test
+    fun coverFillsTheHeightButLeavesRoomForTitleAndButtons() {
+        val side = { w: Int, h: Int -> HybrisWidget.coverSide(w.dp, h.dp).value.toInt() }
+        assertEquals(60, side(360, 72))   // 4×1: alta quanto il widget meno 6 dp sopra e sotto
+        assertEquals(108, side(360, 160)) // 4×2: si ferma dove servono titolo e tasti
+        assertEquals(40, side(180, 56))   // stretto al minimo: mai sotto i 40 dp
     }
 }

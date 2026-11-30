@@ -86,7 +86,7 @@ internal fun AppearanceSettingsSection() {
     if (HybrisThemeChoice.appChoices.any { it.premium }) {
         Spacer(Modifier.height(4.dp))
         Text(
-            if (unlocked) "Colori riservati sbloccati: grazie per la licenza del backup OneDrive." else "Colori col lucchetto: con la licenza del backup OneDrive (Impostazioni › Backup OneDrive).",
+            if (unlocked) "Colori riservati sbloccati (Pro)." else "Colori col lucchetto: con la licenza del backup OneDrive (Impostazioni › Backup OneDrive).",
             color = TextSecondary, fontSize = 12.sp
         )
     }

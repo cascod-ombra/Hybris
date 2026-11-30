@@ -97,6 +97,10 @@ internal fun CloudSettingsSection() {
     Spacer(Modifier.height(4.dp))
     Text(CLOUD_WHAT, color = TextSecondary, fontSize = 13.sp)
     Spacer(Modifier.height(14.dp))
+    if (ui.owner) {
+        Info("Pro", "Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app.")
+        Spacer(Modifier.height(8.dp))
+    }
     if (!ui.configured) {
         Info("Non disponibile", "Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup) funziona sempre.")
         return
@@ -112,8 +116,9 @@ internal fun CloudSettingsSection() {
     }
     val busy = ui.busy != null
 
-    Section("Licenza")
-    if (ui.lic == Lic.NONE) {
+    // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
+    if (!ui.owner) Section("Licenza")
+    if (!ui.owner && ui.lic == Lic.NONE) {
         Info("Non attiva", "Acquisto una tantum di 9,90 €: un codice vale per due dispositivi, un telefono e un PC.")
         OutlinedTextField(
             value = code, onValueChange = { code = it.take(200) }, singleLine = true,
@@ -135,27 +140,29 @@ internal fun CloudSettingsSection() {
         Footer(ui)
         return
     }
-    val expiresAt = ui.state.validatedAt + CloudState.EXPIRE_MS
-    when (ui.lic) {
-        Lic.EXPIRED -> Info(
-            "Scaduta",
-            "Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. " +
-                "Collegati a Internet e tocca Ricontrolla: torna attiva da sola, senza reinserire il codice."
-        )
-        Lic.STALE -> Info(
-            "Da ricontrollare",
-            "Collegati a Internet e tocca Ricontrolla. Il salvataggio automatico è in pausa; senza un controllo riuscito entro il ${day(expiresAt)} la licenza scade."
-        )
-        else -> Info("Attiva", "Attiva su questo telefono dal ${stamp(ui.state.activatedAt)}")
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (ui.lic != Lic.ACTIVE) {
-            Button(
-                onClick = { cloud.recheck() }, enabled = !busy,
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
-            ) { Text("Ricontrolla ora") }
+    if (!ui.owner) {
+        val expiresAt = ui.state.validatedAt + CloudState.EXPIRE_MS
+        when (ui.lic) {
+            Lic.EXPIRED -> Info(
+                "Scaduta",
+                "Non si riesce a controllare la licenza da più di 90 giorni: backup, ripristino e colori riservati sono sospesi. " +
+                    "Collegati a Internet e tocca Ricontrolla: torna attiva da sola, senza reinserire il codice."
+            )
+            Lic.STALE -> Info(
+                "Da ricontrollare",
+                "Collegati a Internet e tocca Ricontrolla. Il salvataggio automatico è in pausa; senza un controllo riuscito entro il ${day(expiresAt)} la licenza scade."
+            )
+            else -> Info("Attiva", "Attiva su questo telefono dal ${stamp(ui.state.activatedAt)}")
         }
-        OutlinedButton(onClick = { dialog = "deactivate" }, enabled = !busy) { Text("Disattiva su questo telefono", color = Color.White) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (ui.lic != Lic.ACTIVE) {
+                Button(
+                    onClick = { cloud.recheck() }, enabled = !busy,
+                    colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
+                ) { Text("Ricontrolla ora") }
+            }
+            OutlinedButton(onClick = { dialog = "deactivate" }, enabled = !busy) { Text("Disattiva su questo telefono", color = Color.White) }
+        }
     }
     val usable = ui.lic.usable
 

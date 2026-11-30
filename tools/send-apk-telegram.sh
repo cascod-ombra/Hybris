@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Invia l'APK release di Hybris su Telegram tramite il bot di Lucy.
-# Uso: tools/send-apk-telegram.sh "didascalia" [percorso.apk]
+# Uso: tools/send-apk-telegram.sh "didascalia" [percorso.apk]  (di base la versione personale, Pro)
 # Token e chatId si leggono da %USERPROFILE%\.hybris\telegram.json e non vengono mai stampati.
 set -euo pipefail
 
 CAPTION="${1:?Serve una didascalia}"
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APK="${2:-$DIR/android/app/build/outputs/apk/release/app-release.apk}"
+# Di base la versione personale (Pro): tools/build-owner-apk.sh. L'APK pubblico non si manda.
+APK="${2:-$DIR/android/app/build/outputs/owner/Hybris-owner.apk}"
 CONF="${USERPROFILE:-$HOME}/.hybris/telegram.json"
 
-[ -f "$APK" ] || { echo "APK non trovato: $APK" >&2; exit 1; }
+[ -f "$APK" ] || { echo "APK non trovato: $APK (per la versione personale: tools/build-owner-apk.sh)" >&2; exit 1; }
+case "$APK" in *app-release.apk) echo "Questo è l'APK pubblico, senza Pro: manda quello di tools/build-owner-apk.sh" >&2; exit 1 ;; esac
 [ -f "$CONF" ] || { echo "Config Telegram non trovata" >&2; exit 1; }
 # Su Git Bash curl/python possono essere quelli di Windows: servono percorsi C:\...
 if command -v cygpath >/dev/null 2>&1; then APK="$(cygpath -w "$APK")"; CONF="$(cygpath -w "$CONF")"; fi
