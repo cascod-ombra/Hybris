@@ -65,6 +65,10 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -123,6 +127,8 @@ fun FullPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    /** Brano precedente vero e proprio (lo scorrimento non riavvolge il brano in corso). */
+    onPreviousTrack: () -> Unit = onPrevious,
     onSeek: (Long) -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
@@ -175,7 +181,7 @@ fun FullPlayer(
                         track = track, state = state, positionMs = positionMs, coverUrl = coverUrl,
                         isDownloading = isDownloading, height = heroHeight,
                         onCollapse = onCollapse, onPlayPause = onPlayPause, onNext = onNext,
-                        onPrevious = onPrevious, onSeek = onSeek, onShuffle = onShuffle, onRepeat = onRepeat,
+                        onPrevious = onPrevious, onPreviousTrack = onPreviousTrack, onSeek = onSeek, onShuffle = onShuffle, onRepeat = onRepeat,
                         onFavorite = onFavorite, onDownload = onDownload, onAddToPlaylist = onAddToPlaylist,
                         onEditTags = onEditTags, onShowLinks = onShowLinks, onOpenQueue = onOpenQueue,
                         onShowLyrics = { showLyrics = true }, onShowTimer = { showTimer = true },
@@ -224,6 +230,8 @@ private fun PlayerHero(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
+    /** Brano precedente vero e proprio (lo scorrimento non riavvolge il brano in corso). */
+    onPreviousTrack: () -> Unit = onPrevious,
     onSeek: (Long) -> Unit,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
@@ -262,11 +270,18 @@ private fun PlayerHero(
         Spacer(Modifier.height(16.dp))
         // La copertina prende lo spazio che resta: in orizzontale si rimpicciolisce invece di spingere fuori i comandi.
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            CoverImage(
-                coverUrl,
-                Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true),
-                cornerRadius = 18.dp
-            )
+            // Scorrere la copertina cambia brano: a sinistra il successivo, a destra il precedente.
+            SwipeCover(
+                onNext = if (state.hasNext) onNext else null,
+                onPrevious = onPreviousTrack
+            ) {
+                CoverImage(
+                    coverUrl,
+                    Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true),
+                    cornerRadius = 18.dp,
+                    full = true
+                )
+            }
         }
         Spacer(Modifier.height(24.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -741,3 +756,58 @@ private fun FullScreenLyrics(
         }
     }
 }
+
+/**
+ * La copertina segue il dito in orizzontale; oltre la soglia vibra e al rilascio cambia brano.
+ * Solo i movimenti orizzontali: lo scorrimento verticale del player resta libero.
+ */
+@Composable
+private fun SwipeCover(onNext: (() -> Unit)?, onPrevious: () -> Unit, content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    val threshold = with(density) { 72.dp.toPx() }
+    val maxShift = with(density) { 160.dp.toPx() }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
+    val next by androidx.compose.runtime.rememberUpdatedState(onNext)
+    val previous by androidx.compose.runtime.rememberUpdatedState(onPrevious)
+    Box(
+        Modifier
+            .pointerInput(Unit) {
+                var pos = 0f
+                var armed = false
+                fun release() {
+                    armed = false
+                    pos = 0f
+                    scope.launch { offset.animateTo(0f) }
+                }
+                detectHorizontalDragGestures(
+                    onDragStart = { pos = offset.value },
+                    onDragEnd = {
+                        // Dito verso sinistra = successivo, verso destra = precedente.
+                        if (pos <= -threshold) next?.invoke() else if (pos >= threshold) previous()
+                        release()
+                    },
+                    onDragCancel = { release() },
+                    onHorizontalDrag = { change, delta ->
+                        change.consume()
+                        val min = if (next != null) -maxShift else -maxShift / 4
+                        pos = (pos + delta).coerceIn(min, maxShift)
+                        val target = pos
+                        scope.launch { offset.snapTo(target) }
+                        val nowArmed = (pos <= -threshold && next != null) || pos >= threshold
+                        if (nowArmed && !armed) {
+                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        }
+                        armed = nowArmed
+                    }
+                )
+            }
+            .graphicsLayer {
+                translationX = offset.value
+                alpha = 1f - (kotlin.math.abs(offset.value) / maxShift) * 0.35f
+            },
+        contentAlignment = Alignment.Center
+    ) { content() }
+}
+

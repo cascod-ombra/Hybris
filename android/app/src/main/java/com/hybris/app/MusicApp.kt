@@ -56,6 +56,11 @@ class MusicApp : Application(), ImageLoaderFactory {
         AppDatabase.getInstance(this)
     }
 
+    /** Copertine delle playlist scelte a mano. */
+    val playlistCovers: com.hybris.app.data.playlist.PlaylistCoverStore by lazy {
+        com.hybris.app.data.playlist.PlaylistCoverStore(java.io.File(filesDir, "playlist_covers"))
+    }
+
     /** Scope dell'applicazione per i lavori di avvio in background. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 

@@ -482,12 +482,13 @@ private fun MainScreenBody(viewModel: MainViewModel) {
             FullPlayer(
                     state = player,
                     positionMs = position,
-                    coverUrl = player.currentTrack?.let(viewModel::coverFor),
+                    coverUrl = player.currentTrack?.let(viewModel::playerCoverFor),
                     isDownloading = player.currentTrack?.id in downloading,
                     onCollapse = { showFullPlayer = false },
                     onPlayPause = viewModel::togglePlayPause,
                     onNext = viewModel::skipNext,
                     onPrevious = viewModel::skipPrevious,
+                    onPreviousTrack = viewModel::skipToPreviousTrack,
                     onSeek = viewModel::seekTo,
                     onShuffle = viewModel::toggleShuffle,
                     onRepeat = viewModel::cycleRepeatMode,
@@ -1478,16 +1479,19 @@ internal fun TextInputDialog(
     label: String,
     confirmLabel: String,
     onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    initial: String = ""
 ) {
-    var text by rememberSaveable { mutableStateOf("") }
+    // Nome già scritto (rinomina): cursore in fondo, non all'inizio.
+    var field by remember { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(initial, androidx.compose.ui.text.TextRange(initial.length))) }
+    val text = field.text
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
+                value = field,
+                onValueChange = { field = it },
                 singleLine = true,
                 label = { Text(label) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
