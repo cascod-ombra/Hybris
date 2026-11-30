@@ -48,11 +48,14 @@ pub struct Settings {
     /// il guadagno lineare: si converte una volta, così il volume resta quello che era.
     #[serde(default)]
     pub volume_curve: bool,
+    /// Lingua dell'app: "" = quella di Windows (inglese se non è tra le nostre), oppure "it", "en", "fr", "es".
+    #[serde(default)]
+    pub language: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false, volume_curve: true }
+        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], crossfade_s: 0, discord: false, volume_curve: true, language: String::new() }
     }
 }
 

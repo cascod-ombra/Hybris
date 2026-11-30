@@ -51,6 +51,7 @@ internal fun AppearanceSettingsSection() {
     val context = LocalContext.current
     var icon by remember { mutableStateOf(Appearance.iconTheme(context)) }
 
+    LanguageSettingsSection()
     Text("Colore dell'app", color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(

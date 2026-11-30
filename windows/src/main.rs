@@ -1,6 +1,9 @@
 // Senza console quando si apre la finestra; `--features console` per le prove da riga di comando.
 #![cfg_attr(not(feature = "console"), windows_subsystem = "windows")]
 
+// Prima di tutti: tf! va visto dagli altri moduli.
+#[macro_use]
+mod i18n;
 mod audio;
 mod backup;
 mod cloud;

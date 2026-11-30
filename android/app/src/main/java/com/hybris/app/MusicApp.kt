@@ -108,6 +108,8 @@ class MusicApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         PlaybackDiagnostics.init(this)
+        // Lingua prima di qualsiasi testo (anche notifiche del servizio).
+        com.hybris.app.i18n.I18n.init(this)
         // Tema salvato prima del primo frame, così non si vede l'altro colore all'avvio.
         com.hybris.app.ui.theme.Appearance.loadAppTheme(this)
         appUpdater.start()

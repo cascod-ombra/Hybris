@@ -13,6 +13,8 @@ val local = Properties().apply {
 }
 
 android {
+    // Cataloghi delle lingue, gli stessi del PC (cartella i18n in cima al progetto).
+    sourceSets["main"].assets.srcDir("../../i18n")
     namespace = "com.hybris.app"
     compileSdk = 35
 

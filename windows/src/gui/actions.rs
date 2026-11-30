@@ -610,6 +610,21 @@ impl App {
                 }
                 self.render();
             }
+            (k, _) if k.starts_with("lang-") => {
+                let choice = match &k[5..] {
+                    "sys" => "",
+                    c => c,
+                };
+                if self.settings.language != choice {
+                    self.settings.language = choice.into();
+                    self.save_settings();
+                    crate::i18n::apply(choice);
+                    // Tutta la pagina da capo: anche le righe uguali hanno ora un altro testo.
+                    self.relayout_page();
+                } else {
+                    self.render();
+                }
+            }
             ("render-light", _) | ("render-gpu", _) => {
                 let gpu = k == "render-gpu";
                 if self.settings.gpu() != gpu {

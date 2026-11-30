@@ -1,12 +1,40 @@
 use std::path::PathBuf;
 
 fn main() {
+    let po = translations_po();
     slint_build::compile_with_config(
         "ui/app.slint",
-        slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()),
+        slint_build::CompilerConfiguration::new().with_style("fluent-dark".into()).with_bundled_translations(po),
     )
     .expect("compilazione dell'interfaccia Slint");
     icon_resource();
+}
+
+/// Traduzioni dei testi `@tr("ui" => …)` dei file .slint: gli stessi cataloghi JSON del resto
+/// dell'app (i18n/<lingua>.json in cima al progetto), riscritti come .po di gettext in OUT_DIR,
+/// nella forma che vuole Slint: <cartella>/<lingua>/LC_MESSAGES/hybris.po, contesto "ui".
+fn translations_po() -> PathBuf {
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("..").join("i18n");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("po");
+    for lang in ["en", "fr", "es"] {
+        let src = root.join(format!("{lang}.json"));
+        println!("cargo:rerun-if-changed={}", src.display());
+        let json = std::fs::read_to_string(&src).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
+        let map: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&json).unwrap_or_else(|e| panic!("{}: {e}", src.display()));
+        let mut po = format!("msgid \"\"\nmsgstr \"\"\n\"Content-Type: text/plain; charset=UTF-8\\n\"\n\"Language: {lang}\\n\"\n");
+        for (k, v) in map.iter().filter(|(_, v)| !v.is_empty()) {
+            po.push_str(&format!("\nmsgctxt \"ui\"\nmsgid \"{}\"\nmsgstr \"{}\"\n", po_escape(k), po_escape(v)));
+        }
+        let dir = out.join(lang).join("LC_MESSAGES");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hybris.po"), po).unwrap();
+    }
+    out
+}
+
+fn po_escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', "\\n").replace('\t', "\\t")
 }
 
 /// Icona dell'eseguibile (Esplora file, collegamenti, barra delle applicazioni prima che la

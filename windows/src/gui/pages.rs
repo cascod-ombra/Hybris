@@ -1515,6 +1515,20 @@ impl App {
             }
             SettingsPage::Appearance => {
                 out.back_title = "Aspetto".into();
+                out.section("Lingua");
+                out.text("", "I titoli dei brani e i nomi delle playlist restano come sono.");
+                let lang = self.settings.language.as_str();
+                let system = crate::i18n::LANGUAGES.iter().find(|(c, _)| *c == crate::i18n::system_language()).map(|(_, n)| *n).unwrap_or("English");
+                out.push(B { kind: K::Radio, title: tf!("Lingua di Windows ({})", system), flag: lang.is_empty(), ..Default::default() }, Act::Key("lang-sys"));
+                for (code, name) in crate::i18n::LANGUAGES {
+                    let key = match code {
+                        "it" => "lang-it",
+                        "en" => "lang-en",
+                        "fr" => "lang-fr",
+                        _ => "lang-es",
+                    };
+                    out.push(B { kind: K::Radio, title: name.into(), flag: lang == code, ..Default::default() }, Act::Key(key));
+                }
                 out.section("Colore dell'app");
                 out.text("", "Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente).");
                 let unlocked = self.cloud.unlocked();
