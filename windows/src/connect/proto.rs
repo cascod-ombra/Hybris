@@ -8,6 +8,10 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 pub const PROTO: u8 = 1;
+/// Versione più alta che il PC capisce. La 2 aggiunge i brani dei tuoi file (`local-…`) in
+/// playlist e preferiti sincronizzati. Il telefono la usa solo se il PC la annuncia (mDNS "pv"),
+/// il PC risponde con quella del telefono: un telefono vecchio resta alla 1, senza quei brani.
+pub const PROTO_MAX: u8 = 2;
 /// Prima dell'autenticazione si accettano solo messaggi piccoli (auth e abbinamento).
 pub const MAX_PREAUTH: usize = 4 * 1024;
 /// Dopo: fino a 8 MB (la libreria intera per la sincronizzazione).
@@ -144,6 +148,23 @@ pub fn is_video_id(s: &str) -> bool {
     s.len() == 11 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
 }
 
+/// ID di un tuo file: "local-" e 16 cifre esadecimali minuscole (personal.rs).
+pub fn is_local_id(s: &str) -> bool {
+    crate::personal::is_personal(s)
+}
+
+/// ID che la sincronizzazione porta con la versione `v` del protocollo.
+pub fn is_sync_id(s: &str, v: u8) -> bool {
+    is_video_id(s) || (v >= 2 && is_local_id(s))
+}
+
+/// Al posto dell'ID di un tuo file nella coda mandata ai telefoni (lo stato va a tutti, anche a
+/// quelli alla versione 1, che accettano solo ID di YouTube): 11 caratteri validi, diversi per
+/// ogni file, che `Jump` riconosce.
+pub fn queue_placeholder(local_id: &str) -> String {
+    format!("-{}", &local_id[6..16])
+}
+
 fn clean_text(s: &str, max: usize) -> bool {
     s.chars().count() <= max && !s.chars().any(|c| c.is_control())
 }
@@ -169,7 +190,11 @@ pub const LIMIT_IDS_TOTAL: usize = MAX_IDS_TOTAL;
 pub const LIMIT_TIME_MS: i64 = MAX_TIME_MS;
 
 fn check_track(t: &WTrack) -> Result<(), &'static str> {
-    if !is_video_id(&t.id) {
+    check_track_v(t, 1)
+}
+
+fn check_track_v(t: &WTrack, v: u8) -> Result<(), &'static str> {
+    if !is_sync_id(&t.id, v) {
         return Err("id brano");
     }
     if !clean_text(&t.title, MAX_TEXT) || !clean_text(&t.artists, MAX_TEXT) {
@@ -184,12 +209,12 @@ fn check_track(t: &WTrack) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub fn check_snapshot(s: &Snapshot) -> Result<(), &'static str> {
+pub fn check_snapshot(s: &Snapshot, v: u8) -> Result<(), &'static str> {
     if s.tracks.len() > MAX_TRACKS || s.favs.len() > MAX_TRACKS || s.playlists.len() > MAX_PLAYLISTS {
         return Err("troppi elementi");
     }
-    s.tracks.iter().try_for_each(check_track)?;
-    if !s.favs.iter().all(|id| is_video_id(id)) {
+    s.tracks.iter().try_for_each(|t| check_track_v(t, v))?;
+    if !s.favs.iter().all(|id| is_sync_id(id, v)) {
         return Err("id preferito");
     }
     let mut uids = HashSet::new();
@@ -209,7 +234,7 @@ pub fn check_snapshot(s: &Snapshot) -> Result<(), &'static str> {
             return Err("data playlist");
         }
         total += p.ids.len();
-        if p.ids.len() > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.iter().all(|id| is_video_id(id)) {
+        if p.ids.len() > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.iter().all(|id| is_sync_id(id, v)) {
             return Err("brani playlist");
         }
     }
@@ -217,14 +242,14 @@ pub fn check_snapshot(s: &Snapshot) -> Result<(), &'static str> {
 }
 
 /// Controlli di contenuto dopo la lettura del JSON.
-pub fn check(m: &ClientMsg) -> Result<(), &'static str> {
+pub fn check(m: &ClientMsg, proto: u8) -> Result<(), &'static str> {
     match m {
         ClientMsg::Auth { v, dev, tok } => {
-            (*v == PROTO && is_hex(dev, 32) && is_hex(tok, 64)).then_some(()).ok_or("auth")
+            ((PROTO..=PROTO_MAX).contains(v) && is_hex(dev, 32) && is_hex(tok, 64)).then_some(()).ok_or("auth")
         }
         ClientMsg::Pair1 { v, dev, name, a } => {
             let n = name.trim().chars().count();
-            (*v == PROTO && is_hex(dev, 32) && (1..=60).contains(&n) && clean_text(name, 60) && is_hex(a, 512)).then_some(()).ok_or("pair1")
+            ((PROTO..=PROTO_MAX).contains(v) && is_hex(dev, 32) && (1..=60).contains(&n) && clean_text(name, 60) && is_hex(a, 512)).then_some(()).ok_or("pair1")
         }
         ClientMsg::Pair3 { c } => is_hex(c, 64).then_some(()).ok_or("pair3"),
         ClientMsg::Seek { ms } => (*ms <= MAX_POS_MS).then_some(()).ok_or("seek"),
@@ -241,7 +266,7 @@ pub fn check(m: &ClientMsg) -> Result<(), &'static str> {
             if !(bid.is_empty() || is_hex(bid, 32)) {
                 return Err("bid");
             }
-            check_snapshot(snap)
+            check_snapshot(snap, proto)
         }
         ClientMsg::Route { title, .. } => clean_text(title, MAX_TEXT).then_some(()).ok_or("route"),
         ClientMsg::Add { tracks, .. } => {
@@ -254,16 +279,22 @@ pub fn check(m: &ClientMsg) -> Result<(), &'static str> {
     }
 }
 
-/// Lettura rigida: JSON valido, forma esatta, contenuti nei limiti.
-pub fn parse(text: &str) -> Result<ClientMsg, &'static str> {
+/// Lettura rigida: JSON valido, forma esatta, contenuti nei limiti. `proto` è la versione
+/// scelta dal telefono all'accesso (prima dell'accesso: [`PROTO`]).
+pub fn parse(text: &str, proto: u8) -> Result<ClientMsg, &'static str> {
     let m: ClientMsg = serde_json::from_str(text).map_err(|_| "json")?;
-    check(&m)?;
+    check(&m, proto)?;
     Ok(m)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Messaggi letti come dopo un accesso alla versione 1.
+    fn parse(t: &str) -> Result<ClientMsg, &'static str> {
+        super::parse(t, PROTO)
+    }
 
     const DEV: &str = "0123456789abcdef0123456789abcdef";
 
@@ -304,7 +335,7 @@ mod tests {
             r#"{"t":"repeat","m":"sempre"}"#,
             r#"{"t":"jump","i":0,"id":"../../etc"}"#,
             r#"{"t":"auth","v":1,"dev":"XYZ","tok":"00"}"#,
-            r#"{"t":"auth","v":2,"dev":"0123456789abcdef0123456789abcdef","tok":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"t":"auth","v":3,"dev":"0123456789abcdef0123456789abcdef","tok":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
             r#"{"t":"pair1","v":1,"dev":"0123456789abcdef0123456789abcdef","name":"","a":"00"}"#,
             r#"{"t":"play","tracks":[],"start":0,"pos":0,"src":""}"#,
             r#"{"t":"play","tracks":[{"id":"dQw4w9WgXcQ"}],"start":5,"pos":0,"src":""}"#,
@@ -322,25 +353,44 @@ mod tests {
     #[test]
     fn snapshot_limits() {
         let mut s = Snapshot::default();
-        assert!(check_snapshot(&s).is_ok());
+        assert!(check_snapshot(&s, 1).is_ok());
         s.playlists.push(SPlaylist { uid: "a".repeat(32), name: "Corsa".into(), src: "local".into(), url: String::new(), ids: vec!["dQw4w9WgXcQ".into()], upd: 1 });
-        assert!(check_snapshot(&s).is_ok());
+        assert!(check_snapshot(&s, 1).is_ok());
         s.playlists.push(s.playlists[0].clone());
-        assert_eq!(check_snapshot(&s), Err("uid playlist"), "uid ripetuto");
+        assert_eq!(check_snapshot(&s, 1), Err("uid playlist"), "uid ripetuto");
         s.playlists.pop();
         s.playlists[0].name = "  ".into();
-        assert!(check_snapshot(&s).is_err());
+        assert!(check_snapshot(&s, 1).is_err());
         s.playlists[0].name = "Ok".into();
         s.playlists[0].src = "ftp".into();
-        assert!(check_snapshot(&s).is_err());
+        assert!(check_snapshot(&s, 1).is_err());
         s.playlists[0].src = "youtube".into();
         s.playlists[0].url = "http://insicuro".into();
-        assert!(check_snapshot(&s).is_err());
+        assert!(check_snapshot(&s, 1).is_err());
         s.playlists[0].url = String::new();
         s.playlists[0].upd = -5;
-        assert!(check_snapshot(&s).is_err());
+        assert!(check_snapshot(&s, 1).is_err());
         s.playlists[0].upd = 1;
         s.favs = vec!["corto".into()];
-        assert!(check_snapshot(&s).is_err());
+        assert!(check_snapshot(&s, 1).is_err());
+    }
+
+    #[test]
+    fn local_ids_only_from_version_2() {
+        let mut s = Snapshot::default();
+        s.favs = vec!["local-4f92bbe82ecdce41".into()];
+        s.tracks.push(WTrack { id: "local-4f92bbe82ecdce41".into(), title: "Onda".into(), ..Default::default() });
+        s.playlists.push(SPlaylist { uid: "a".repeat(32), name: "Mia".into(), src: "local".into(), url: String::new(), ids: vec!["local-4f92bbe82ecdce41".into(), "dQw4w9WgXcQ".into()], upd: 1 });
+        assert!(check_snapshot(&s, 2).is_ok());
+        assert!(check_snapshot(&s, 1).is_err(), "un telefono alla versione 1 non li riceve mai");
+        s.favs = vec!["local-../../x".into()];
+        assert!(check_snapshot(&s, 2).is_err());
+        // Riproduzione e coda restano solo ID di YouTube, a ogni versione.
+        assert!(super::parse(r#"{"t":"add","tracks":[{"id":"local-4f92bbe82ecdce41"}],"next":true}"#, 2).is_err());
+        let tok = "a".repeat(64);
+        assert!(parse(&format!(r#"{{"t":"auth","v":2,"dev":"{DEV}","tok":"{tok}"}}"#)).is_ok());
+        let p = queue_placeholder("local-4f92bbe82ecdce41");
+        assert!(is_video_id(&p) && !is_local_id(&p));
+        assert_eq!(p, "-4f92bbe82e");
     }
 }

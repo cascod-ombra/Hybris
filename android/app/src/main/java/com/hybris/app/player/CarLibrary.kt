@@ -167,7 +167,8 @@ class CarLibrary(private val app: MusicApp) {
         source: String
     ): MediaItem {
         val localFile = localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0 }
-        val uri = localFile?.let { Uri.fromFile(it) } ?: AudioCacheProvider.buildUri(id, quality)
+        // I tuoi file suonano dal file scelto sul telefono, mai da YouTube.
+        val uri = localFile?.let { Uri.fromFile(it) } ?: app.personalFiles.uriFor(id) ?: AudioCacheProvider.buildUri(id, quality)
         val extras = Bundle().apply {
             putString(PlaybackStateStore.EXTRA_SOURCE, source)
             putLong(PlaybackStateStore.EXTRA_DURATION, durationSec)

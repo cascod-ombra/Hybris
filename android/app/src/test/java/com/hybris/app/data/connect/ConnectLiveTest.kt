@@ -35,9 +35,9 @@ class ConnectLiveTest {
     /** L'ultimo stato ricevuto: il PC lo rimanda solo quando cambia (la posizione la fa avanzare il telefono). */
     private var latest: State? = null
 
-    private fun read(s: ConnectSocket): ServerMsg {
+    private fun read(s: ConnectSocket, v: Int = ConnectProtocol.VERSION): ServerMsg {
         val text = s.readText() ?: fail("il PC ha chiuso la connessione").let { "" }
-        val m = ConnectProtocol.parse(text) ?: fail("messaggio del PC scartato dall'app: ${text.take(300)}").let { ServerMsg.Pong }
+        val m = ConnectProtocol.parse(text, v) ?: fail("messaggio del PC scartato dall'app: ${text.take(300)}").let { ServerMsg.Pong }
         if (m is ServerMsg.StateMsg) latest = m.st
         return m
     }
@@ -113,10 +113,10 @@ class ConnectLiveTest {
         Paired(s.fingerprint, ByteArray(32) { (masked[it].toInt() xor pad[it].toInt()).toByte() }, p2.pc)
     }
 
-    private fun session(port: Int, p: Paired, dev: String, token: ByteArray = p.token): Pair<ConnectSocket, ServerMsg> {
+    private fun session(port: Int, p: Paired, dev: String, token: ByteArray = p.token, v: Int = ConnectProtocol.VERSION): Pair<ConnectSocket, ServerMsg> {
         val s = ConnectSocket.open(host, port, p.fp)
-        s.sendText(ConnectProtocol.auth(dev, Hex.encode(token)))
-        val first = read(s)
+        s.sendText(ConnectProtocol.auth(dev, Hex.encode(token), v))
+        val first = read(s, v)
         s.maxMessage = ConnectProtocol.MAX_MESSAGE
         s.readTimeoutMs = 20_000
         return s to first
@@ -256,6 +256,41 @@ class ConnectLiveTest {
         val (s2, first2) = session(port, paired, dev)
         s2.use { assertTrue("hello al ricollegamento, arrivato $first2", first2 is ServerMsg.Hello) }
         log("ok ricollegato")
+
+        // 6b. Versione 2: i tuoi file (local-…) viaggiano in playlist e preferiti; con la 1 no.
+        val local = "local-4f92bbe82ecdce41"
+        val (s3, first3) = session(port, paired, dev, v = ConnectProtocol.VERSION_LOCAL)
+        s3.use { s ->
+            assertEquals("il PC risponde con la versione chiesta", ConnectProtocol.VERSION_LOCAL, (first3 as ServerMsg.Hello).v)
+            val uid2 = hex(16)
+            val mix = SPlaylist(uid2, "Mista", "local", "", listOf(tracks[0].id, local), System.currentTimeMillis())
+            val lt = WTrack(local, "Onda di prova", "Banda Test", 20)
+            s.sendText(ConnectProtocol.sync(Snapshot(listOf(tracks[0], lt), listOf(mix), listOf(local)), ""))
+            var got: ServerMsg.Synced? = null
+            val until = System.currentTimeMillis() + 20_000
+            while (got == null && System.currentTimeMillis() < until) {
+                val m = read(s, ConnectProtocol.VERSION_LOCAL)
+                if (m is ServerMsg.Synced) got = m
+            }
+            val v2 = got ?: throw AssertionError("sync alla versione 2 non arrivato")
+            assertEquals(listOf(tracks[0].id, local), v2.snap.playlists.first { it.uid == uid2 }.ids)
+            assertTrue("il tuo file preferito torna al telefono", local in v2.snap.favs)
+            assertEquals("Onda di prova", v2.snap.tracks.first { it.id == local }.title)
+            log("ok sync versione 2 con un tuo file")
+        }
+        val (s4, _) = session(port, paired, dev)
+        s4.use { s ->
+            s.sendText(ConnectProtocol.sync(Snapshot(emptyList(), emptyList(), emptyList()), ""))
+            var got: ServerMsg.Synced? = null
+            val until = System.currentTimeMillis() + 20_000
+            while (got == null && System.currentTimeMillis() < until) {
+                val m = read(s)
+                if (m is ServerMsg.Synced) got = m
+            }
+            val v1 = got ?: throw AssertionError("sync alla versione 1 non arrivato")
+            assertTrue("alla versione 1 niente ID dei tuoi file", v1.snap.playlists.all { pl -> pl.ids.none { it.startsWith("local-") } } && local !in v1.snap.favs)
+            log("ok versione 1 senza i tuoi file")
+        }
 
         // 7. Il PIN non vale più dopo l'abbinamento.
         val late = runCatching { pair(port, pin(file).first, hex(16)) }

@@ -330,7 +330,10 @@ fn bars_block(bars: &[(String, i64)], highlight: Option<usize>) -> B {
 /// Riga di un brano.
 pub fn track_block(t: &Track, current: bool, favorite: bool, tags: &BTreeSet<String>) -> B {
     let subtitle = if t.duration.is_empty() { t.artists.clone() } else if t.artists.is_empty() { t.duration.clone() } else { format!("{} • {}", t.artists, t.duration) };
+    let elsewhere = !crate::personal::is_here(&t.id);
+    let subtitle = if elsewhere { format!("Solo sull'altro dispositivo • {subtitle}") } else { subtitle };
     B {
+        dim: elsewhere,
         kind: K::Track,
         title: t.title.clone(),
         subtitle,
@@ -826,7 +829,7 @@ impl App {
             },
             Act::Key("library-title"),
         );
-        let labels = ["Playlist", "Preferiti", "Offline", "Cronologia"];
+        let labels = ["Playlist", "Preferiti", "Offline", "Cronologia", "I tuoi file"];
         out.fix(B { kind: K::Chips, cards: labels.iter().enumerate().map(|(i, l)| chip(l, i == self.libv.section)).collect(), ..Default::default() }, Act::Key("library-section"));
         match self.libv.section {
             0 => {
@@ -850,6 +853,7 @@ impl App {
                     );
                 }
             }
+            4 => self.personal_section(&mut out),
             s => {
                 let (tracks, source, empty_t, empty_b) = match s {
                     1 => (self.lib.favorites(), "Preferiti", "Nessun preferito", "Tocca il cuore su un brano per salvarlo qui."),
@@ -864,6 +868,55 @@ impl App {
             }
         }
         out
+    }
+
+    /// "I tuoi file": cartelle e file scelti, poi i brani (PersonalFilesSection su Android).
+    fn personal_section(&self, out: &mut Built) {
+        let ix = crate::personal::snapshot();
+        let scanning = crate::personal::scanning();
+        out.push(
+            B {
+                kind: K::Buttons,
+                cards: vec![
+                    button("Cartella", Ic::Add, 0),
+                    button("File", Ic::Add, 1),
+                    button(if scanning { "Aggiorno…" } else { "Aggiorna" }, Ic::None, if ix.sources.is_empty() || scanning { 1 } else { 0 }),
+                ],
+                ..Default::default()
+            },
+            Act::Key("personal-add"),
+        );
+        if ix.sources.is_empty() {
+            out.add(B {
+                kind: K::Empty,
+                title: "Nessun file tuo".into(),
+                subtitle: "Aggiungi una cartella di musica o dei file audio (FLAC, MP3, M4A, OGG, Opus, WAV): suonano dal PC, senza rete.".into(),
+                ..Default::default()
+            });
+            return;
+        }
+        out.section("Cartelle e file");
+        for (i, s) in ix.sources.iter().enumerate() {
+            let n = ix.entries.iter().filter(|e| e.source == s.path).count();
+            let what = if s.folder { "Cartella" } else { "File" };
+            out.push(
+                B { kind: K::Bar, title: s.name.clone(), subtitle: format!("{what} • {} • {}", count_label(n), s.path), cards: vec![C { title: "Togli".into(), ..Default::default() }], ..Default::default() },
+                Act::KeyN("personal-source", i),
+            );
+        }
+        let mut tracks: Vec<Track> = ix.entries.iter().map(crate::personal::to_track).collect();
+        tracks.sort_by(|a, b| a.artists.to_lowercase().cmp(&b.artists.to_lowercase()).then_with(|| a.title.to_lowercase().cmp(&b.title.to_lowercase())));
+        if tracks.is_empty() {
+            out.add(B {
+                kind: K::Empty,
+                title: if scanning { "Cerco i file…".into() } else { "Nessun file audio trovato".into() },
+                subtitle: if scanning { String::new() } else { "Nelle cartelle scelte non ci sono file audio che il PC sa leggere.".into() },
+                ..Default::default()
+            });
+            return;
+        }
+        out.section("Brani");
+        self.filtered_list(out, tracks, "I tuoi file", &self.libv.filter, self.libv.tags_open, None);
     }
 
     /// Filtro per tag, pulsanti e righe di una lista (filteredTracks su Android).

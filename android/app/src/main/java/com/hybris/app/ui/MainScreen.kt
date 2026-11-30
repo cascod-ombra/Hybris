@@ -51,6 +51,9 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Delete
@@ -156,15 +159,17 @@ private enum class Tab(
 }
 
 private enum class LibrarySection(val label: String) {
-    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), HISTORY("Cronologia")
+    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), FILES("I tuoi file"), HISTORY("Cronologia")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
     val tagsByTrack by viewModel.tagsByTrack.collectAsStateWithLifecycle()
+    val personalHere by viewModel.personalHere.collectAsStateWithLifecycle()
     androidx.compose.runtime.CompositionLocalProvider(
-        com.hybris.app.ui.components.LocalTrackTags provides tagsByTrack
+        com.hybris.app.ui.components.LocalTrackTags provides tagsByTrack,
+        com.hybris.app.ui.components.LocalPersonalHere provides personalHere
     ) {
         MainScreenBody(viewModel)
     }
@@ -1195,6 +1200,7 @@ private fun LibraryScreen(
                 offline, "Brani offline", "Nessun brano offline", "Scarica un brano dal menu ⋮ per ascoltarlo senza rete.",
                 viewModel, currentId, downloading, actions
             )
+            LibrarySection.FILES -> PersonalFilesSection(viewModel, currentId, downloading, actions)
             LibrarySection.HISTORY -> TrackList(
                 recent, "Cronologia", "Cronologia vuota", "I brani che ascolti compariranno qui.",
                 viewModel, currentId, downloading, actions
@@ -1250,6 +1256,101 @@ private fun TrackList(
             TagFilterBar(available, filter, visible.size, tracks.size) { filter = it }
         }
         filteredTracks(visible, sourceLabel, filter, viewModel, currentId, downloading, actions)
+    }
+}
+
+/**
+ * I tuoi file: cartelle seguite e file singoli dal telefono. Le cartelle si rileggono a ogni
+ * avvio (file nuovi dentro, spariti fuori); i file restano finché non li togli.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun PersonalFilesSection(
+    viewModel: MainViewModel,
+    currentId: String?,
+    downloading: Set<String>,
+    actions: TrackActions
+) {
+    val tracks by viewModel.personalTracks.collectAsStateWithLifecycle()
+    val index by viewModel.personalIndex.collectAsStateWithLifecycle()
+    val scanning by viewModel.personalScanning.collectAsStateWithLifecycle()
+    val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri -> if (uri != null) viewModel.addPersonalFolder(uri) }
+    val pickFiles = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> if (uris.isNotEmpty()) viewModel.addPersonalFiles(uris) }
+    var removing by remember { mutableStateOf<com.hybris.app.data.personal.PersonalFiles.Source?>(null) }
+    val tagMap = com.hybris.app.ui.components.LocalTrackTags.current
+    var filter by rememberTagFilter("personal_files")
+    val visible = remember(tracks, tagMap, filter) { filter.apply(tracks) { tagMap[it.id].orEmpty() } }
+
+    LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
+        item(key = "personal_add") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Cartella", color = Color.White)
+                }
+                androidx.compose.material3.OutlinedButton(onClick = { pickFiles.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("File", color = Color.White)
+                }
+                IconButton(onClick = viewModel::rescanPersonal, enabled = !scanning && index.sources.isNotEmpty()) {
+                    if (scanning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+                    else Icon(Icons.Outlined.Refresh, contentDescription = "Rileggi le cartelle", tint = Color.White)
+                }
+            }
+        }
+        items(index.sources, key = { "src-" + it.uri }) { src ->
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    if (src.folder) Icons.Outlined.Folder else Icons.Outlined.AudioFile,
+                    contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                val count = index.entries.count { it.source == src.uri }
+                Text(
+                    if (src.folder) "${src.name} • ${countLabel(count)}" else src.name,
+                    color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = { removing = src }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "Togli ${src.name}", tint = TextSecondary)
+                }
+            }
+        }
+        if (tracks.isEmpty()) {
+            item(key = "personal_empty") {
+                EmptyState(
+                    if (scanning) "Lettura dei file…" else "Nessun file",
+                    "Aggiungi una cartella di musica o dei file audio dal telefono (MP3, FLAC, M4A, OGG, WAV…). " +
+                        "Puoi metterli nelle playlist e nei preferiti come gli altri brani."
+                )
+            }
+        } else {
+            stickyHeader(key = "tag_filter") {
+                val available = remember(tracks, tagMap, filter) {
+                    com.hybris.app.data.tags.TagFilter.available(tracks.map { tagMap[it.id].orEmpty() }, filter)
+                }
+                TagFilterBar(available, filter, visible.size, tracks.size) { filter = it }
+            }
+            filteredTracks(visible, "I tuoi file", filter, viewModel, currentId, downloading, actions)
+        }
+    }
+
+    removing?.let { src ->
+        com.hybris.app.ui.components.GlassAlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Togliere \"${src.name}\"?") },
+            text = { Text("I file sul telefono non vengono cancellati. Nelle playlist restano grigi finché non li aggiungi di nuovo.") },
+            confirmButton = {
+                TextButton(onClick = { viewModel.removePersonalSource(src); removing = null }) { Text("Togli", color = Accent) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Annulla", color = Color.White) } }
+        )
     }
 }
 

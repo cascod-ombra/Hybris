@@ -18,6 +18,11 @@ import kotlinx.serialization.json.put
  */
 object ConnectProtocol {
     const val VERSION = 1
+    /**
+     * Versione con i brani dei tuoi file (`local-…`) in playlist e preferiti. Si usa solo con un
+     * PC che la annuncia (mDNS "pv"=2): un PC vecchio rifiuterebbe l'accesso.
+     */
+    const val VERSION_LOCAL = 2
     /** Prima dell'autenticazione (abbinamento) il PC manda solo messaggi piccoli. */
     const val MAX_PREAUTH = 4 * 1024
     const val MAX_MESSAGE = 8 * 1024 * 1024
@@ -42,6 +47,12 @@ object ConnectProtocol {
     }
 
     fun isVideoId(s: String) = s.length == 11 && s.all { it.isLetterOrDigit() && it.code < 128 || it == '_' || it == '-' }
+
+    /** ID di un tuo file: "local-" e 16 cifre esadecimali minuscole (PersonalFiles). */
+    fun isLocalId(s: String) = s.length == 22 && s.startsWith("local-") && s.substring(6).all { it in '0'..'9' || it in 'a'..'f' }
+
+    /** ID che la sincronizzazione porta con la versione [v] del protocollo. */
+    fun isSyncId(s: String, v: Int) = isVideoId(s) || (v >= VERSION_LOCAL && isLocalId(s))
     private fun cleanText(s: String, max: Int) = s.codePointCount(0, s.length) <= max && s.none { Character.isISOControl(it) }
     private fun cleanUrl(s: String) = s.isEmpty() || (s.length <= MAX_URL && s.startsWith("https://") && s.none { Character.isISOControl(it) || it.isWhitespace() })
 
@@ -62,13 +73,15 @@ object ConnectProtocol {
 
     fun safeUrl(s: String?) = if (s != null && cleanUrl(s)) s else ""
 
-    fun checkTrack(t: WTrack): Boolean =
-        isVideoId(t.id) && cleanText(t.title, MAX_TEXT) && cleanText(t.artists, MAX_TEXT) && t.dur in 0..24 * 3600 && cleanUrl(t.thumb)
+    fun checkTrack(t: WTrack): Boolean = checkTrack(t, VERSION)
 
-    fun checkSnapshot(s: Snapshot): String? {
+    private fun checkTrack(t: WTrack, v: Int): Boolean =
+        isSyncId(t.id, v) && cleanText(t.title, MAX_TEXT) && cleanText(t.artists, MAX_TEXT) && t.dur in 0..24 * 3600 && cleanUrl(t.thumb)
+
+    fun checkSnapshot(s: Snapshot, v: Int = VERSION): String? {
         if (s.tracks.size > MAX_TRACKS || s.favs.size > MAX_TRACKS || s.playlists.size > MAX_PLAYLISTS) return "troppi elementi"
-        if (!s.tracks.all(::checkTrack)) return "brano"
-        if (!s.favs.all(::isVideoId)) return "preferito"
+        if (!s.tracks.all { checkTrack(it, v) }) return "brano"
+        if (!s.favs.all { isSyncId(it, v) }) return "preferito"
         val uids = HashSet<String>()
         var total = 0
         for (p in s.playlists) {
@@ -77,7 +90,7 @@ object ConnectProtocol {
             if (p.src !in setOf("local", "youtube", "spotify") || !cleanUrl(p.url)) return "origine playlist"
             if (p.upd !in 0..MAX_TIME_MS) return "data playlist"
             total += p.ids.size
-            if (p.ids.size > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.all(::isVideoId)) return "brani playlist"
+            if (p.ids.size > MAX_IDS_PER_PLAYLIST || total > MAX_IDS_TOTAL || !p.ids.all { isSyncId(it, v) }) return "brani playlist"
         }
         return null
     }
@@ -99,8 +112,8 @@ object ConnectProtocol {
         is JsonPrimitive -> enc is JsonPrimitive && enc !is JsonNull && enc.isString == orig.isString
     }
 
-    /** Lettura rigida di un messaggio del PC; null se non va. */
-    fun parse(text: String): ServerMsg? {
+    /** Lettura rigida di un messaggio del PC; null se non va. [v]: versione chiesta all'accesso. */
+    fun parse(text: String, v: Int = VERSION): ServerMsg? {
         val m = try {
             val tree = json.parseToJsonElement(text)
             val msg = json.decodeFromJsonElement(ServerMsg.serializer(), tree)
@@ -112,9 +125,9 @@ object ConnectProtocol {
         val ok = when (m) {
             is ServerMsg.Pair2 -> Hex.isHex(m.pc, 32) && cleanText(m.name, 60) && Hex.isHex(m.b, 512) && Hex.isHex(m.c, 64)
             is ServerMsg.Pair4 -> Hex.isHex(m.tok, 64) && cleanText(m.name, 60)
-            is ServerMsg.Hello -> m.v == VERSION && Hex.isHex(m.pc, 32) && cleanText(m.name, 60) && m.gen >= 0
+            is ServerMsg.Hello -> m.v == v && Hex.isHex(m.pc, 32) && cleanText(m.name, 60) && m.gen >= 0
             is ServerMsg.StateMsg -> checkState(m.st)
-            is ServerMsg.Synced -> checkSnapshot(m.snap) == null && m.gen >= 0 && Hex.isHex(m.bid, 32)
+            is ServerMsg.Synced -> checkSnapshot(m.snap, v) == null && m.gen >= 0 && Hex.isHex(m.bid, 32)
             is ServerMsg.Changed -> m.gen >= 0
             is ServerMsg.Err -> cleanText(m.e, 60)
             is ServerMsg.Pong -> true
@@ -130,7 +143,7 @@ object ConnectProtocol {
     private fun obj(t: String, body: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) =
         buildJsonObject { put("t", t); body() }.toString()
 
-    fun auth(dev: String, tok: String) = obj("auth") { put("v", VERSION); put("dev", dev); put("tok", tok) }
+    fun auth(dev: String, tok: String, v: Int = VERSION) = obj("auth") { put("v", v); put("dev", dev); put("tok", tok) }
     fun pair1(dev: String, name: String, a: String) = obj("pair1") { put("v", VERSION); put("dev", dev); put("name", name); put("a", a) }
     fun pair3(c: String) = obj("pair3") { put("c", c) }
     fun toggle() = obj("toggle")

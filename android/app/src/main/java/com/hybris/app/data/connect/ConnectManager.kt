@@ -267,14 +267,19 @@ class ConnectManager(
         else -> e.message ?: "Collegamento perso"
     }
 
+    /** Versione di Connect della sessione: 2 (anche i tuoi file) solo se il PC la annuncia. */
+    @Volatile private var sessionV = ConnectProtocol.VERSION
+
     private suspend fun runSession(p: PairedPc, host: String, port: Int, opened: (ConnectSocket) -> Unit) {
         val token = store.token(p) ?: throw IOException("token illeggibile: riabbina il PC")
         val pin = Hex.decode(p.fp) ?: throw IOException("impronta non valida")
         val s = ConnectSocket.open(host, port, pin)
         opened(s)
         socket = s
-        s.sendText(ConnectProtocol.auth(store.deviceId, Hex.encode(token)))
-        val hello = when (val m = s.readText()?.let(ConnectProtocol::parse)) {
+        val v = if ((found.value[p.pc]?.proto ?: 1) >= ConnectProtocol.VERSION_LOCAL) ConnectProtocol.VERSION_LOCAL else ConnectProtocol.VERSION
+        sessionV = v
+        s.sendText(ConnectProtocol.auth(store.deviceId, Hex.encode(token), v))
+        val hello = when (val m = s.readText()?.let { ConnectProtocol.parse(it, v) }) {
             is ServerMsg.Hello -> m
             is ServerMsg.Err -> throw IOException(if (m.e == "auth") "Il PC non riconosce più questo telefono: riabbinalo" else "Rifiutato (${m.e})")
             else -> throw IOException("Risposta non valida dal PC")
@@ -296,7 +301,7 @@ class ConnectManager(
             requestSync()
             while (true) {
                 val text = s.readText() ?: break
-                when (val m = ConnectProtocol.parse(text) ?: throw ConnectSocket.Rejected("messaggio non valido dal PC")) {
+                when (val m = ConnectProtocol.parse(text, v) ?: throw ConnectSocket.Rejected("messaggio non valido dal PC")) {
                     is ServerMsg.StateMsg -> _remote.value = RemoteState(m.st, SystemClock.elapsedRealtime())
                     is ServerMsg.Synced -> onSynced(p.pc, m)
                     is ServerMsg.Changed -> if (m.gen != store.pc(p.pc)?.gen) requestSync()
@@ -332,7 +337,7 @@ class ConnectManager(
                     again = true
                     return@withLock
                 }
-                val snap = library.snapshot()
+                val snap = library.snapshot(sessionV)
                 if (!force && snap == lastSynced) return@withLock
                 sent = snap
                 inFlight = true
@@ -347,11 +352,12 @@ class ConnectManager(
         var resend = false
         syncLock.withLock {
             inFlight = false
-            val now = library.snapshot()
+            val v = sessionV
+            val now = library.snapshot(v)
             if (now == sent) {
                 // Niente è cambiato sul telefono nel frattempo: si applica l'unione per intero.
-                val changed = library.apply(m.snap)
-                lastSynced = if (changed) library.snapshot() else now
+                val changed = library.apply(m.snap, v)
+                lastSynced = if (changed) library.snapshot(v) else now
                 store.update(pc) { it.copy(bid = m.bid, gen = m.gen, lastSync = System.currentTimeMillis()) }
                 _paired.value = store.pcs()
                 _syncNote.value = if (changed) "Libreria aggiornata dal PC" else "Libreria allineata"

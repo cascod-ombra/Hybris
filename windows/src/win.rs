@@ -150,6 +150,7 @@ const OFN_NOCHANGEDIR: u32 = 0x8;
 const OFN_PATHMUSTEXIST: u32 = 0x800;
 const OFN_FILEMUSTEXIST: u32 = 0x1000;
 const OFN_EXPLORER: u32 = 0x80000;
+const OFN_ALLOWMULTISELECT: u32 = 0x200;
 const CF_UNICODETEXT: u32 = 13;
 const CF_DIB: u32 = 8;
 const GMEM_MOVEABLE: u32 = 0x2;
@@ -195,6 +196,117 @@ pub fn file_dialog_for(owner: isize, save: bool, title: &str, default_name: &str
     }
     let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     Some(std::path::PathBuf::from(String::from_utf16_lossy(&buf[..len])))
+}
+
+/// Dialogo "Apri" con più file: restituisce i percorsi scelti (vuoto se annullato).
+/// Blocca il thread che lo chiama: va chiamato fuori dal thread dell'interfaccia.
+pub fn open_files(owner: isize, title: &str, filter: &str) -> Vec<std::path::PathBuf> {
+    let filter: Vec<u16> = filter.encode_utf16().collect();
+    let title_w = wide(title);
+    // Con molti file la lista è lunga: 64k caratteri bastano per qualche centinaio di nomi.
+    let mut buf = vec![0u16; 65_536];
+    let mut ofn: OpenFileNameW = unsafe { std::mem::zeroed() };
+    ofn.struct_size = std::mem::size_of::<OpenFileNameW>() as u32;
+    ofn.owner = owner as *mut c_void;
+    ofn.filter = filter.as_ptr();
+    ofn.filter_index = 1;
+    ofn.file = buf.as_mut_ptr();
+    ofn.max_file = buf.len() as u32;
+    ofn.title = title_w.as_ptr();
+    ofn.flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_ALLOWMULTISELECT;
+    if unsafe { GetOpenFileNameW(&mut ofn) } == 0 {
+        return Vec::new();
+    }
+    split_multi(&buf)
+}
+
+/// Risultato di un "Apri" a scelta multipla: cartella, poi i nomi dei file, separati da zeri e
+/// chiusi da due zeri; oppure un solo percorso completo se il file è uno.
+fn split_multi(buf: &[u16]) -> Vec<std::path::PathBuf> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    for (i, &c) in buf.iter().enumerate() {
+        if c == 0 {
+            if i == start {
+                break;
+            }
+            parts.push(String::from_utf16_lossy(&buf[start..i]));
+            start = i + 1;
+        }
+    }
+    match parts.len() {
+        0 => Vec::new(),
+        1 => vec![std::path::PathBuf::from(&parts[0])],
+        _ => {
+            let dir = std::path::PathBuf::from(&parts[0]);
+            parts[1..].iter().map(|f| dir.join(f)).collect()
+        }
+    }
+}
+
+#[repr(C)]
+struct BrowseInfoW {
+    owner: *mut c_void,
+    root: *mut c_void,
+    display_name: *mut u16,
+    title: *const u16,
+    flags: u32,
+    callback: *mut c_void,
+    lparam: isize,
+    image: i32,
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHBrowseForFolderW(bi: *mut BrowseInfoW) -> *mut c_void;
+    fn SHGetPathFromIDListW(pidl: *const c_void, path: *mut u16) -> i32;
+}
+
+#[link(name = "ole32")]
+unsafe extern "system" {
+    fn CoInitializeEx(reserved: *const c_void, coinit: u32) -> i32;
+    fn CoUninitialize();
+    fn CoTaskMemFree(p: *mut c_void);
+}
+
+const BIF_RETURNONLYFSDIRS: u32 = 0x1;
+const BIF_NEWDIALOGSTYLE: u32 = 0x40;
+const BIF_NONEWFOLDERBUTTON: u32 = 0x200;
+const COINIT_APARTMENTTHREADED: u32 = 0x2;
+const MAX_PATH: usize = 260;
+
+/// Dialogo di Windows per scegliere una cartella. Blocca il thread che lo chiama: va chiamato
+/// fuori dal thread dell'interfaccia.
+pub fn pick_folder(owner: isize, title: &str) -> Option<std::path::PathBuf> {
+    let title_w = wide(title);
+    let mut name = vec![0u16; MAX_PATH];
+    let mut bi = BrowseInfoW {
+        owner: owner as *mut c_void,
+        root: std::ptr::null_mut(),
+        display_name: name.as_mut_ptr(),
+        title: title_w.as_ptr(),
+        flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
+        callback: std::ptr::null_mut(),
+        lparam: 0,
+        image: 0,
+    };
+    // Lo stile nuovo (ridimensionabile, con la barra degli indirizzi) vuole COM sul thread.
+    let com = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) } >= 0;
+    let pidl = unsafe { SHBrowseForFolderW(&mut bi) };
+    let out = if pidl.is_null() {
+        None
+    } else {
+        // Percorsi lunghi: SHGetPathFromIDListW scrive al massimo MAX_PATH caratteri.
+        let mut path = vec![0u16; MAX_PATH + 1];
+        let ok = unsafe { SHGetPathFromIDListW(pidl, path.as_mut_ptr()) } != 0;
+        unsafe { CoTaskMemFree(pidl) };
+        let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+        (ok && len > 0).then(|| std::path::PathBuf::from(String::from_utf16_lossy(&path[..len])))
+    };
+    if com {
+        unsafe { CoUninitialize() };
+    }
+    out
 }
 
 /// Copia un testo negli appunti di Windows.
@@ -380,5 +492,19 @@ mod tests {
         let (_, _, w, _) = initial_geometry(big, 1.5);
         assert_eq!(w, 2520);
         assert!(work_area().is_some());
+    }
+}
+
+#[cfg(test)]
+mod multi_tests {
+    #[test]
+    fn split_multi_select() {
+        let w = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(super::split_multi(&w("C:\\Musica\\a.flac\0\0")), vec![std::path::PathBuf::from("C:\\Musica\\a.flac")]);
+        assert_eq!(
+            super::split_multi(&w("C:\\Musica\0a.flac\0b è.mp3\0\0")),
+            vec![std::path::PathBuf::from("C:\\Musica\\a.flac"), std::path::PathBuf::from("C:\\Musica\\b è.mp3")]
+        );
+        assert!(super::split_multi(&w("\0\0")).is_empty());
     }
 }

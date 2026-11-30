@@ -69,7 +69,7 @@ pub enum Request {
     Command { dev: String, cmd: Command },
     /// Libreria del telefono da unire a quella del PC; la risposta è il risultato e la nuova
     /// generazione della libreria.
-    Sync { dev: String, name: String, snap: Snapshot, bid: String, reply: mpsc::Sender<Result<(Snapshot, u64, String), String>> },
+    Sync { dev: String, name: String, snap: Snapshot, bid: String, v: u8, reply: mpsc::Sender<Result<(Snapshot, u64, String), String>> },
     Paired { dev: String, name: String },
     /// Dove suona il telefono (vedi `ClientMsg::Route`).
     Route { dev: String, on: bool, playing: bool, title: String },
@@ -641,8 +641,8 @@ fn serve(sh: Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
     if sh.banned(ip) {
         return close(ws);
     }
-    match proto::parse(&first) {
-        Ok(ClientMsg::Auth { dev, tok, .. }) => {
+    match proto::parse(&first, proto::PROTO) {
+        Ok(ClientMsg::Auth { v, dev, tok }) => {
             let tok = unhex(&tok).unwrap_or_default();
             let ok = sh.store.lock().unwrap().check_token(&dev, &tok);
             // Il blocco conta prima della risposta: la connessione dopo lo trova già attivo.
@@ -652,7 +652,7 @@ fn serve(sh: Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
                 return close(ws);
             }
             drop(slot);
-            session(&sh, ws, ip, dev);
+            session(&sh, ws, ip, dev, v);
         }
         Ok(ClientMsg::Pair1 { dev, name, a, .. }) => {
             pair(&sh, &mut ws, ip, &dev, &name, &a);
@@ -699,7 +699,7 @@ fn pair(sh: &Arc<Shared>, ws: &mut Ws, ip: IpAddr, dev: &str, name: &str, a: &st
     let mut ok = send(ws, &ServerMsg::Pair2 { pc: pc_id, name: sh.name.clone(), b: hex(&spake2::to_fixed(&s)), c: hex(&spake2::confirm_server(&key)) });
     if ok {
         ok = match read_text(ws, Instant::now() + PAIR3_DEADLINE) {
-            Read1::Text(txt) => match proto::parse(&txt) {
+            Read1::Text(txt) => match proto::parse(&txt, proto::PROTO) {
                 Ok(ClientMsg::Pair3 { c }) => unhex(&c).is_some_and(|c| ct_eq(&c, &spake2::confirm_client(&key))),
                 _ => false,
             },
@@ -771,7 +771,8 @@ fn to_command(m: ClientMsg) -> Option<Command> {
     })
 }
 
-fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String) {
+/// `v`: versione del protocollo scelta dal telefono (1 o 2), rimandata nel saluto.
+fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String, v: u8) {
     let serial = sh.serial.fetch_add(1, Ordering::SeqCst) + 1;
     {
         let mut live = sh.live.lock().unwrap();
@@ -801,7 +802,7 @@ fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String) {
         c.max_frame_size = Some(proto::MAX_MESSAGE);
     });
     let mut sent_gen = sh.library_gen.load(Ordering::SeqCst);
-    let mut alive = send(&mut ws, &ServerMsg::Hello { v: proto::PROTO, pc: pc_id, name: sh.name.clone(), r#gen: sent_gen });
+    let mut alive = send(&mut ws, &ServerMsg::Hello { v, pc: pc_id, name: sh.name.clone(), r#gen: sent_gen });
     let mut sent_state = 0u64;
     let mut last_rx = Instant::now();
     let (mut window, mut count) = (Instant::now(), 0u32);
@@ -856,7 +857,7 @@ fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String) {
             sh.fail(ip, "troppi messaggi");
             break;
         }
-        let msg = match proto::parse(&text) {
+        let msg = match proto::parse(&text, v) {
             Ok(m) => m,
             Err(why) => {
                 sh.fail(ip, why);
@@ -868,7 +869,7 @@ fn session(sh: &Arc<Shared>, mut ws: Ws, ip: IpAddr, dev: String) {
             ClientMsg::Ping {} => send(&mut ws, &ServerMsg::Pong),
             ClientMsg::Sync { snap, bid } => {
                 let (tx, rx) = mpsc::channel();
-                (sh.handler)(Request::Sync { dev: dev.clone(), name: dev_name.clone(), snap, bid, reply: tx });
+                (sh.handler)(Request::Sync { dev: dev.clone(), name: dev_name.clone(), snap, bid, v, reply: tx });
                 match rx.recv_timeout(SYNC_WAIT) {
                     Ok(Ok((snap, lgen, bid))) => {
                         // Gli altri telefoni collegati vedono il cambio e si risincronizzano.

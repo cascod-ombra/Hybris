@@ -22,6 +22,7 @@ mod gui;
 mod importer;
 mod innertube;
 mod library;
+mod personal;
 mod loudness;
 mod lyrics;
 mod queue;

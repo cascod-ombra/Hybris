@@ -174,6 +174,8 @@ pub(crate) struct LibraryView {
     pub section: usize,
     pub filter: TagFilter,
     pub tags_open: bool,
+    /// Ultimo cambio dei tuoi file già mostrato (personal::generation).
+    pub personal_gen: u64,
 }
 
 /// Quello che serve ai thread di rete.
@@ -639,7 +641,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
             pool: None,
             timer: slint::Timer::default(),
         },
-        libv: LibraryView { section: 0, filter: TagFilter::default(), tags_open: false },
+        libv: LibraryView { section: 0, filter: TagFilter::default(), tags_open: false, personal_gen: 0 },
         page: List::new(),
         fixed: List::new(),
         dialog_list: List::new(),

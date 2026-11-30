@@ -61,6 +61,11 @@ class MusicApp : Application(), ImageLoaderFactory {
         com.hybris.app.data.playlist.PlaylistCoverStore(java.io.File(filesDir, "playlist_covers"))
     }
 
+    /** I tuoi file audio (cartelle e file scelti dal telefono). */
+    val personalFiles: com.hybris.app.data.personal.PersonalFiles by lazy {
+        com.hybris.app.data.personal.PersonalFiles(this) { database.musicDao() }
+    }
+
     /** Scope dell'applicazione per i lavori di avvio in background. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -107,6 +112,8 @@ class MusicApp : Application(), ImageLoaderFactory {
         com.hybris.app.ui.theme.Appearance.loadAppTheme(this)
         appUpdater.start()
         cloud.start()
+        // I tuoi file: nuovi file nelle cartelle seguite, file spariti.
+        appScope.launch { if (personalFiles.index.value.sources.isNotEmpty()) personalFiles.rescan() }
         // All'avvio, in background e senza bloccare la UI: configurazione salvata, poi
         // config.json remoto (validato), poi pulizia degli URL scaduti.
         appScope.launch {

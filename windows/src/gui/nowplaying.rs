@@ -157,6 +157,7 @@ impl App {
     /// Lettura periodica dello stato del player.
     pub fn tick(&mut self) {
         self.sleep_tick();
+        self.personal_tick();
         // Videoclip appena sostituiti dal brano: copertina e durata del brano in coda e in libreria.
         let looks = crate::songswap::take_looks();
         if !looks.is_empty() {
@@ -430,6 +431,12 @@ impl App {
         if list.is_empty() {
             return;
         }
+        // File solo sull'altro dispositivo: restano fuori; si parte dal primo suonabile da `index`.
+        let Some((here, index)) = playable_here(list, index) else {
+            self.toast("Questi file sono solo sull'altro dispositivo");
+            return;
+        };
+        let list = here.as_slice();
         let start = if shuffle { fastrand::usize(..list.len()) } else { index.min(list.len() - 1) };
         diag::log(format!("UI: suono \"{}\" da {source}", list[start].title));
         let mono = self.now.mono();
@@ -442,6 +449,11 @@ impl App {
         if list.is_empty() || self.now.smart_busy {
             return;
         }
+        let Some((here, _)) = playable_here(list, 0) else {
+            self.toast("Questi file sono solo sull'altro dispositivo");
+            return;
+        };
+        let list = here.as_slice();
         if self.now.smart && self.now.queue.source == source {
             self.player.send(Cmd::Shuffle(false));
             return;
@@ -846,5 +858,49 @@ mod progress_tests {
         assert_eq!(progress(0, 0), 0.0);
         assert_eq!(progress(30_000, 120_000), 0.25);
         assert_eq!(progress(200_000, 120_000), 1.0);
+    }
+}
+
+/// I brani della lista che suonano qui e la posizione di partenza: il primo suonabile da `index`
+/// in poi (o il primo in assoluto). None se nessuno è su questo dispositivo.
+pub(crate) fn playable_here(list: &[Track], index: usize) -> Option<(Vec<Track>, usize)> {
+    playable_by(list, index, |t| crate::personal::is_here(&t.id))
+}
+
+fn playable_by(list: &[Track], index: usize, here: impl Fn(&Track) -> bool) -> Option<(Vec<Track>, usize)> {
+    let mut out = Vec::with_capacity(list.len());
+    let mut start = None;
+    for (i, t) in list.iter().enumerate() {
+        if here(t) {
+            if i >= index && start.is_none() {
+                start = Some(out.len());
+            }
+            out.push(t.clone());
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some((out, start.unwrap_or(0)))
+}
+
+#[cfg(test)]
+mod playable_tests {
+    use super::*;
+
+    fn t(id: &str) -> Track {
+        Track { id: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn skips_tracks_that_are_not_here() {
+        let list = vec![t("a"), t("x1"), t("b"), t("x2")];
+        let here = |t: &Track| !t.id.starts_with('x');
+        let (l, i) = playable_by(&list, 1, here).unwrap();
+        assert_eq!(l.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(i, 1); // tocco su x1: parte da b
+        assert_eq!(playable_by(&list, 3, here).unwrap().1, 0); // niente dopo: dal primo
+        assert_eq!(playable_by(&list, 0, here).unwrap().1, 0);
+        assert!(playable_by(&[t("x1")], 0, here).is_none());
     }
 }

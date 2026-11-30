@@ -102,14 +102,15 @@ object ConnectLibraryLogic {
      * Uguale a keep_local_items sul PC: gli ID di YouTube vengono dall'unione, gli altri elementi
      * (file locali) restano dopo lo stesso brano di prima, o in fondo se quel brano non c'è più.
      */
-    fun keepLocalItems(old: List<String>, merged: List<String>): List<String> {
-        if (old.filter(ConnectProtocol::isVideoId) == merged) return old
+    fun keepLocalItems(old: List<String>, merged: List<String>, v: Int = ConnectProtocol.VERSION): List<String> {
+        val synced = { id: String -> ConnectProtocol.isSyncId(id, v) }
+        if (old.filter(synced) == merged) return old
         val head = ArrayList<String>()
         val after = LinkedHashMap<String, MutableList<String>>()
         var prev: String? = null
         for (id in old) {
             when {
-                ConnectProtocol.isVideoId(id) -> prev = id
+                synced(id) -> prev = id
                 prev != null -> after.getOrPut(prev) { ArrayList() }.add(id)
                 else -> head += id
             }
@@ -124,13 +125,14 @@ object ConnectLibraryLogic {
     }
 
     /** Playlist e preferiti nella forma di Connect, già nei limiti che il PC accetta. */
-    fun snapshot(lib: LocalLibrary): Snapshot {
+    /** [v]: versione del protocollo della sessione (dalla 2 anche i tuoi file). */
+    fun snapshot(lib: LocalLibrary, v: Int = ConnectProtocol.VERSION): Snapshot {
         var total = 0
         val playlists = ArrayList<SPlaylist>()
         for (p in lib.playlists) {
             if (playlists.size >= ConnectProtocol.MAX_PLAYLISTS || !Hex.isHex(p.uid, 32)) continue
             val room = minOf(ConnectProtocol.MAX_IDS_PER_PLAYLIST, ConnectProtocol.MAX_IDS_TOTAL - total)
-            val ids = p.ids.filter(ConnectProtocol::isVideoId).distinct().take(room)
+            val ids = p.ids.filter { ConnectProtocol.isSyncId(it, v) }.distinct().take(room)
             total += ids.size
             val name = ConnectProtocol.clean(p.name.trim(), 200).ifBlank { "Playlist" }
             playlists += SPlaylist(
@@ -142,7 +144,7 @@ object ConnectLibraryLogic {
                 upd = p.updatedAt.coerceIn(0, ConnectProtocol.MAX_TIME_MS)
             )
         }
-        val favs = lib.favorites.filter(ConnectProtocol::isVideoId).sorted().take(ConnectProtocol.MAX_TRACKS)
+        val favs = lib.favorites.filter { ConnectProtocol.isSyncId(it, v) }.sorted().take(ConnectProtocol.MAX_TRACKS)
         val used = (playlists.flatMap { it.ids } + favs).toSortedSet()
         val tracks = used.mapNotNull { lib.tracks[it] }.take(ConnectProtocol.MAX_TRACKS).map { t ->
             WTrack(
@@ -157,7 +159,7 @@ object ConnectLibraryLogic {
     }
 
     /** Stesse regole di Library::apply_sync sul PC. */
-    fun plan(lib: LocalLibrary, merged: Snapshot): ConnectPlan {
+    fun plan(lib: LocalLibrary, merged: Snapshot, v: Int = ConnectProtocol.VERSION): ConnectPlan {
         val known = lib.tracks.keys
         val newTracks = merged.tracks.filter { it.id !in known }.map { w ->
             TrackEntity(id = w.id, title = w.title, artist = w.artists, durationSec = w.dur.toLong(), lowResThumbUrl = w.thumb, highResThumbUrl = w.thumb)
@@ -168,7 +170,7 @@ object ConnectLibraryLogic {
         val want = merged.favs.toSet()
         val have = lib.favorites.toSet()
         val favOn = merged.favs.filter { it !in have }
-        val favOff = lib.favorites.filter { it !in want && ConnectProtocol.isVideoId(it) }
+        val favOff = lib.favorites.filter { it !in want && ConnectProtocol.isSyncId(it, v) }
         val keep = merged.playlists.map { it.uid }.toSet()
         val delete = lib.playlists.filter { Hex.isHex(it.uid, 32) && it.uid !in keep }.map { it.id }
         val byUid = lib.playlists.associateBy { it.uid }
@@ -180,7 +182,7 @@ object ConnectLibraryLogic {
                 create += sp
                 continue
             }
-            val ids = keepLocalItems(p.ids, sp.ids)
+            val ids = keepLocalItems(p.ids, sp.ids, v)
             val idsChanged = ids != p.ids
             val urlFill = if (p.url.isNullOrEmpty() && sp.url.isNotEmpty()) sp.url else ""
             if (p.name != sp.name || idsChanged || urlFill.isNotEmpty()) {
@@ -203,11 +205,11 @@ class ConnectLibrary(private val dao: ConnectDao) {
         return LocalLibrary(pls, favs, tracks)
     }
 
-    suspend fun snapshot(): Snapshot = ConnectLibraryLogic.snapshot(local())
+    suspend fun snapshot(v: Int): Snapshot = ConnectLibraryLogic.snapshot(local(), v)
 
     /** true se è cambiato qualcosa. */
-    suspend fun apply(merged: Snapshot): Boolean {
-        val plan = ConnectLibraryLogic.plan(local(), merged)
+    suspend fun apply(merged: Snapshot, v: Int): Boolean {
+        val plan = ConnectLibraryLogic.plan(local(), merged, v)
         if (plan.isEmpty) return false
         dao.apply(plan, System.currentTimeMillis())
         return true

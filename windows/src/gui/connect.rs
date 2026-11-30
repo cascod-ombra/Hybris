@@ -98,6 +98,15 @@ fn w_track(t: &Track) -> WTrack {
     }
 }
 
+/// Brano della coda per lo stato: un tuo file va col segnaposto al posto del suo ID.
+fn queue_track(t: &Track) -> WTrack {
+    let mut w = w_track(t);
+    if crate::personal::is_personal(&t.id) {
+        w.id = proto::queue_placeholder(&t.id);
+    }
+    w
+}
+
 fn track_of(w: &WTrack) -> Track {
     Track {
         id: w.id.clone(),
@@ -135,8 +144,8 @@ impl App {
                 self.connect.routes.insert(dev, Route { on, playing, title });
                 self.refresh_devices();
             }
-            Request::Sync { dev, name, snap, bid, reply } => {
-                let res = self.remote_sync(&dev, &name, &snap, &bid);
+            Request::Sync { dev, name, snap, bid, v, reply } => {
+                let res = self.remote_sync(&dev, &name, &snap, &bid, v);
                 let _ = reply.send(res);
             }
             Request::Paired { name, .. } => {
@@ -263,18 +272,30 @@ impl App {
             self.toast("Niente in riproduzione da passare al telefono");
             return;
         };
+        let skip_mine = crate::personal::is_personal(&q.items[cur].track.id);
         let from = cur.saturating_sub(HANDOFF_BEFORE);
         let to = (from + proto::MAX_PLAY).min(q.items.len());
-        let tracks: Vec<WTrack> = q.items[from..to].iter().map(|x| w_track(&x.track)).collect();
+        // I tuoi file non passano (il telefono può non averli): si parte dal primo brano di
+        // YouTube da quello in ascolto in poi.
+        let window: Vec<(usize, WTrack)> = (from..to).filter(|&i| !crate::personal::is_personal(&q.items[i].track.id)).map(|i| (i, w_track(&q.items[i].track))).collect();
+        let Some(start) = window.iter().position(|(i, _)| *i >= cur) else {
+            self.toast("Niente da passare al telefono: da qui in poi ci sono solo tuoi file");
+            return;
+        };
+        let start_abs = window[start].0;
+        let tracks: Vec<WTrack> = window.into_iter().map(|(_, w)| w).collect();
         let s = self.player.status();
-        let pos = if s.video_id == q.items[cur].track.id { s.position_ms } else { 0 };
+        let pos = if start_abs == cur && s.video_id == q.items[cur].track.id { s.position_ms } else { 0 };
         let src = proto::clean(&q.source, 100);
         let title = q.items[cur].track.title.clone();
         let playing = s.state == PlayState::Playing || s.state == PlayState::Loading;
-        let msg = ServerMsg::Handoff { tracks, start: (cur - from) as u32, pos, src, play: playing };
+        let msg = ServerMsg::Handoff { tracks, start: start as u32, pos, src, play: playing };
         if !c.send_to(dev, &msg) {
             self.toast("Telefono non collegato");
             return;
+        }
+        if skip_mine {
+            self.toast("I tuoi file restano sul PC: il telefono parte dal prossimo brano di YouTube");
         }
         if playing {
             self.player.send(Cmd::Toggle);
@@ -312,7 +333,8 @@ impl App {
             Command::Jump(i, id) => {
                 // L'ID deve coincidere: la coda può essere cambiata mentre il telefono toccava.
                 let q = self.player.queue();
-                if q.items.get(i as usize).is_some_and(|x| x.track.id == id) {
+                let same = |t: &Track| t.id == id || (crate::personal::is_personal(&t.id) && proto::queue_placeholder(&t.id) == id);
+                if q.items.get(i as usize).is_some_and(|x| same(&x.track)) {
                     self.skip(Cmd::Jump(i as usize));
                 }
             }
@@ -331,18 +353,18 @@ impl App {
         }
     }
 
-    fn remote_sync(&mut self, dev: &str, name: &str, phone: &Snapshot, bid: &str) -> Result<(Snapshot, u64, String), String> {
+    fn remote_sync(&mut self, dev: &str, name: &str, phone: &Snapshot, bid: &str, v: u8) -> Result<(Snapshot, u64, String), String> {
         let Some(c) = self.connect.c.clone() else { return Err("off".into()) };
         let dir = c.dir();
-        let pc = self.lib.sync_snapshot();
+        let pc = self.lib.sync_snapshot(v);
         let base = store::base_for(&dir, dev, bid);
         let merged = merge::merge3(base.as_ref(), &pc, phone);
-        proto::check_snapshot(&merged).map_err(|e| {
+        proto::check_snapshot(&merged, v).map_err(|e| {
             crate::diag::log(format!("Connect: unione con \"{name}\" oltre i limiti ({e})"));
             "limiti".to_string()
         })?;
-        let changed = self.lib.apply_sync(&merged);
-        let post = self.lib.sync_snapshot();
+        let changed = self.lib.apply_sync(&merged, v);
+        let post = self.lib.sync_snapshot(v);
         let new_bid = hex(&random::<16>());
         store::save_base(&dir, dev, &new_bid, &post, bid);
         let g = self.lib.sync_gen();
@@ -412,7 +434,7 @@ impl App {
             None => (0, QUEUE_WINDOW.min(q.items.len())),
         };
         let st = State {
-            id: cur.map(|t| t.id.clone()).unwrap_or_default(),
+            id: cur.filter(|t| !crate::personal::is_personal(&t.id)).map(|t| t.id.clone()).unwrap_or_default(),
             title: cur.map(|t| proto::clean(&t.title, 300)).unwrap_or_default(),
             artists: cur.map(|t| proto::clean(&t.artists, 300)).unwrap_or_default(),
             thumb: cur.map(|t| proto::safe_url(&t.high_thumb())).unwrap_or_default(),
@@ -429,7 +451,7 @@ impl App {
             }
             .into(),
             src: proto::clean(&q.source, 100),
-            queue: q.items[from..to].iter().map(|x| w_track(&x.track)).collect(),
+            queue: q.items[from..to].iter().map(|x| queue_track(&x.track)).collect(),
             qoff: from as u32,
             qlen: q.items.len() as u32,
             cur: q.current.map(|i| i as i64).unwrap_or(-1),

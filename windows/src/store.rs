@@ -37,7 +37,7 @@ pub fn step_mb(cur: u64, up: bool) -> u64 {
     STOPS_MB[j]
 }
 
-fn base() -> PathBuf {
+pub(crate) fn base() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Hybris")).unwrap_or_else(diag::data_dir)
 }
 

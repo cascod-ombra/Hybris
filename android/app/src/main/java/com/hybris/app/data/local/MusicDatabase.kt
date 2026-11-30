@@ -107,6 +107,10 @@ abstract class MusicDao {
     @Query("UPDATE tracks SET lowResThumbUrl = :low, highResThumbUrl = :high, durationSec = CASE WHEN :sec > 0 THEN :sec ELSE durationSec END WHERE id = :id")
     abstract suspend fun setLook(id: String, low: String, high: String, sec: Long)
 
+    /** File personale: titolo, artista, durata e copertina vengono dai tag del file. */
+    @Query("UPDATE tracks SET title = :title, artist = :artist, durationSec = :sec, lowResThumbUrl = :art, highResThumbUrl = :art WHERE id = :id")
+    abstract suspend fun updatePersonalMeta(id: String, title: String, artist: String, sec: Long, art: String)
+
     @Query("UPDATE tracks SET localFilePath = :path WHERE id = :id")
     abstract suspend fun updateLocalFilePath(id: String, path: String?)
 
