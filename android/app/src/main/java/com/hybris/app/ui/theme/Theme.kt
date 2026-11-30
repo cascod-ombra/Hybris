@@ -79,10 +79,9 @@ data class HybrisPalette(
 )
 
 /**
- * Fondo dell'app: quasi nero. Non è nero pieno (#000) perché sugli OLED i pixel spenti, quando si
- * riaccendono scorrendo, lasciano scie viola ("smear"); #050505 li tiene appena accesi.
+ * Fondo dell'app: nero pieno (#000), così sugli OLED i pixel del fondo restano spenti.
  */
-val BaseDark = Color(0xFF050505)
+val BaseDark = Color(0xFF000000)
 
 /**
  * Colori del tema. Verde e Oro hanno le palette storiche, gli altri derivano da un solo colore.
@@ -174,7 +173,7 @@ object HybrisThemeState {
 
 private val palette: HybrisPalette get() = paletteOf(HybrisThemeState.effective, HybrisThemeState.coverAccent)
 
-/** Fondo dell'app (#050505). */
+/** Fondo dell'app (nero pieno). */
 val AppBackground: Color get() = palette.background
 
 /** Angoli morbidi ovunque: menu, campi, chip, snackbar e finestre di dialogo. */

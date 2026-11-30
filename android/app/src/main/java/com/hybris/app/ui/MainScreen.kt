@@ -463,7 +463,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         BackHandler(enabled = !showQueue) { showFullPlayer = false }
         // Sfumatura dal colore della copertina al fondo dell'app.
         val coverTint = com.hybris.app.ui.components.rememberCoverColor(player.currentTrack?.lowResThumbUrl, settleMs = 700)
-        val topTint by androidx.compose.animation.animateColorAsState(coverTint ?: DarkSurface, tween(1200, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint")
+        val topTint by androidx.compose.animation.animateColorAsState(coverTint ?: AppBackground, tween(1200, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint")
         // La scheda "In coda" del player legge la coda solo mentre il player è aperto.
         androidx.compose.runtime.DisposableEffect(Unit) {
             viewModel.setQueueVisible(true)
@@ -527,7 +527,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         Box(
             Modifier
                 .fillMaxSize()
-                .background(DarkSurface)
+                .background(AppBackground)
                 .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .statusBarsPadding()
                 .navigationBarsPadding()
