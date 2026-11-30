@@ -178,6 +178,11 @@ pub fn load_image(http: &ureq::Agent, url: &str, px: u32) -> Option<RgbaImage> {
 
 /// Come [`load_image`], con da dove arriva la copertina e quanti byte sono stati letti.
 fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usize) {
+    // Copertina incorporata in un tuo file: è già su disco, niente rete né cache.
+    if url.starts_with(crate::personal::ART_SCHEME) {
+        let img = crate::personal::art_bytes(url).and_then(|b| prepare(&b, url));
+        return (img, Src::Disk, 0);
+    }
     // Riquadri di Sfoglia tutto: si ritaglia una parte ingrandita, quindi si chiede più grande.
     let (duo, url) = match parse_duo(url) {
         Some((t, u)) => (Some(t), u),

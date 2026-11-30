@@ -9,7 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** PC visto in rete. [pairingName] c'è solo nei 60 secondi in cui il PC aspetta un PIN. */
-data class FoundPc(val pc: String, val host: String, val port: Int, val pairingName: String?)
+/** [proto]: versione più alta di Connect che il PC annuncia (1 se non lo dice). */
+data class FoundPc(val pc: String, val host: String, val port: Int, val pairingName: String?, val proto: Int = 1)
 
 /**
  * Cerca i PC con Hybris sulla rete locale (mDNS, `_hybris._tcp`) con NsdManager, solo mentre
@@ -71,9 +72,10 @@ class ConnectDiscovery(context: Context) {
                 val attrs = runCatching { s.attributes }.getOrNull().orEmpty()
                 val v = attrs["v"]?.toString(Charsets.UTF_8)
                 val pairing = attrs["p"]?.toString(Charsets.UTF_8) == "1"
+                val proto = attrs["pv"]?.toString(Charsets.UTF_8)?.toIntOrNull()?.coerceIn(1, ConnectProtocol.VERSION_LOCAL) ?: 1
                 val name = attrs["n"]?.toString(Charsets.UTF_8)?.let { ConnectProtocol.clean(it, 60) }
                 if (host != null && port in 1..65535 && v == "1" && synchronized(lock) { listener != null }) {
-                    _found.value = _found.value + (s.serviceName to FoundPc(s.serviceName, host, port, if (pairing) name ?: "PC" else null))
+                    _found.value = _found.value + (s.serviceName to FoundPc(s.serviceName, host, port, if (pairing) name ?: "PC" else null, proto))
                 }
                 done()
             }

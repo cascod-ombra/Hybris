@@ -15,7 +15,7 @@ pub struct Advertiser {
 impl Advertiser {
     pub fn start(pc_id: &str, port: u16, pairing_name: Option<&str>) -> Result<Advertiser, String> {
         let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
-        let mut props: Vec<(&str, &str)> = vec![("v", "1"), ("p", if pairing_name.is_some() { "1" } else { "0" })];
+        let mut props: Vec<(&str, &str)> = vec![("v", "1"), ("pv", "2"), ("p", if pairing_name.is_some() { "1" } else { "0" })];
         if let Some(n) = pairing_name {
             props.push(("n", n));
         }

@@ -110,4 +110,32 @@ class ConnectProtocolTest {
         assertTrue(!ConnectProtocol.isVideoId("dQw4w9WgXcè"))
         assertTrue(!ConnectProtocol.isVideoId("/storage/x"))
     }
+    @Test
+    fun localFilesOnlyFromVersion2() {
+        val mine = "local-4f92bbe82ecdce41"
+        val synced = """{"t":"synced","snap":{"tracks":[{"id":"$mine","title":"Onda"}],"playlists":[{"uid":"$pc","name":"Mia","src":"local","url":"","ids":["$mine","dQw4w9WgXcQ"],"upd":1}],"favs":["$mine"]},"gen":3,"bid":"$bid"}"""
+        assertNull("un PC alla versione 1 non li manda mai", ConnectProtocol.parse(synced))
+        assertNotNull(ConnectProtocol.parse(synced, ConnectProtocol.VERSION_LOCAL))
+        assertNull(ConnectProtocol.parse(synced.replace(mine, "local-../../x00000000"), ConnectProtocol.VERSION_LOCAL))
+        // Il saluto deve tornare con la versione chiesta.
+        val hello2 = """{"t":"hello","v":2,"pc":"$pc","name":"PC","gen":0}"""
+        assertNull(ConnectProtocol.parse(hello2))
+        assertNotNull(ConnectProtocol.parse(hello2, 2))
+        // Coda del PC con un tuo file: arriva col segnaposto, che è un ID valido.
+        assertTrue(ConnectProtocol.isVideoId("-4f92bbe82e"))
+        assertTrue(ConnectProtocol.isLocalId(mine))
+        assertTrue(!ConnectProtocol.isLocalId("local-4F92BBE82ECDCE41"))
+        assertTrue(ConnectProtocol.auth("d", "t", 2).contains("\"v\":2"))
+    }
+
+    @Test
+    fun libraryKeepsOrSyncsLocalFilesByVersion() {
+        val mine = "local-4f92bbe82ecdce41"
+        val a = "aaaaaaaaaaa"
+        val b = "bbbbbbbbbbb"
+        // Versione 1: il tuo file non si sincronizza e resta dopo lo stesso brano.
+        assertEquals(listOf(b, a, mine), ConnectLibraryLogic.keepLocalItems(listOf(a, mine, b), listOf(b, a)))
+        // Versione 2: segue l'ordine dell'unione.
+        assertEquals(listOf(mine, b, a), ConnectLibraryLogic.keepLocalItems(listOf(a, mine, b), listOf(mine, b, a), 2))
+    }
 }

@@ -34,6 +34,9 @@ impl Track {
     /// Copertina grande: le miniature di YouTube Music si chiedono alla misura voluta,
     /// per i video si passa a hqdefault (come highResThumbUrl su Android).
     pub fn high_thumb(&self) -> String {
+        if crate::personal::is_personal(&self.id) {
+            return self.thumbnail.clone();
+        }
         if self.thumbnail.is_empty() {
             return format!("https://i.ytimg.com/vi/{}/hqdefault.jpg", self.id);
         }
@@ -41,6 +44,9 @@ impl Track {
     }
 
     pub fn low_thumb(&self) -> String {
+        if crate::personal::is_personal(&self.id) {
+            return self.thumbnail.clone();
+        }
         if self.thumbnail.is_empty() { format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", self.id) } else { self.thumbnail.clone() }
     }
 }

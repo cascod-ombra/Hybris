@@ -42,6 +42,7 @@ export struct Block {
     favorite: bool,
     flag: bool,
     flag2: bool,
+    dim: bool,
     mode: int,
     value: float,
     color: color,
@@ -81,6 +82,8 @@ component TrackRowView inherits Rectangle {
     callback menu(string, int, length, length);
     property <length> row-h: root.b.tags != "" ? 72px : 64px;
     height: root.row-h;
+    // File che qui non c'è: la riga resta, spenta (il tocco spiega dove aggiungerlo).
+    opacity: root.b.dim ? 0.45 : 1;
     background: handle-dy != 0 ? Theme.elevated : ta.has-hover ? Theme.hover : transparent;
     z: handle-dy != 0 ? 10 : 0;
     property <length> handle-dy: 0px;

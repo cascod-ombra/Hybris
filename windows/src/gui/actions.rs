@@ -221,6 +221,9 @@ impl App {
         self.ui.global::<MenuState>().set_open(false);
         let Some(item) = items.into_iter().nth(i) else { return };
         match item.action {
+            MenuAction::PlayNext(t) | MenuAction::Enqueue(t) if !crate::personal::is_here(&t.id) => {
+                self.toast("Questo file è solo sull'altro dispositivo");
+            }
             MenuAction::PlayNext(t) => {
                 self.player.send(Cmd::Enqueue(vec![t], true));
                 self.toast("Riprodotto dopo il brano in ascolto");
@@ -384,6 +387,7 @@ impl App {
                 }
                 Origin::Local(_) if self.top_local().is_some_and(|v| v.selection.is_some()) => self.toggle_select(&tr.id),
                 Origin::Local(_) if self.top_local().is_some_and(|v| v.edit) => {}
+                _ if !crate::personal::is_here(&tr.id) => self.toast("Questo file è solo sull'altro dispositivo: aggiungilo anche qui in \"I tuoi file\""),
                 _ => self.play_tracks(&t.list, t.index, &t.source, false, t.filtered),
             },
             "select" => self.toggle_select(&tr.id),
@@ -489,6 +493,13 @@ impl App {
                 1 => self.open_import(),
                 _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new() }),
             },
+            ("personal-add", "button") => self.personal_add(j),
+            ("personal-source", "button") => {
+                if let Some(s) = crate::personal::snapshot().sources.get(j).cloned() {
+                    self.toast(format!("Tolto \"{}\": i suoi brani restano in playlist, spenti finché non torna", s.name));
+                    std::thread::spawn(move || crate::personal::remove(&s.path));
+                }
+            }
             ("library-pinned", _) => {
                 self.libv.section = j.clamp(1, 2);
                 self.libv.filter = TagFilter::default();
@@ -497,7 +508,7 @@ impl App {
             }
             ("library-section", "chip") => {
                 // Toccare di nuovo la sezione aperta torna a Playlist (come Android).
-                let s = j.min(3);
+                let s = j.min(4);
                 self.libv.section = if self.libv.section == s && s != 0 { 0 } else { s };
                 self.libv.filter = TagFilter::default();
                 self.libv.tags_open = false;
@@ -780,6 +791,49 @@ impl App {
     }
 
     /// Brani offline con i loro dati dalla libreria, dal più recente.
+    /// Pulsanti di "I tuoi file": 0 cartella, 1 file, 2 rileggi.
+    fn personal_add(&mut self, j: usize) {
+        if j == 2 {
+            std::thread::spawn(crate::personal::rescan);
+            return;
+        }
+        let owner = crate::win::foreground();
+        std::thread::spawn(move || {
+            let (paths, folder) = if j == 0 {
+                (crate::win::pick_folder(owner, "Scegli una cartella di musica").into_iter().collect::<Vec<_>>(), true)
+            } else {
+                let filter = "File audio\0*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wav;*.aiff;*.aif;*.webm;*.mka\0Tutti i file\0*.*\0\0";
+                let files: Vec<_> = crate::win::open_files(owner, "Scegli dei file audio", filter).into_iter().filter(|p| crate::personal::is_audio_name(&p.to_string_lossy())).collect();
+                (files, false)
+            };
+            if paths.is_empty() {
+                return;
+            }
+            let added = crate::personal::add(&paths, folder);
+            let n = crate::personal::snapshot().entries.len();
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| {
+                    app.toast(if added == 0 { "Era già tra i tuoi file".to_string() } else { format!("I tuoi file: {}", count_label(n)) });
+                })
+            });
+        });
+    }
+
+    /// I tuoi file sono cambiati (aggiunte, rimozioni, nuova lettura): i brani entrano nella
+    /// libreria e la pagina si ridisegna.
+    pub fn personal_tick(&mut self) {
+        crate::personal::start();
+        let g = crate::personal::generation();
+        if g == self.libv.personal_gen {
+            return;
+        }
+        self.libv.personal_gen = g;
+        let ix = crate::personal::snapshot();
+        let tracks: Vec<Track> = ix.entries.iter().map(crate::personal::to_track).collect();
+        self.lib.remember_many(&tracks);
+        self.render();
+    }
+
     pub fn offline_tracks(&self) -> Vec<Track> {
         crate::store::offline_ids().iter().filter_map(|id| self.lib.track(id)).collect()
     }
@@ -788,6 +842,13 @@ impl App {
     /// o in corso si saltano.
     pub fn download_tracks(&mut self, tracks: Vec<Track>) {
         let mut seen = BTreeSet::new();
+        // I tuoi file sono già su disco: non si scaricano.
+        let n_in = tracks.len();
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| !crate::personal::is_personal(&t.id)).collect();
+        if n_in > 0 && tracks.is_empty() {
+            self.toast(if n_in == 1 { "È già un tuo file, non serve scaricarlo" } else { "Sono già tuoi file, non serve scaricarli" });
+            return;
+        }
         let todo: Vec<Track> = tracks
             .into_iter()
             .filter(|t| seen.insert(t.id.clone()) && !crate::store::is_offline(&t.id) && !crate::store::is_downloading(&t.id))
@@ -1107,7 +1168,7 @@ impl App {
         if !st.key.needs_meta() {
             return;
         }
-        let missing: Vec<String> = self.lib.playlist_tracks(uid).into_iter().filter(|t| !self.lib.has_meta(&t.id)).map(|t| t.id).collect();
+        let missing: Vec<String> = self.lib.playlist_tracks(uid).into_iter().filter(|t| !self.lib.has_meta(&t.id) && !crate::personal::is_personal(&t.id)).map(|t| t.id).collect();
         if missing.is_empty() {
             return;
         }
@@ -2044,7 +2105,7 @@ impl App {
             let path = if to_clipboard {
                 None
             } else {
-                match crate::win::file_dialog_for(owner, true, "Salva l'immagine del Wrapped", &name, "Immagine PNG (*.png) *.png Tutti i file *.*  ", "png") {
+                match crate::win::file_dialog_for(owner, true, "Salva l'immagine del Wrapped", &name, "Immagine PNG (*.png)\0*.png\0Tutti i file\0*.*\0\0", "png") {
                     Some(p) => Some(p),
                     None => return,
                 }

@@ -1351,6 +1351,10 @@ impl Control {
         }
         self.gate.lock().unwrap().open_next(&next.id);
         self.prefetched = Some(next.id.clone());
+        // Un tuo file è già su disco: niente URL da preparare.
+        if crate::personal::is_personal(&next.id) {
+            return;
+        }
         let left = st.duration_ms.saturating_sub(pos);
         if self.ex.is_cached(&next.id, self.quality) {
             diag::log(format!("Successivo {}: URL già pronto (mancano {left} ms)", next.id));
@@ -1521,18 +1525,38 @@ fn play_track(
     q: AudioQuality,
 ) -> Option<Outcome> {
     let id = ctl.video_id.as_str();
-    if !crate::extractor::is_video_id(id) {
+    let personal = crate::personal::is_personal(id);
+    if !personal && !crate::extractor::is_video_id(id) {
         return Some(Outcome::Unplayable("ID del brano non valido".into()));
     }
+    // Uno dei tuoi file: si legge dal suo percorso, con l'estensione come indizio del formato.
+    let mine = if personal {
+        let Some(p) = crate::personal::path_for(id) else {
+            return Some(Outcome::Unplayable("il file non è su questo PC (spostato, cancellato o solo sull'altro dispositivo)".into()));
+        };
+        match std::fs::File::open(&p) {
+            Ok(f) => Some((p, f)),
+            Err(e) => return Some(Outcome::Unplayable(format!("file non leggibile: {e}"))),
+        }
+    } else {
+        None
+    };
+    let mut ext: Option<String> = None;
     // Brano già su disco (offline o in cache): niente rete.
-    let local = crate::store::find(id, q).filter(|l| keep_local(ex, id, l, q)).and_then(|l| match std::fs::File::open(&l.path) {
+    let local = if personal { None } else { crate::store::find(id, q) }.filter(|l| keep_local(ex, id, l, q)).and_then(|l| match std::fs::File::open(&l.path) {
         Ok(f) => Some((l, f)),
         Err(e) => {
             diag::log(format!("{id}: file su disco non leggibile ({e}), lo prendo dalla rete"));
             None
         }
     });
-    let (media, dl, opus, length_ms, kbps, client): (Box<dyn MediaSource>, Option<Arc<DlShared>>, bool, u64, i64, String) = if let Some((l, f)) = local {
+    let (media, dl, opus, length_ms, kbps, client): (Box<dyn MediaSource>, Option<Arc<DlShared>>, bool, u64, i64, String) = if let Some((p, f)) = mine {
+        let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
+        let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
+        ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
+        (Box::new(f), None, false, len_ms, kbps, "file personale".into())
+    } else if let Some((l, f)) = local {
         let bytes = f.metadata().map(|m| m.len()).unwrap_or(0);
         let len_ms = sh.queue.lock().unwrap().current_track().filter(|t| t.id == id).map(|t| t.duration_sec() * 1000).unwrap_or(0);
         // Brano senza durata nei dati (es. da "Ascoltati di recente"): la dice l'intestazione WebM;
@@ -1575,7 +1599,7 @@ fn play_track(
     (Box::new(src), Some(dl), resolved.format.is_opus(), resolved.length_seconds * 1000, resolved.format.kbps(), resolved.client.clone())
     };
     let mut hint = Hint::new();
-    hint.with_extension(if opus { "webm" } else { "m4a" });
+    hint.with_extension(ext.as_deref().unwrap_or(if opus { "webm" } else { "m4a" }));
     let mss = MediaSourceStream::new(media, MediaSourceStreamOptions::default());
     let probed = symphonia::default::get_probe().probe(&hint, mss, FormatOptions::default(), MetadataOptions::default());
     let mut format = match probed {
@@ -1633,11 +1657,11 @@ fn play_track(
     if ctl.start_ms > 0 {
         ctl.seek.lock().unwrap().get_or_insert(ctl.start_ms);
     }
-    let codec = if opus { "Opus" } else { "AAC" };
+    let codec = if personal { decoder.codec_info().short_name.to_uppercase() } else if opus { "Opus".into() } else { "AAC".into() };
     set_status(sh, ctl, |st| {
         st.state = if ctl.paused.load(Ordering::Relaxed) { PlayState::Paused } else { PlayState::Playing };
         st.duration_ms = length_ms;
-        st.codec = codec.into();
+        st.codec = codec.clone();
         st.kbps = kbps;
         st.client = client.clone();
         st.rate = rate;
@@ -1649,7 +1673,7 @@ fn play_track(
     let mut loud = crate::loudness::get(id);
     let mut chain = crate::dsp::Chain::new(rate, channels);
     let mut fx_seen = 0u64;
-    if loud.is_none() && dl.is_none() && sh.fx.lock().unwrap().normalize && online() {
+    if !personal && loud.is_none() && dl.is_none() && sh.fx.lock().unwrap().normalize && online() {
         let (ex, id) = (ex.clone(), id.to_string());
         thread::spawn(move || {
             if let Err(e) = ex.resolve(&id, q) {
