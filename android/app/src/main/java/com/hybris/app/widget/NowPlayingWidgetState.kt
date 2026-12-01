@@ -16,7 +16,9 @@ data class NowPlaying(
      * true = il servizio di riproduzione è vivo in questo processo e accetta i comandi;
      * false = brano letto dalla coda salvata, app chiusa: si può solo far ripartire l'ascolto.
      */
-    val live: Boolean
+    val live: Boolean,
+    /** Id del brano (per non mostrarlo anche tra gli ascoltati di recente). */
+    val trackId: String? = null
 )
 
 /**

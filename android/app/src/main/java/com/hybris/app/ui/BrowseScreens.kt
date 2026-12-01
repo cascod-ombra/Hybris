@@ -83,6 +83,8 @@ sealed interface Detail {
     data class Discography(val browseId: String, val params: String?, val title: String) : Detail
     data object Stats : Detail
     data class Category(val key: String, val title: String) : Detail
+    /** Programma podcast: [id] è la sua playlist di puntate. */
+    data class Podcast(val id: String, val title: String, val author: String, val thumbUrl: String) : Detail
 
     fun encode(): String = when (this) {
         is Artist -> listOf("artist", id, name, "")
@@ -91,6 +93,7 @@ sealed interface Detail {
         is Discography -> listOf("disco", browseId, title, params.orEmpty())
         Stats -> listOf("stats", "", "", "")
         is Category -> listOf("category", key, title, "")
+        is Podcast -> listOf("podcast", id, title, author, thumbUrl)
     }.joinToString(SEP)
 
     companion object {
@@ -105,6 +108,7 @@ sealed interface Detail {
                 "disco" -> Discography(p[1], p[3].ifEmpty { null }, p[2])
                 "stats" -> Stats
                 "category" -> Category(p[1], p[2])
+                "podcast" -> Podcast(p[1], p[2], p[3], p.getOrElse(4) { "" })
                 else -> null
             }
         }
@@ -136,6 +140,7 @@ fun DetailScreen(
         is Detail.Discography -> DiscographyScreen(detail, viewModel, nav)
         Detail.Stats -> StatsScreen(viewModel, nav)
         is Detail.Category -> CategoryScreen(detail, viewModel, nav)
+        is Detail.Podcast -> PodcastShowScreen(detail, viewModel, nav, currentId)
     }
 }
 

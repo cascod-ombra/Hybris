@@ -49,10 +49,21 @@ class NowPlayingWidgetStateTest {
     }
 
     @Test
-    fun coverFillsTheHeightButLeavesRoomForTitleAndButtons() {
-        val side = { w: Int, h: Int -> HybrisWidget.coverSide(w.dp, h.dp).value.toInt() }
-        assertEquals(60, side(360, 72))   // 4×1: alta quanto il widget meno 6 dp sopra e sotto
-        assertEquals(108, side(360, 160)) // 4×2: si ferma dove servono titolo e tasti
-        assertEquals(40, side(180, 56))   // stretto al minimo: mai sotto i 40 dp
+    fun widgetPicksTheFormThatFitsItsSpace() {
+        val form = { w: Int, h: Int -> HybrisWidget.formOf(w.dp, h.dp) }
+        assertEquals(HybrisWidget.Form.BAR, form(360, 72))     // 4×1
+        assertEquals(HybrisWidget.Form.TINY, form(150, 56))    // 2×1: solo copertina e Play
+        assertEquals(HybrisWidget.Form.SMALL, form(160, 160))  // 2×2
+        assertEquals(HybrisWidget.Form.MEDIUM, form(360, 160)) // 4×2
+        assertEquals(HybrisWidget.Form.LARGE, form(360, 380))  // 4×4
+        assertEquals(HybrisWidget.Form.SMALL, form(160, 380))  // stretto e alto: resta piccolo
+    }
+
+    @Test
+    fun proWidgetStylesFallBackToAdaptiveWithoutLicence() {
+        assertEquals(WidgetStyle.ADATTIVO, WidgetStyle.effective(WidgetStyle.COPERTINA, unlocked = false))
+        assertEquals(WidgetStyle.COPERTINA, WidgetStyle.effective(WidgetStyle.COPERTINA, unlocked = true))
+        assertEquals(WidgetStyle.ADATTIVO, WidgetStyle.effective(WidgetStyle.ADATTIVO, unlocked = false))
+        assertEquals(listOf(false, true, true, true), WidgetStyle.entries.map { it.premium })
     }
 }

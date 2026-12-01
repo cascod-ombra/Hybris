@@ -455,7 +455,8 @@ fun MiniPlayer(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrevious: () -> Unit,
-    onConnect: () -> Unit = {}
+    onConnect: () -> Unit = {},
+    neighbors: com.hybris.app.ui.Neighbors = com.hybris.app.ui.Neighbors()
 ) {
     val track = state.currentTrack ?: return
     val connected = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.hybris.app.MusicApp)
@@ -476,9 +477,26 @@ fun MiniPlayer(
         ) {
             CoverImage(track.lowResThumbUrl, Modifier.size(44.dp))
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(track.title, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(track.artist, color = Color.White.copy(alpha = 0.72f), maxLines = 1, modifier = Modifier.scrollIfLong(forever = true), fontSize = 12.sp)
+            // Come su Spotify: titolo e artista scorrono col dito ed entra il brano accanto.
+            TrackSwipe(
+                currentKey = track.id,
+                hasPrevious = neighbors.previous != null,
+                hasNext = state.hasNext,
+                onPrevious = onPrevious,
+                onNext = onNext,
+                modifier = Modifier.weight(1f),
+                commitFraction = 0.3f,
+                gap = 24.dp
+            ) { page ->
+                val t = when (page) {
+                    SwipePage.CURRENT -> track
+                    SwipePage.NEXT -> neighbors.next
+                    SwipePage.PREVIOUS -> neighbors.previous
+                }
+                Column(Modifier.fillMaxWidth()) {
+                    Text(t?.title.orEmpty(), color = Color.White, maxLines = 1, modifier = if (page == SwipePage.CURRENT) Modifier.scrollIfLong(forever = true) else Modifier, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text(t?.artist.orEmpty(), color = Color.White.copy(alpha = 0.72f), maxLines = 1, modifier = if (page == SwipePage.CURRENT) Modifier.scrollIfLong(forever = true) else Modifier, fontSize = 12.sp)
+                }
             }
             // Connect come in Spotify: apre i dispositivi; col colore del tema quando collegato al PC.
             IconButton(onClick = onConnect) {

@@ -11,6 +11,12 @@ use crate::i18n::tr;
 const PAGE_ARTIST: &str = "MUSIC_PAGE_TYPE_ARTIST";
 const PAGE_ALBUM: &str = "MUSIC_PAGE_TYPE_ALBUM";
 const PAGE_PLAYLIST: &str = "MUSIC_PAGE_TYPE_PLAYLIST";
+const PAGE_PODCAST_SHOW: &str = "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE";
+const PAGE_EPISODE: &str = "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE";
+const VIDEO_EPISODE: &str = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE";
+/// Filtri "Podcast" e "Puntate" della ricerca di music.youtube.com.
+const PARAMS_PODCASTS: &str = "EgWKAQJQAWoMEA4QChADEAQQCRAF";
+const PARAMS_EPISODES: &str = "EgWKAQJIAWoMEA4QChADEAQQCRAF";
 /// Rete di sicurezza contro token che non finiscono: 100 brani a pagina = 50.000 brani.
 const MAX_PAGES: usize = 500;
 const TYPE_LABELS: [&str; 4] = ["Brano", "Video", "Episodio", "Song"];
@@ -38,6 +44,25 @@ pub struct PlaylistItem {
     pub title: String,
     pub subtitle: String,
     pub thumb: String,
+}
+
+/// Programma podcast. `id` è la playlist delle puntate (la pagina "MPSP<id>" del sito si legge
+/// come playlist "VL<id>").
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PodcastItem {
+    pub id: String,
+    pub title: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub thumb: String,
+}
+
+/// Ricerca in modalità Podcast: programmi e puntate, niente musica.
+#[derive(Clone, Debug, Default)]
+pub struct PodcastResults {
+    pub shows: Vec<PodcastItem>,
+    pub episodes: Vec<Track>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -338,6 +363,9 @@ fn split_subtitle(rs: &[Value]) -> SubtitleParts {
 
 enum Parsed {
     Song(Track, bool),
+    /// Puntata di un podcast: ha la sua ricerca, mai tra i brani.
+    Episode(Track),
+    Podcast(PodcastItem),
     Artist(ArtistItem),
     Album(AlbumItem),
     Playlist(PlaylistItem),
@@ -381,6 +409,22 @@ fn parse_list_item(r: &Value, default_artist: Option<&str>, default_thumb: &str)
             .flat_map(|c| runs_text(*c).split(" • ").map(|s| s.trim().to_string()).collect::<Vec<_>>())
             .find(|s| s.contains("riproduzioni") || s.contains("visualizzazioni"))
             .unwrap_or_default();
+        // Puntata: lo dice il tipo del video, la pagina del titolo o il link al programma.
+        let show = second.iter().find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_PODCAST_SHOW));
+        let title_page = col0.first().and_then(|x| page_type(x.get("navigationEndpoint")));
+        if show.is_some() || title_page == Some(PAGE_EPISODE) || video_type == Some(VIDEO_EPISODE) || r.to_string().contains(VIDEO_EPISODE) {
+            // Sotto il titolo: "Puntata • 23 nov • Programma". L'autore è il programma.
+            let show_name = show.map(|x| str_of(x, "text").trim().to_string()).filter(|s| !s.is_empty()).or_else(|| default_artist.map(str::to_string)).unwrap_or_default();
+            let date = subtitle
+                .split(" • ")
+                .map(str::trim)
+                .find(|f| !f.is_empty() && *f != show_name && !TYPE_LABELS.contains(f) && *f != "Puntata" && parse_duration(f).is_none())
+                .unwrap_or("")
+                .to_string();
+            let mut t = make_track(vid, title, if show_name.is_empty() { tr("Podcast") } else { &show_name }, duration, &thumb);
+            t.plays = date;
+            return Some(Parsed::Episode(t));
+        }
         let main = parts.main_artist.clone().or_else(|| if parts.artists.is_empty() { default_artist.map(str::to_string) } else { None });
         let mut t = make_track(vid, title, &artist, duration, &thumb);
         t.plays = plays;
@@ -393,6 +437,13 @@ fn parse_list_item(r: &Value, default_artist: Option<&str>, default_thumb: &str)
         Some(PAGE_ARTIST) => Some(Parsed::Artist(ArtistItem { id: rf.browse_id, name: title.into(), subtitle, thumb })),
         Some(PAGE_ALBUM) => Some(Parsed::Album(AlbumItem { id: rf.browse_id, title: title.into(), is_single: is_single_label(&subtitle), subtitle, thumb })),
         Some(PAGE_PLAYLIST) => Some(Parsed::Playlist(PlaylistItem { id: rf.browse_id, title: title.into(), subtitle, thumb })),
+        // "Podcast • Autore" nella ricerca Tutto, solo "Autore" in quella dei podcast.
+        Some(PAGE_PODCAST_SHOW) => Some(Parsed::Podcast(PodcastItem {
+            id: rf.browse_id.strip_prefix("MPSP").unwrap_or(&rf.browse_id).to_string(),
+            title: title.into(),
+            author: subtitle.split(" • ").map(str::trim).filter(|s| !s.is_empty()).last().unwrap_or("").to_string(),
+            thumb,
+        })),
         _ => None,
     }
 }
@@ -419,6 +470,10 @@ fn parse_top_card(card: &Value) -> Option<TopResult> {
     let thumb = best_thumb(card.get("thumbnail"), 544);
     let nav = title_run.get("navigationEndpoint");
     if let Some(vid) = nav.and_then(|n| get(n, &["watchEndpoint", "videoId"])).and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        // Una puntata di podcast non è un risultato musicale.
+        if page_type(nav) == Some(VIDEO_EPISODE) || sub_runs.iter().any(|r| page_type(r.get("navigationEndpoint")) == Some(PAGE_PODCAST_SHOW)) {
+            return None;
+        }
         let parts = split_subtitle(sub_runs);
         let artist = if parts.artists.is_empty() { "Artista sconosciuto".to_string() } else { parts.artists };
         let mut t = make_track(vid, title, &artist, parts.duration_sec, &thumb);
@@ -526,6 +581,7 @@ impl YtMusic<'_> {
                 Parsed::Artist(a) => Some(Filtered::Artist(a)),
                 Parsed::Album(a) => Some(Filtered::Album(a)),
                 Parsed::Playlist(p) => Some(Filtered::Playlist(p)),
+                Parsed::Episode(_) | Parsed::Podcast(_) => None,
             })
             .collect();
         Ok(dedup_by(items, |f| match f {
@@ -534,6 +590,13 @@ impl YtMusic<'_> {
             Filtered::Album(a) => a.id.clone(),
             Filtered::Playlist(p) => p.id.clone(),
         }))
+    }
+
+    /// Ricerca podcast: programmi e puntate (filtri "Podcast" e "Puntate" del sito), mai musica.
+    pub fn search_podcasts(&self, query: &str) -> R<PodcastResults> {
+        let shows = self.it.music("search", json!({"query": query, "params": PARAMS_PODCASTS}))?;
+        let episodes = self.it.music("search", json!({"query": query, "params": PARAMS_EPISODES}))?;
+        Ok(parse_podcasts(&shows, &episodes))
     }
 
     /// Solo brani (filtro "Brani"): importazione Spotify e ricerca di riserva.
@@ -603,7 +666,8 @@ impl YtMusic<'_> {
                     break;
                 }
                 match parse_list_item(r, None, &thumb) {
-                    Some(Parsed::Song(t, _)) => {
+                    // Le puntate di un programma si leggono come una playlist.
+                    Some(Parsed::Song(t, _) | Parsed::Episode(t)) => {
                         if collected.iter().any(|c| c.id == t.id) {
                             // Le pagine successive ripetono brani già letti: solo nella prima è un doppione vero.
                             if !first_page {
@@ -878,12 +942,20 @@ pub fn parse_suggestions(v: &Value) -> Suggestions {
                         Parsed::Artist(a) => Filtered::Artist(a),
                         Parsed::Album(a) => Filtered::Album(a),
                         Parsed::Playlist(p) => Filtered::Playlist(p),
+                        // Suggerimenti della ricerca musicale: niente podcast.
+                        Parsed::Episode(_) | Parsed::Podcast(_) => continue,
                     });
                 }
             }
         }
     }
     out
+}
+
+pub fn parse_podcasts(shows: &Value, episodes: &Value) -> PodcastResults {
+    let shows = collect_list_items(search_sections(shows)).into_iter().filter_map(|r| if let Some(Parsed::Podcast(p)) = parse_list_item(r, None, "") { Some(p) } else { None }).collect();
+    let episodes = collect_list_items(search_sections(episodes)).into_iter().filter_map(|r| if let Some(Parsed::Episode(t)) = parse_list_item(r, None, "") { Some(t) } else { None }).collect();
+    PodcastResults { shows: dedup_by(shows, |p: &PodcastItem| p.id.clone()), episodes: dedup_by(episodes, |t: &Track| t.id.clone()) }
 }
 
 pub fn parse_search_all(v: &Value) -> SearchAll {
@@ -904,7 +976,8 @@ pub fn parse_search_all(v: &Value) -> SearchAll {
             Some(Parsed::Artist(a)) => artists.push(a),
             Some(Parsed::Album(a)) => albums.push(a),
             Some(Parsed::Playlist(p)) => playlists.push(p),
-            None => {}
+            // Le puntate e i programmi hanno la loro ricerca: qui solo musica.
+            Some(Parsed::Episode(_) | Parsed::Podcast(_)) | None => {}
         }
     }
     let (top_artist_id, top_artist_name) = match &top {
@@ -1053,6 +1126,31 @@ mod tests {
                 {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": sub}}}
             ]
         }})
+    }
+
+    #[test]
+    fn podcasts_stay_out_of_music_search() {
+        // Forme di dicembre 2026: puntata con il programma collegato sotto il titolo, programma
+        // con la pagina "MPSP…".
+        let show_run = json!({"text": "Il Programma", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPSPPLshow", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_PODCAST_SHOW}}}}});
+        let episode = song_item("eeeeeeeeeee", "Ep.1 Ospite", vec![json!({"text": "Puntata"}), json!({"text": " • "}), json!({"text": "23 nov"}), json!({"text": " • "}), show_run]);
+        let show = json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Il Programma"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Podcast • Autore"}]}}}
+            ],
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPSPPLshow", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_PODCAST_SHOW}}}}
+        }});
+        let song = song_item("sssssssssss", "Canzone", vec![json!({"text": "Brano • "}), artist_run("Cantante", "UC1"), json!({"text": " • 3:00"})]);
+        let wrap = |items: Vec<Value>| json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": items}}]}}}}]}}});
+        let all = parse_search_all(&wrap(vec![show.clone(), episode.clone(), song]));
+        assert_eq!(all.songs.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), vec!["sssssssssss"]);
+        assert!(all.playlists.is_empty());
+        let pod = parse_podcasts(&wrap(vec![show]), &wrap(vec![episode]));
+        assert_eq!(pod.shows, vec![PodcastItem { id: "PLshow".into(), title: "Il Programma".into(), author: "Autore".into(), thumb: String::new() }]);
+        assert_eq!(pod.episodes.len(), 1);
+        assert_eq!(pod.episodes[0].artists, "Il Programma");
+        assert_eq!(pod.episodes[0].plays, "23 nov");
     }
 
     #[test]

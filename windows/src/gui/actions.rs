@@ -51,6 +51,8 @@ pub enum MenuAction {
     Delete(String),
     Download(Track),
     DeleteDownload(Track),
+    /// Salva o togli una puntata da Libreria › Podcast.
+    SaveEpisode(Track),
     /// Timer di spegnimento: minuti (0 = fine del brano, None = disattiva).
     Sleep(Option<u64>),
 }
@@ -81,6 +83,8 @@ pub enum Dialog {
     CloudDeactivate,
     /// Primo collegamento su un dispositivo nuovo: ripristinare la copia più recente di un altro?
     CloudFirstRestore { path: String, label: String },
+    /// AutoEQ (Hybris Pro): ricerca delle cuffie (sound.rs).
+    AutoEq(super::sound::AutoEqDialog),
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -142,6 +146,16 @@ impl App {
     pub fn on_menu(&mut self, list: &str, kind: &str, block: usize, _sub: i32, x: f32, y: f32) {
         let act = self.list_act(list, block).inner();
         let items = match (kind, act) {
+            // Puntata di podcast: niente playlist, tag né download, si salva in Libreria › Podcast.
+            ("track", Act::Track(t)) if self.lib.is_podcast(&t.track().id) => {
+                let trk = t.track().clone();
+                let saved = self.lib.is_saved_episode(&trk.id);
+                vec![
+                    MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(trk.clone()) },
+                    MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(trk.clone()) },
+                    MenuItem { label: if saved { tr("Togli dalle puntate salvate").into() } else { tr("Salva la puntata").into() }, action: MenuAction::SaveEpisode(trk) },
+                ]
+            }
             ("track", Act::Track(t)) => {
                 let trk = t.track().clone();
                 let mut v = vec![
@@ -240,6 +254,11 @@ impl App {
             MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
             MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
             MenuAction::Download(t) => self.download_tracks(vec![t]),
+            MenuAction::SaveEpisode(t) => {
+                let on = self.lib.toggle_saved_episode(&t);
+                self.toast(if on { tr("Puntata salvata in Libreria › Podcast") } else { tr("Puntata tolta dalle salvate") });
+                self.render();
+            }
             MenuAction::Sleep(m) => {
                 use super::sleep::{preset_label, Sleep};
                 self.now.sleep = match m {
@@ -350,6 +369,7 @@ impl App {
             Target::Artist { id, name } => Page::Artist(ArtistView { id, name, load: Load::Loading, all: None, show_all: false, singles: false }),
             Target::Album { id, title } => Page::Album { id, title, load: Load::Loading },
             Target::YtList { id, title } => Page::YtList { id, title, load: Load::Loading },
+            Target::Podcast(show) => Page::Podcast { show, load: Load::Loading },
             Target::Local(uid) => {
                 self.sync_yt_playlists(Some(&uid), crate::ytsync::ON_OPEN_MIN);
                 Page::Local(LocalView { uid, searching: false, query: String::new(), filter: TagFilter::default(), tags_open: false, selection: None, edit: false, undo: None, meta: None, suggest: None, round: 0 })
@@ -485,7 +505,12 @@ impl App {
                 self.render();
             }
             ("search-filter", "chip") => {
-                self.search.filter = SearchFilter::ALL[j.min(4)];
+                // 0 e 1: Musica o Podcast; poi i filtri della musica.
+                match j {
+                    0 => self.search.podcast = false,
+                    1 => self.search.podcast = true,
+                    _ => self.search.filter = SearchFilter::ALL[(j - 2).min(4)],
+                }
                 if !self.search.query.trim().is_empty() {
                     self.do_search();
                 } else {
@@ -512,7 +537,7 @@ impl App {
             }
             ("library-section", "chip") => {
                 // Toccare di nuovo la sezione aperta torna a Playlist (come Android).
-                let s = j.min(4);
+                let s = j.min(5);
                 self.libv.section = if self.libv.section == s && s != 0 { 0 } else { s };
                 self.libv.filter = TagFilter::default();
                 self.libv.tags_open = false;
@@ -613,6 +638,20 @@ impl App {
                 }
                 self.render();
             }
+            (k, _) if k.starts_with("country-") => {
+                let choice = match &k[8..] {
+                    "auto" => "",
+                    c => c,
+                };
+                if self.settings.country != choice {
+                    self.settings.country = choice.into();
+                    self.save_settings();
+                    pages::set_country(choice);
+                    // Altre Tendenze: copertine da caricare di nuovo.
+                    self.trend_loading = false;
+                }
+                self.render();
+            }
             (k, _) if k.starts_with("lang-") => {
                 let choice = match &k[5..] {
                     "sys" => "",
@@ -649,6 +688,9 @@ impl App {
                 self.apply_fx();
                 self.toast(if self.settings.eq_on { tr("Equalizzatore acceso") } else { tr("Equalizzatore spento") });
             }
+            ("eq-preset", "chip") if j != 0 && !self.cloud.unlocked() => self.toast(super::sound::pro_only()),
+            ("autoeq", "button") => self.open_autoeq(),
+            ("autoeq-pick", _) => self.autoeq_pick(j),
             ("eq-preset", "chip") => {
                 if let Some((_, name, g)) = crate::dsp::PRESETS.get(j) {
                     self.settings.eq_gains = g.to_vec();
@@ -771,7 +813,7 @@ impl App {
     }
 
     /// Normalizzazione ed equalizzatore: salvati e mandati al player (valgono sul brano in corso).
-    fn apply_fx(&mut self) {
+    pub(super) fn apply_fx(&mut self) {
         self.save_settings();
         self.player.send(Cmd::Fx(self.settings.fx()));
         self.render();
@@ -1152,6 +1194,29 @@ impl App {
                     _ => {}
                 }
             }
+            Page::Podcast { show, load: Load::Ready(p) } => {
+                let (show, p) = (show.clone(), p.clone());
+                let name = if p.title.is_empty() { show.title.clone() } else { p.title.clone() };
+                match kind {
+                    // Una puntata alla volta: Riproduci parte dalla più recente.
+                    "play" | "shuffle" => {
+                        if let Some(first) = p.tracks.first() {
+                            self.play_tracks(std::slice::from_ref(first), 0, &format!("Podcast: {name}"), false, false);
+                        }
+                    }
+                    "save" => {
+                        let mut s = show.clone();
+                        s.title = name;
+                        if !p.thumb.is_empty() {
+                            s.thumb = p.thumb.clone();
+                        }
+                        let on = self.lib.toggle_follow_show(&s);
+                        self.toast(if on { tr("Programma seguito: lo trovi in Libreria › Podcast") } else { tr("Non segui più il programma") });
+                        self.render();
+                    }
+                    _ => {}
+                }
+            }
             Page::YtList { id, title, load: Load::Ready(p) } => {
                 let (id, name, p) = (id.clone(), if p.title.is_empty() { title.clone() } else { p.title.clone() }, p.clone());
                 match kind {
@@ -1392,17 +1457,23 @@ impl App {
         self.search.seq += 1;
         let seq = self.search.seq;
         let filter = self.search.filter;
+        let podcast = self.search.podcast;
         self.search.state = SearchState::Loading;
         self.render_scrolled_top();
         spawn(
             &self.net,
-            move |n| search(n, &q, filter),
+            move |n| search(n, &q, filter, podcast),
             move |app, r| {
                 if app.search.seq != seq {
                     return;
                 }
                 app.search.state = match r {
                     Ok(res) => {
+                        // Puntate trovate: subito fuori da statistiche, Wrapped e ascoltati di recente.
+                        if !res.episodes.is_empty() {
+                            let ids: Vec<String> = res.episodes.iter().map(|t| t.id.clone()).collect();
+                            app.lib.mark_podcasts(&ids);
+                        }
                         diag::log(format!("UI: {} brani trovati", res.results.len()));
                         if !res.is_empty() {
                             app.remember_search(query_recent(&res));
@@ -1586,6 +1657,10 @@ impl App {
                 let title = self.add_tracks_blocks(a, &ds.get_text(), &mut blocks, &mut acts);
                 (1, title, String::new(), true, tr("Cerca brani"), tr("Fine"), false, "")
             }
+            Dialog::AutoEq(a) => {
+                let title = self.autoeq_blocks(a, &ds.get_text(), &mut blocks, &mut acts);
+                (1, title, String::new(), true, tr("Marca e modello"), tr("Chiudi"), false, "")
+            }
             Dialog::Update => {
                 let (title, body, confirm, cancel) = self.update_dialog_parts();
                 (0, title, body, false, "", confirm, false, cancel)
@@ -1671,6 +1746,11 @@ impl App {
     }
 
     pub fn dialog_edited(&mut self, text: String) {
+        if matches!(self.dialog, Some(Dialog::AutoEq(_))) {
+            // L'elenco è già qui: si filtra mentre scrivi.
+            self.show_dialog();
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::AddTracks(_))) {
             self.add_tracks_edited(&text);
             return;
@@ -1684,7 +1764,7 @@ impl App {
 
     pub fn dialog_accepted(&mut self, text: String) {
         // Invio nella ricerca dei brani: si cerca già mentre si scrive, la finestra resta aperta.
-        if matches!(self.dialog, Some(Dialog::AddTracks(_))) {
+        if matches!(self.dialog, Some(Dialog::AddTracks(_) | Dialog::AutoEq(_))) {
             return;
         }
         if matches!(self.dialog, Some(Dialog::Tags { .. })) {
@@ -2190,8 +2270,12 @@ fn top_tracks(s: &Summary) -> (Vec<Track>, String) {
 }
 
 /// Ricerca come MainViewModel.search: in "Tutto" anche la lista completa dei brani, in parallelo.
-fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult, String> {
+fn search(n: &super::Net, q: &str, filter: SearchFilter, podcast: bool) -> Result<SearchResult, String> {
     let yt = n.yt();
+    if podcast {
+        let p = yt.search_podcasts(q).map_err(|e| e.to_string())?;
+        return Ok(SearchResult { query: q.to_string(), shows: p.shows, episodes: p.episodes, ..Default::default() });
+    }
     if filter == SearchFilter::All {
         let (all, songs) = std::thread::scope(|s| {
             let h = s.spawn(|| {
@@ -2222,7 +2306,7 @@ fn search(n: &super::Net, q: &str, filter: SearchFilter) -> Result<SearchResult,
             _ => None,
         };
         let results = ranking::with_exact_from(q, all.songs.clone(), &songs, &top_song, top_artist.as_deref());
-        Ok(SearchResult { query: q.to_string(), results, is_fallback: all.is_fallback, top: all.top, artists: all.artists, albums: all.albums, playlists: all.playlists })
+        Ok(SearchResult { query: q.to_string(), results, is_fallback: all.is_fallback, top: all.top, artists: all.artists, albums: all.albums, playlists: all.playlists, ..Default::default() })
     } else {
         let items = yt.search_filtered(q, filter).map_err(|e| e.to_string())?;
         let mut r = SearchResult { query: q.to_string(), ..Default::default() };
@@ -2248,7 +2332,10 @@ fn query_recent(res: &SearchResult) -> crate::searchhist::RecentSearch {
         Some(TopResult::Album(a)) => (a.thumb.clone(), tr("Album").to_string()),
         Some(TopResult::Playlist(p)) => (p.thumb.clone(), tr("Playlist").to_string()),
         Some(TopResult::Song(t)) => (t.thumbnail.clone(), tf!("Brano • {}", t.artists)),
-        None => (res.results.first().map(|t| t.thumbnail.clone()).unwrap_or_default(), tr("Ricerca").to_string()),
+        None => (
+            res.results.first().map(|t| t.thumbnail.clone()).or_else(|| res.shows.first().map(|s| s.thumb.clone())).or_else(|| res.episodes.first().map(|t| t.thumbnail.clone())).unwrap_or_default(),
+            tr("Ricerca").to_string(),
+        ),
     };
     crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Query, q, q, &what, &thumb)
 }

@@ -165,7 +165,7 @@ private enum class Tab(
 }
 
 private enum class LibrarySection(private val labelIt: String) {
-    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), FILES("I tuoi file"), HISTORY("Cronologia");
+    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), PODCAST("Podcast"), FILES("I tuoi file"), HISTORY("Cronologia");
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
     val label: String get() = tr(labelIt)
@@ -188,6 +188,7 @@ fun MainScreen(viewModel: MainViewModel) {
 @Composable
 private fun MainScreenBody(viewModel: MainViewModel) {
     val player by viewModel.player.collectAsStateWithLifecycle()
+    val neighbors by viewModel.neighbors.collectAsStateWithLifecycle()
     // Sincronizzazione automatica (se configurata) quando si apre e quando si lascia l'app.
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
@@ -393,7 +394,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                             onOpenPlaylist = { openPlaylistId = it },
                             onImport = { showImportDialog = true },
                             onCreatePlaylist = { showCreatePlaylist = true },
-                            onOpenStats = { nav.open(Detail.Stats) }
+                            onOpenStats = { nav.open(Detail.Stats) },
+                            nav = nav
                         )
                     }
                 }
@@ -436,8 +438,9 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 onOpen = { showFullPlayer = true },
                 onPlayPause = viewModel::togglePlayPause,
                 onNext = viewModel::skipNext,
-                onPrevious = viewModel::skipPrevious,
-                onConnect = { showMiniConnect = true }
+                onPrevious = viewModel::skipToPreviousTrack,
+                onConnect = { showMiniConnect = true },
+                neighbors = neighbors
             )
             GlassTabBar(hazeState, tab) { t ->
                 if (tab == t && t == Tab.LIBRARY) openPlaylistId = null
@@ -520,6 +523,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                     },
                     onOpenQueue = { showQueue = true },
                     upNext = playerQueue.upcoming.map { it.track },
+                    neighbors = neighbors,
                     onPlayUpNext = { i -> playerQueue.upcoming.getOrNull(i)?.let(viewModel::playFromQueue) },
                     onConnect = { showMiniConnect = true },
                     tint = topTint
@@ -728,7 +732,7 @@ private fun HomeScreen(
             }
         }
         if (showPlaylists) {
-            val (country, local) = trendsCountry(com.hybris.app.i18n.I18n.lang)
+            val (country, local) = trendsCountry(com.hybris.app.i18n.I18n.trendsCountry)
             item { SectionTitle(tr(country)) }
             item { TrendRow(local, viewModel, onOpenYtPlaylist) }
             item { SectionTitle(tr("Tendenze nel mondo")) }
@@ -843,10 +847,10 @@ private val TRENDS_GLOBAL = listOf(
 )
 
 /** Tendenze del paese della lingua in uso: titolo della sezione (testo italiano) e playlist. */
-private fun trendsCountry(lang: String): Pair<String, List<Trend>> = when (lang) {
-    "en" -> "Tendenze negli Stati Uniti" to TRENDS_US
-    "fr" -> "Tendenze in Francia" to TRENDS_FR
-    "es" -> "Tendenze in Spagna" to TRENDS_ES
+private fun trendsCountry(country: String): Pair<String, List<Trend>> = when (country) {
+    "US" -> "Tendenze negli Stati Uniti" to TRENDS_US
+    "FR" -> "Tendenze in Francia" to TRENDS_FR
+    "ES" -> "Tendenze in Spagna" to TRENDS_ES
     else -> "Tendenze in Italia" to TRENDS_IT
 }
 
@@ -1063,9 +1067,15 @@ private fun SearchScreen(
         )
         if (typed.isNotEmpty()) LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            items(SearchFilter.entries) { f -> PillChip(f.label, state.filter == f) { viewModel.setSearchFilter(f) } }
+            // Musica o Podcast: due ricerche separate, mai mescolate.
+            items(SearchMode.entries) { m -> PillChip(m.label, state.mode == m) { viewModel.setSearchMode(m) } }
+            if (state.mode == SearchMode.MUSIC) {
+                item { Box(Modifier.padding(horizontal = 2.dp).size(width = 1.dp, height = 20.dp).background(Color.White.copy(alpha = 0.2f))) }
+                items(SearchFilter.entries) { f -> PillChip(f.label, state.filter == f) { viewModel.setSearchFilter(f) } }
+            }
         } else Spacer(Modifier.height(10.dp))
         when {
             state.isLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -1123,6 +1133,7 @@ private fun SearchScreen(
                 )
             }
             state.isEmpty -> EmptyState(tr("Nessun risultato"), tr("Prova con altre parole."))
+            state.mode == SearchMode.PODCAST -> PodcastSearchResults(state.shows, state.episodes, viewModel, nav, currentId, sourceLabel)
             state.filter == SearchFilter.ALL -> LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
                 state.top?.let { top ->
                     item { SectionTitle(tr("Risultato principale")) }
@@ -1212,7 +1223,8 @@ private fun LibraryScreen(
     onOpenPlaylist: (Long) -> Unit,
     onImport: () -> Unit,
     onCreatePlaylist: () -> Unit,
-    onOpenStats: () -> Unit
+    onOpenStats: () -> Unit,
+    nav: BrowseNav
 ) {
     var section by rememberSaveable { mutableStateOf(LibrarySection.PLAYLISTS) }
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
@@ -1269,6 +1281,7 @@ private fun LibraryScreen(
                 offline, tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal menu ⋮ per ascoltarlo senza rete."),
                 viewModel, currentId, downloading, actions
             )
+            LibrarySection.PODCAST -> PodcastLibrarySection(viewModel, nav, currentId)
             LibrarySection.FILES -> PersonalFilesSection(viewModel, currentId, downloading, actions)
             LibrarySection.HISTORY -> TrackList(
                 recent, tr("Cronologia"), tr("Cronologia vuota"), tr("I brani che ascolti compariranno qui."),

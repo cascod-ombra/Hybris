@@ -132,10 +132,10 @@ fn today() -> timeutil::Date {
 pub(crate) fn pro_status(owner: bool, lic: Lic) -> (&'static str, &'static str) {
     match lic {
         _ if owner => (tr("Attivo"), tr("Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app.")),
-        Lic::Active => (tr("Attivo"), tr("Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati.")),
+        Lic::Active => (tr("Attivo"), tr("Grazie per sostenere Hybris: backup OneDrive, AutoEQ, preset dell'equalizzatore e colori riservati sono sbloccati.")),
         Lic::Stale => (tr("Da ricontrollare"), tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")),
         Lic::Expired => (tr("Sospeso"), tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")),
-        Lic::None => (tr("Non attivo"), tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più.")),
+        Lic::None => (tr("Non attivo"), tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico, AutoEQ e qualche stile in più.")),
     }
 }
 
@@ -246,9 +246,10 @@ impl App {
         out.section(tr("Cosa sblocca"));
         out.push(B { kind: K::Info, title: tr("Backup automatico su OneDrive").into(), subtitle: tr("Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.").into(), ..Default::default() }, Act::None);
         out.push(B { kind: K::Info, title: tr("Ripristino da OneDrive").into(), subtitle: tr("Su questo PC, su un PC nuovo o sul telefono: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: tr("AutoEQ e preset dell'equalizzatore").into(), subtitle: tr("AutoEQ corregge il suono delle tue cuffie con un profilo misurato (oltre 6000 modelli); i preset Bassi, Alti, Voce, Rock, Pop, Elettronica e Acustica sono a un clic (Impostazioni › Suono).").into(), ..Default::default() }, Act::None);
         out.push(B { kind: K::Info, title: tr("Colori riservati").into(), subtitle: tr("Corallo, Lavanda e Cremisi per l'app (Impostazioni › Aspetto).").into(), ..Default::default() }, Act::None);
         out.section(tr("Cosa resta gratis"));
-        out.push(B { kind: K::Text, subtitle: tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Text, subtitle: tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline con l'esportazione, podcast, playlist, equalizzatore a 10 bande regolato a mano, velocità di riproduzione, Chromecast, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).").into(), ..Default::default() }, Act::None);
         out.section(tr("Quanto costa"));
         out.push(B { kind: K::Text, subtitle: tr("9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.").into(), ..Default::default() }, Act::None);
         out.section(tr("Come si attiva"));

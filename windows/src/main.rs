@@ -5,6 +5,7 @@
 #[macro_use]
 mod i18n;
 mod audio;
+mod autoeq;
 mod backup;
 mod cloud;
 mod config;

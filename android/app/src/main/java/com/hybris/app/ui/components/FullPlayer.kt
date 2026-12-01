@@ -147,6 +147,8 @@ fun FullPlayer(
     linksContent: (@Composable (Track) -> Unit)? = null,
     onOpenQueue: () -> Unit = {},
     upNext: List<Track> = emptyList(),
+    /** Brano prima e dopo, per la copertina che entra mentre la trascini. */
+    neighbors: com.hybris.app.ui.Neighbors = com.hybris.app.ui.Neighbors(),
     onPlayUpNext: (Int) -> Unit = {},
     /** Connect: passa al PC quello che suona (false se non si può). */
     onConnect: () -> Unit = {},
@@ -179,6 +181,7 @@ fun FullPlayer(
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
                 item(key = "hero") {
                     PlayerHero(
+                        neighbors = neighbors,
                         track = track, state = state, positionMs = positionMs, coverUrl = coverUrl,
                         isDownloading = isDownloading, height = heroHeight,
                         onCollapse = onCollapse, onPlayPause = onPlayPause, onNext = onNext,
@@ -244,7 +247,8 @@ private fun PlayerHero(
     onOpenQueue: () -> Unit,
     onShowLyrics: () -> Unit,
     onShowTimer: () -> Unit,
-    onShowConnect: () -> Unit
+    onShowConnect: () -> Unit,
+    neighbors: com.hybris.app.ui.Neighbors = com.hybris.app.ui.Neighbors()
 ) {
     val type = MaterialTheme.typography
     Column(
@@ -272,12 +276,21 @@ private fun PlayerHero(
         // La copertina prende lo spazio che resta: in orizzontale si rimpicciolisce invece di spingere fuori i comandi.
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             // Scorrere la copertina cambia brano: a sinistra il successivo, a destra il precedente.
-            SwipeCover(
-                onNext = if (state.hasNext) onNext else null,
-                onPrevious = onPreviousTrack
-            ) {
+            TrackSwipe(
+                currentKey = state.currentTrack?.id,
+                hasPrevious = neighbors.previous != null,
+                hasNext = state.hasNext,
+                onPrevious = onPreviousTrack,
+                onNext = onNext,
+                commitFraction = 0.25f
+            ) { page ->
+                val url = when (page) {
+                    SwipePage.CURRENT -> coverUrl
+                    SwipePage.NEXT -> neighbors.next?.highResThumbUrl?.ifBlank { null } ?: neighbors.next?.lowResThumbUrl
+                    SwipePage.PREVIOUS -> neighbors.previous?.highResThumbUrl?.ifBlank { null } ?: neighbors.previous?.lowResThumbUrl
+                }
                 CoverImage(
-                    coverUrl,
+                    url,
                     Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true),
                     cornerRadius = 18.dp,
                     full = true
@@ -756,59 +769,5 @@ private fun FullScreenLyrics(
             ExpressivePlayButton(state, onPlayPause, size = 56.dp)
         }
     }
-}
-
-/**
- * La copertina segue il dito in orizzontale; oltre la soglia vibra e al rilascio cambia brano.
- * Solo i movimenti orizzontali: lo scorrimento verticale del player resta libero.
- */
-@Composable
-private fun SwipeCover(onNext: (() -> Unit)?, onPrevious: () -> Unit, content: @Composable () -> Unit) {
-    val density = LocalDensity.current
-    val threshold = with(density) { 72.dp.toPx() }
-    val maxShift = with(density) { 160.dp.toPx() }
-    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val offset = remember { androidx.compose.animation.core.Animatable(0f) }
-    val next by androidx.compose.runtime.rememberUpdatedState(onNext)
-    val previous by androidx.compose.runtime.rememberUpdatedState(onPrevious)
-    Box(
-        Modifier
-            .pointerInput(Unit) {
-                var pos = 0f
-                var armed = false
-                fun release() {
-                    armed = false
-                    pos = 0f
-                    scope.launch { offset.animateTo(0f) }
-                }
-                detectHorizontalDragGestures(
-                    onDragStart = { pos = offset.value },
-                    onDragEnd = {
-                        // Dito verso sinistra = successivo, verso destra = precedente.
-                        if (pos <= -threshold) next?.invoke() else if (pos >= threshold) previous()
-                        release()
-                    },
-                    onDragCancel = { release() },
-                    onHorizontalDrag = { change, delta ->
-                        change.consume()
-                        val min = if (next != null) -maxShift else -maxShift / 4
-                        pos = (pos + delta).coerceIn(min, maxShift)
-                        val target = pos
-                        scope.launch { offset.snapTo(target) }
-                        val nowArmed = (pos <= -threshold && next != null) || pos >= threshold
-                        if (nowArmed && !armed) {
-                            haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        }
-                        armed = nowArmed
-                    }
-                )
-            }
-            .graphicsLayer {
-                translationX = offset.value
-                alpha = 1f - (kotlin.math.abs(offset.value) / maxShift) * 0.35f
-            },
-        contentAlignment = Alignment.Center
-    ) { content() }
 }
 

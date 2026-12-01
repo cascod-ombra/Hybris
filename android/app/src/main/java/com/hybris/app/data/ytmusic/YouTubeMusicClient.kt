@@ -12,6 +12,7 @@ import com.hybris.app.data.innertube.str
 import com.hybris.app.data.innertube.strOrNull
 import com.hybris.app.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -36,6 +37,16 @@ data class AlbumItem(
 )
 
 data class PlaylistItem(val id: String, val title: String, val subtitle: String, val thumbUrl: String?)
+
+/**
+ * Programma podcast di YouTube Music. [id] è l'id della sua playlist di puntate (la pagina
+ * "MPSP<id>" del sito si legge come playlist "VL<id>").
+ */
+@kotlinx.serialization.Serializable
+data class PodcastItem(val id: String, val title: String, val author: String, val thumbUrl: String?)
+
+/** Ricerca in modalità Podcast: programmi e puntate, niente musica. */
+data class PodcastResults(val shows: List<PodcastItem>, val episodes: List<Track>)
 
 /** Brano con gli artisti accreditati (ID, nell'ordine di YouTube Music) e il suo album. */
 data class CreditedSong(
@@ -142,11 +153,12 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         val playlists = ArrayList<PlaylistItem>()
         items.forEach { r ->
             when (val parsed = parseListItem(r)) {
-                is Parsed.Song -> if (parsed.isVideo) videos += parsed.track else songs += parsed.track
+                // Le puntate dei podcast hanno la loro ricerca: qui solo musica.
+                is Parsed.Song -> if (parsed.isEpisode) Unit else if (parsed.isVideo) videos += parsed.track else songs += parsed.track
                 is Parsed.Artist -> artists += parsed.item
                 is Parsed.Album -> albums += parsed.item
                 is Parsed.Playlist -> playlists += parsed.item
-                null -> Unit
+                is Parsed.Podcast, null -> Unit
             }
         }
         val topArtistId = (top as? TopResult.Artist)?.item?.id
@@ -177,11 +189,11 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         val json = post("search") { put("query", query); put("params", params) }
         collectListItems(searchSections(json)).mapNotNull { r ->
             when (val p = parseListItem(r)) {
-                is Parsed.Song -> p.track
+                is Parsed.Song -> p.track.takeUnless { p.isEpisode }
                 is Parsed.Artist -> p.item
                 is Parsed.Album -> p.item
                 is Parsed.Playlist -> p.item
-                null -> null
+                is Parsed.Podcast, null -> null
             }
         }.distinctBy {
             when (it) {
@@ -192,6 +204,30 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                 else -> it.hashCode().toString()
             }
         }
+    }
+
+    /**
+     * Ricerca podcast: programmi e puntate con i filtri "Podcast" e "Puntate" del sito, in
+     * parallelo. Le puntate trovate si segnano subito come podcast (fuori da statistiche e Wrapped).
+     */
+    suspend fun searchPodcasts(query: String): PodcastResults = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.coroutineScope {
+            val showsAsync = async { post("search") { put("query", query); put("params", PARAMS_PODCASTS) } }
+            val episodesAsync = async { post("search") { put("query", query); put("params", PARAMS_EPISODES) } }
+            val shows = collectListItems(searchSections(showsAsync.await()))
+                .mapNotNull { (parseListItem(it) as? Parsed.Podcast)?.item }.distinctBy { it.id }
+            val episodes = collectListItems(searchSections(episodesAsync.await()))
+                .mapNotNull { (parseListItem(it) as? Parsed.Song)?.takeIf { s -> s.isEpisode }?.track }.distinctBy { it.id }
+            episodes.forEach { com.hybris.app.data.extractor.Podcasts.add(it.id) }
+            PodcastResults(shows, episodes)
+        }
+    }
+
+    /** Puntate di un programma (dalla più recente), lette come la sua playlist. */
+    suspend fun podcastEpisodes(show: PodcastItem): PlaylistPage {
+        val page = playlist(show.id)
+        page.tracks.forEach { com.hybris.app.data.extractor.Podcasts.add(it.id) }
+        return page
     }
 
     suspend fun artist(browseId: String): ArtistPage = withContext(Dispatchers.IO) {
@@ -561,11 +597,12 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         }.distinct()
         val items = entries.mapNotNull { it.obj("musicResponsiveListItemRenderer") }.mapNotNull { r ->
             when (val p = parseListItem(r)) {
-                is Parsed.Song -> p.track
+                // Suggerimenti della ricerca musicale: niente puntate né programmi.
+                is Parsed.Song -> p.track.takeUnless { p.isEpisode }
                 is Parsed.Artist -> p.item
                 is Parsed.Album -> p.item
                 is Parsed.Playlist -> p.item
-                null -> null
+                is Parsed.Podcast, null -> null
             }
         }
         SearchSuggestions(texts, items)
@@ -647,10 +684,11 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
     // ------------------------------------------------------------ Parsing
 
     private sealed interface Parsed {
-        data class Song(val track: Track, val isVideo: Boolean) : Parsed
+        data class Song(val track: Track, val isVideo: Boolean, val isEpisode: Boolean = false) : Parsed
         data class Artist(val item: ArtistItem) : Parsed
         data class Album(val item: AlbumItem) : Parsed
         data class Playlist(val item: PlaylistItem) : Parsed
+        data class Podcast(val item: PodcastItem) : Parsed
     }
 
     private fun searchSections(json: JsonObject): List<JsonObject> =
@@ -674,6 +712,8 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         val thumb = bestThumb(card.obj("thumbnail"), preferWidth = 544)
         val nav = titleRun.obj("navigationEndpoint")
         nav?.obj("watchEndpoint")?.str("videoId")?.takeIf { it.isNotBlank() }?.let { videoId ->
+            // Una puntata di podcast non è un risultato musicale.
+            if (pageTypeOf(nav) == VIDEO_EPISODE || subtitleRuns.any { pageTypeOf(it.obj("navigationEndpoint")) == PAGE_PODCAST_SHOW }) return null
             val parts = splitSubtitle(subtitleRuns)
             val artist = parts.artists.ifBlank { "Artista sconosciuto" }
             return TopResult.Song(makeTrack(videoId, title, artist, parts.durationSec, thumb).copy(mainArtist = parts.mainArtist))
@@ -719,6 +759,21 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                 .firstOrNull { it.contains("riproduzioni") || it.contains("visualizzazioni") }
                 ?.trim()
             val main = parts.mainArtist ?: defaultArtist?.takeIf { parts.artists.isBlank() }
+            // Puntata: lo dice il tipo del video, la pagina del titolo o il link al programma.
+            val titleNav = columns.getOrNull(0)?.arr("runs")?.objAt(0)?.obj("navigationEndpoint")
+            val show = secondRuns.firstOrNull { pageTypeOf(it.obj("navigationEndpoint")) == PAGE_PODCAST_SHOW }
+            val isEpisode = show != null || pageTypeOf(titleNav) == PAGE_EPISODE ||
+                r.toString().contains(VIDEO_EPISODE)
+            if (isEpisode) {
+                // Sotto il titolo: "Puntata • 23 nov • Programma". L'autore è il programma.
+                val showName = show?.str("text")?.trim().orEmpty().ifBlank { defaultArtist.orEmpty() }
+                val date = subtitle.split(" • ").map { it.trim() }
+                    .firstOrNull { it.isNotEmpty() && it != showName && it !in TYPE_LABELS && it != "Puntata" && parseDuration(it) == null }
+                return Parsed.Song(
+                    makeTrack(videoId, title, showName.ifBlank { tr("Podcast") }, duration, thumb).copy(plays = date),
+                    isVideo = false, isEpisode = true
+                )
+            }
             return Parsed.Song(makeTrack(videoId, title, artist, duration, thumb).copy(plays = plays, mainArtist = main), isVideo)
         }
 
@@ -729,6 +784,14 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
             PAGE_ARTIST -> Parsed.Artist(ArtistItem(ref.browseId, title, cleanSubtitle, thumb))
             PAGE_ALBUM -> Parsed.Album(AlbumItem(ref.browseId, title, cleanSubtitle, thumb, isSingleLabel(cleanSubtitle)))
             PAGE_PLAYLIST -> Parsed.Playlist(PlaylistItem(ref.browseId, title, cleanSubtitle, thumb))
+            PAGE_PODCAST_SHOW -> Parsed.Podcast(
+                PodcastItem(
+                    ref.browseId.removePrefix("MPSP"), title,
+                    // "Podcast • Autore" nella ricerca Tutto, solo "Autore" in quella dei podcast.
+                    cleanSubtitle.split(" • ").map { it.trim() }.lastOrNull { it.isNotEmpty() }.orEmpty(),
+                    thumb
+                )
+            )
             else -> null
         }
     }
@@ -812,6 +875,12 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         private const val PAGE_ARTIST = "MUSIC_PAGE_TYPE_ARTIST"
         private const val PAGE_ALBUM = "MUSIC_PAGE_TYPE_ALBUM"
         private const val PAGE_PLAYLIST = "MUSIC_PAGE_TYPE_PLAYLIST"
+        private const val PAGE_PODCAST_SHOW = "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
+        private const val PAGE_EPISODE = "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
+        private const val VIDEO_EPISODE = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
+        /** Filtri "Podcast" e "Puntate" della ricerca di music.youtube.com. */
+        private const val PARAMS_PODCASTS = "EgWKAQJQAWoMEA4QChADEAQQCRAF"
+        private const val PARAMS_EPISODES = "EgWKAQJIAWoMEA4QChADEAQQCRAF"
         /** Solo una rete di sicurezza contro token che non finiscono: 100 brani a pagina = 50.000 brani. */
         private const val MAX_PAGES = 500
         private val TYPE_LABELS = setOf("Brano", "Video", "Episodio", "Song")

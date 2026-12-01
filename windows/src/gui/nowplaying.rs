@@ -55,6 +55,11 @@ pub struct NowState {
     lyrics: LyricsView,
     /// Timer di spegnimento (sleep.rs).
     pub sleep: super::sleep::Sleep,
+    /// Puntata di podcast in ascolto: id, ultima posizione e durata viste (per riprendere).
+    pod: (String, u64, u64),
+    pod_saved: Instant,
+    /// Puntata già portata al punto di ripresa (una volta per avvio della puntata).
+    pod_resumed: String,
 }
 
 /// Come LEAD_MS di LyricsPanel.kt: la riga cambia un attimo prima, per non sembrare in ritardo.
@@ -113,6 +118,9 @@ impl NowState {
             sleep: Default::default(),
             list_playing: false,
             list_shuffle: ShuffleMode::Off,
+            pod: (String::new(), 0, 0),
+            pod_saved: Instant::now(),
+            pod_resumed: String::new(),
         }
     }
 
@@ -228,6 +236,7 @@ impl App {
         if let Some(p) = done {
             self.lib.record_play(p);
         }
+        self.podcast_tick(s.position_ms, known, s.state == PlayState::Playing);
         if s.play != self.now.last_play && s.state == PlayState::Playing {
             self.now.last_play = s.play;
             if let Some(t) = &track {
@@ -278,6 +287,41 @@ impl App {
         }
         self.connect_tick();
         self.cloud_tick();
+    }
+
+    /// Puntate dei podcast: riprendono da dove le avevi lasciate (come Android). La posizione si
+    /// salva al cambio di puntata, in pausa e ogni 15 secondi; a fine puntata si toglie.
+    fn podcast_tick(&mut self, pos: u64, dur: u64, playing: bool) {
+        let id = self.now.current_id.clone();
+        if self.now.pod.0 != id {
+            let (old, p, d) = std::mem::take(&mut self.now.pod);
+            if !old.is_empty() && self.now.pod_resumed == old {
+                self.lib.set_podcast_position(&old, p, d);
+            }
+            self.now.pod = (id.clone(), 0, 0);
+            self.now.pod_resumed.clear();
+        }
+        if id.is_empty() || !self.lib.is_podcast(&id) {
+            self.now.pod.0 = id;
+            return;
+        }
+        if playing && self.now.pod_resumed != id {
+            self.now.pod_resumed = id.clone();
+            let saved = self.lib.podcast_position(&id);
+            if saved > 0 && pos < 5_000 {
+                diag::log(format!("Podcast: riprendo {id} da {} s", saved / 1000));
+                self.player.send(Cmd::Seek(saved));
+                self.now.pod = (id, saved, dur);
+                return;
+            }
+        }
+        self.now.pod = (id.clone(), pos, dur);
+        // In pausa si salva subito (set_podcast_position non riscrive se non cambia nulla).
+        // Solo dopo averla sentita suonare: una puntata ancora ferma all'avvio non cancella il punto salvato.
+        if self.now.pod_resumed == id && (self.now.pod_saved.elapsed() >= std::time::Duration::from_secs(15) || !playing) {
+            self.now.pod_saved = Instant::now();
+            self.lib.set_podcast_position(&id, pos, dur);
+        }
     }
 
     /// Coda cambiata: titolo, copertina, pulsanti. Restituisce true se è cambiato il brano.

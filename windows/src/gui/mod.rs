@@ -13,6 +13,7 @@ pub(crate) mod pages;
 pub(crate) mod browse;
 mod playercards;
 mod suggest;
+mod sound;
 mod mixes;
 mod tour;
 mod updates;
@@ -116,6 +117,9 @@ pub(crate) enum SettingsPage {
     Quality,
     Sound,
     Appearance,
+    /// Lingua dell'app e Paese delle Tendenze: voci proprie sotto Aspetto.
+    Language,
+    Country,
     Privacy,
     Storage,
     /// Categoria Backup: manuale (file) e OneDrive.
@@ -134,6 +138,8 @@ pub(crate) enum Page {
     Artist(ArtistView),
     Album { id: String, title: String, load: Load<AlbumPage> },
     YtList { id: String, title: String, load: Load<PlaylistPage> },
+    /// Programma podcast: le puntate si leggono come la sua playlist.
+    Podcast { show: crate::ytmusic::PodcastItem, load: Load<PlaylistPage> },
     Local(LocalView),
     Disco { title: String, rf: BrowseRef, load: Load<Vec<AlbumItem>> },
     Stats { period: Period, offset: i32 },
@@ -151,6 +157,8 @@ pub(crate) enum SearchState {
 pub(crate) struct SearchView {
     pub query: String,
     pub filter: SearchFilter,
+    /// Cerca podcast invece di musica: due ricerche separate, mai mescolate.
+    pub podcast: bool,
     pub seq: u64,
     pub state: SearchState,
     /// Suggerimenti per il testo scritto (statistiche subito, YouTube Music dopo una pausa).
@@ -513,6 +521,28 @@ impl App {
                     app.relayout_page();
                 });
             }
+            Page::Podcast { show, .. } => {
+                let id2 = show.id.clone();
+                let id = show.id.clone();
+                spawn(&net, move |n| n.yt().playlist(&id, None, 500, |_, _| {}).map_err(|e| e.to_string()), move |app, r| {
+                    if let Ok(pg) = &r {
+                        // Puntate: subito fuori da statistiche, Wrapped e ascoltati di recente.
+                        let ids: Vec<String> = pg.tracks.iter().map(|t| t.id.clone()).collect();
+                        app.lib.mark_podcasts(&ids);
+                    }
+                    for (p, _) in app.stack.iter_mut() {
+                        if let Page::Podcast { show, load } = p {
+                            if show.id == id2 {
+                                *load = match r.clone() {
+                                    Ok(pg) => Load::Ready(pg),
+                                    Err(e) => Load::Failed(friendly(&e)),
+                                };
+                            }
+                        }
+                    }
+                    app.relayout_page();
+                });
+            }
             Page::Disco { rf, .. } => {
                 let rf = rf.clone();
                 let key = rf.browse_id.clone();
@@ -549,6 +579,7 @@ impl App {
                 Page::Artist(a) => a.load = Load::Loading,
                 Page::Album { load, .. } => *load = Load::Loading,
                 Page::YtList { load, .. } => *load = Load::Loading,
+                Page::Podcast { load, .. } => *load = Load::Loading,
                 Page::Disco { load, .. } => *load = Load::Loading,
                 _ => {}
             }
@@ -608,6 +639,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let ui = AppWindow::new()?;
     // Lingua: dopo la finestra, perché anche i testi dei file .slint la seguano.
     diag::log(format!("UI: lingua {}", crate::i18n::apply(&settings.language)));
+    pages::set_country(&settings.country);
     covers::set_scale(ui.window().scale_factor());
     ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
     ui.set_side_open(settings.side_panel);
@@ -641,6 +673,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         search: SearchView {
             query: String::new(),
             filter: SearchFilter::All,
+            podcast: false,
             seq: 0,
             state: SearchState::Idle,
             suggest: Suggest::default(),
@@ -830,6 +863,8 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("lista-pausa") => with_app(|app| app.player.send(Cmd::Toggle)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
+                Some("lingua") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Language))),
+                Some("paese") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Country))),
                 Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),
                 Some("info") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Info))),
                 // Tasto "Verifica aggiornamenti": nella build di prova c'è già l'ultima versione o niente rete.

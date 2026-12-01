@@ -499,6 +499,8 @@ component ChipRow inherits Rectangle {
                 alignment: center;
                 Chip {
                     text: c.title;
+                    // state 2 senza scelta per stato: riservato a Hybris Pro, più tenue.
+                    opacity: root.sel-state < 0 && c.state == 2 ? 0.45 : 1.0;
                     selected: root.sel-state < 0 ? c.selected : c.state == root.sel-state;
                     tint: root.tint;
                     icon: root.icon;

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material3.ButtonDefaults
@@ -103,6 +105,8 @@ internal enum class SettingsPage(
     BACKUP_FILE("Backup manuale", "Esporta e importa la libreria in un file, gratis", Icons.Outlined.SaveAlt, "Libreria e dati", hub = "BACKUP"),
     CLOUD("Backup OneDrive", "Automatico sul tuo OneDrive, con Hybris Pro", Icons.Outlined.CloudUpload, "Libreria e dati", hub = "BACKUP"),
     APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
+    LANGUAGE("Lingua", "Lingua dell'app", Icons.Outlined.Language, "Personalizza"),
+    COUNTRY("Paese", "Tendenze in Home", Icons.Outlined.Flag, "Personalizza"),
     CONNECT("Connect", "Comanda il PC e sincronizza la libreria in Wi-Fi", Icons.Outlined.Devices, "Dispositivi"),
     PRO("Hybris Pro", "Cosa sblocca, quanto costa e come si attiva", Icons.Outlined.WorkspacePremium, "Hybris"),
     ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris");
@@ -155,6 +159,8 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                     SettingsPage.PLAYBACK -> PlaybackPage(viewModel)
                     SettingsPage.STORAGE -> StoragePage(viewModel)
                     SettingsPage.APPEARANCE -> AppearanceSettingsSection()
+                    SettingsPage.LANGUAGE -> LanguageSettingsSection()
+                    SettingsPage.COUNTRY -> CountrySettingsSection()
                     SettingsPage.STATS -> StatsPage(viewModel)
                     SettingsPage.BACKUP_FILE -> BackupSettingsSection(viewModel)
                     SettingsPage.CLOUD -> CloudSettingsSection(onPro = { pageName = SettingsPage.PRO.name })

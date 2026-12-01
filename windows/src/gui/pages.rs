@@ -81,11 +81,37 @@ pub const TRENDS_GLOBAL: &[Trend] = &[
 
 /// Tendenze del paese della lingua in uso: titolo della sezione (testo italiano, da tradurre) e playlist.
 pub fn trends_country() -> (&'static str, &'static [Trend]) {
-    match crate::i18n::current() {
-        "en" => ("Tendenze negli Stati Uniti", TRENDS_US),
-        "fr" => ("Tendenze in Francia", TRENDS_FR),
-        "es" => ("Tendenze in Spagna", TRENDS_ES),
+    let code = match COUNTRY.load(std::sync::atomic::Ordering::Relaxed) {
+        i if i < COUNTRIES.len() => COUNTRIES[i].0,
+        _ => country_of_language(crate::i18n::current()),
+    };
+    match code {
+        "US" => ("Tendenze negli Stati Uniti", TRENDS_US),
+        "FR" => ("Tendenze in Francia", TRENDS_FR),
+        "ES" => ("Tendenze in Spagna", TRENDS_ES),
         _ => ("Tendenze in Italia", TRENDS_IT),
+    }
+}
+
+/// Paesi delle Tendenze che si possono scegliere: codice e nome (testo italiano, da tradurre).
+pub const COUNTRIES: [(&str, &str); 4] = [("IT", "Italia"), ("US", "Stati Uniti"), ("FR", "Francia"), ("ES", "Spagna")];
+
+/// Paese scelto (indice in COUNTRIES); fuori dall'elenco = dalla lingua dell'app.
+static COUNTRY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(usize::MAX);
+
+/// Mette il paese delle impostazioni ("" o sconosciuto = dalla lingua).
+pub fn set_country(code: &str) {
+    let i = COUNTRIES.iter().position(|(c, _)| *c == code).unwrap_or(usize::MAX);
+    COUNTRY.store(i, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Paese che si usa quando non ne scegli uno: quello della lingua dell'app.
+pub fn country_of_language(lang: &str) -> &'static str {
+    match lang {
+        "en" => "US",
+        "fr" => "FR",
+        "es" => "ES",
+        _ => "IT",
     }
 }
 
@@ -136,6 +162,7 @@ pub enum Target {
     Settings(SettingsPage),
     /// Categoria di "Sfoglia tutto" (browse.rs).
     Category { key: String, title: String },
+    Podcast(crate::ytmusic::PodcastItem),
 }
 
 #[derive(Clone)]
@@ -271,11 +298,14 @@ pub struct SearchResult {
     pub artists: Vec<ArtistItem>,
     pub albums: Vec<AlbumItem>,
     pub playlists: Vec<PlaylistItem>,
+    /// Modalità Podcast: programmi e puntate.
+    pub shows: Vec<crate::ytmusic::PodcastItem>,
+    pub episodes: Vec<Track>,
 }
 
 impl SearchResult {
     pub fn is_empty(&self) -> bool {
-        self.top.is_none() && self.results.is_empty() && self.artists.is_empty() && self.albums.is_empty() && self.playlists.is_empty()
+        self.top.is_none() && self.results.is_empty() && self.artists.is_empty() && self.albums.is_empty() && self.playlists.is_empty() && self.shows.is_empty() && self.episodes.is_empty()
     }
 }
 
@@ -472,6 +502,61 @@ impl App {
         }
     }
 
+    /// Puntate: una alla volta (niente coda di tutto il programma), con dove eri arrivato.
+    fn episodes_into(&self, out: &mut Built, eps: &[Track], source: &str) {
+        let empty = BTreeSet::new();
+        let src: Rc<str> = source.into();
+        for t in eps {
+            let mut b = track_block(t, t.id == self.current_id(), false, &empty);
+            let pos = self.lib.podcast_position(&t.id);
+            let date = if t.plays.is_empty() { t.artists.clone() } else { format!("{} • {}", t.artists, t.plays) };
+            b.subtitle = if pos > 0 { tf!("{} • riprende da {}", date, crate::queue::format_duration(pos / 1000)) } else { date };
+            if self.lib.is_saved_episode(&t.id) {
+                b.subtitle = format!("{} • {}", tr("Salvata"), b.subtitle);
+            }
+            out.push(b, Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: src.clone(), origin: Origin::Plain, filtered: false }));
+        }
+    }
+
+    fn build_podcast(&self, show: &crate::ytmusic::PodcastItem, load: &Load<crate::ytmusic::PlaylistPage>) -> Built {
+        let mut out = Built::new();
+        out.back_title = show.title.clone();
+        let page = match load {
+            Load::Loading => {
+                out.add(B::titled(K::Loading, ""));
+                return out;
+            }
+            Load::Failed(e) => {
+                out.push(B { kind: K::Error, title: tr("Impossibile caricare la pagina").into(), subtitle: e.clone(), ..Default::default() }, Act::Key("retry"));
+                return out;
+            }
+            Load::Ready(p) => p,
+        };
+        let name = if page.title.is_empty() { show.title.clone() } else { page.title.clone() };
+        let followed = self.lib.is_followed_show(&show.id);
+        out.push(
+            B {
+                kind: K::Collection,
+                title: name.clone(),
+                subtitle: if show.author.is_empty() { page.subtitle.clone() } else { show.author.clone() },
+                meta: if followed { tr("Segui già questo programma: è in Libreria › Podcast").into() } else { tr("Il cuore lo segue: finisce in Libreria › Podcast").into() },
+                cover: if page.thumb.is_empty() { show.thumb.clone() } else { page.thumb.clone() },
+                value: 240.0,
+                flag: true,
+                favorite: followed,
+                ..Default::default()
+            },
+            Act::Key("collection"),
+        );
+        if page.tracks.is_empty() {
+            out.add(B { kind: K::Empty, title: tr("Nessuna puntata").into(), subtitle: tr("Questo programma non ha puntate da ascoltare.").into(), ..Default::default() });
+            return out;
+        }
+        out.section(tr("Puntate"));
+        self.episodes_into(&mut out, &page.tracks, &format!("Podcast: {name}"));
+        out
+    }
+
     fn play_buttons(&self, out: &mut Built, list: &Rc<Vec<Track>>, source: &str, filtered: bool, smart: bool) {
         // La lista in ascolto: Riproduci diventa Pausa e Casuale si accende, come nel player.
         let mine = self.list_is_current(source);
@@ -505,6 +590,7 @@ impl App {
             Page::Artist(a) => self.build_artist(a),
             Page::Album { id, title, load } => self.build_album(id, title, load),
             Page::YtList { id, title, load } => self.build_ytlist(id, title, load),
+            Page::Podcast { show, load } => self.build_podcast(show, load),
             Page::Local(v) => self.build_local(v),
             Page::Disco { title, load, .. } => {
                 let mut out = Built::new();
@@ -669,7 +755,12 @@ impl App {
         if typed.is_empty() {
             out.fix(B { kind: K::Space, value: 10.0, ..Default::default() }, Act::None);
         } else {
-            out.fix(B { kind: K::Chips, cards: SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)).collect(), ..Default::default() }, Act::Key("search-filter"));
+            // Musica o Podcast (le prime due), poi i filtri della musica.
+            let mut cards = vec![chip(tr("Musica"), !self.search.podcast), chip(tr("Podcast"), self.search.podcast)];
+            if !self.search.podcast {
+                cards.extend(SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)));
+            }
+            out.fix(B { kind: K::Chips, cards, ..Default::default() }, Act::Key("search-filter"));
         }
         out.field_at = 1;
         out.field_light = true;
@@ -781,7 +872,19 @@ impl App {
     fn search_results(&self, out: &mut Built, r: &SearchResult) {
         let source = format!("Ricerca: {}", r.query.trim());
         let results = Rc::new(r.results.clone());
-        if self.search.filter == SearchFilter::All {
+        if self.search.podcast {
+            if !r.shows.is_empty() {
+                out.section(tr("Programmi"));
+                out.push(
+                    B { kind: K::Cards, cards: r.shows.iter().map(|s| C { title: s.title.clone(), subtitle: s.author.clone(), cover: s.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                    Act::Cards(Rc::new(r.shows.iter().map(|s| Act::Open(Target::Podcast(s.clone()))).collect())),
+                );
+            }
+            if !r.episodes.is_empty() {
+                out.section(tr("Puntate"));
+                self.episodes_into(out, &r.episodes, &source);
+            }
+        } else if self.search.filter == SearchFilter::All {
             if let Some(top) = &r.top {
                 out.section(tr("Risultato principale"));
                 let (b, a) = match top {
@@ -868,7 +971,7 @@ impl App {
             },
             Act::Key("library-title"),
         );
-        let labels = [tr("Playlist"), tr("Preferiti"), tr("Offline"), tr("Cronologia"), tr("I tuoi file")];
+        let labels = [tr("Playlist"), tr("Preferiti"), tr("Offline"), tr("Cronologia"), tr("I tuoi file"), tr("Podcast")];
         out.fix(B { kind: K::Chips, cards: labels.iter().enumerate().map(|(i, l)| chip(l, i == self.libv.section)).collect(), ..Default::default() }, Act::Key("library-section"));
         match self.libv.section {
             0 => {
@@ -893,6 +996,7 @@ impl App {
                 }
             }
             4 => self.personal_section(&mut out),
+            5 => self.podcast_section(&mut out),
             s => {
                 let (tracks, source, empty_t, empty_b) = match s {
                     1 => (self.lib.favorites(), tr("Preferiti"), tr("Nessun preferito"), tr("Tocca il cuore su un brano per salvarlo qui.")),
@@ -907,6 +1011,32 @@ impl App {
             }
         }
         out
+    }
+
+    /// Libreria › Podcast: programmi seguiti e puntate salvate, separati dalla musica.
+    fn podcast_section(&self, out: &mut Built) {
+        let shows = self.lib.podcast_shows();
+        let saved = self.lib.saved_episodes();
+        if shows.is_empty() && saved.is_empty() {
+            out.add(B {
+                kind: K::Empty,
+                title: tr("Nessun podcast").into(),
+                subtitle: tr("Cerca un podcast (Cerca › Podcast) e tocca il cuore per seguirlo, o salva una puntata dal suo menu.").into(),
+                ..Default::default()
+            });
+            return;
+        }
+        if !shows.is_empty() {
+            out.section(tr("Programmi seguiti"));
+            out.push(
+                B { kind: K::Cards, cards: shows.iter().map(|s| C { title: s.title.clone(), subtitle: s.author.clone(), cover: s.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                Act::Cards(Rc::new(shows.iter().map(|s| Act::Open(Target::Podcast(s.clone()))).collect())),
+            );
+        }
+        if !saved.is_empty() {
+            out.section(tr("Puntate salvate"));
+            self.episodes_into(out, &saved, tr("Puntate salvate"));
+        }
     }
 
     /// "I tuoi file": cartelle e file scelti, poi i brani (PersonalFilesSection su Android).
@@ -1460,7 +1590,14 @@ impl App {
                     (tr("Backup"), tr("Manuale in un file o automatico su OneDrive"), Ic::BackupOutline, SettingsPage::BackupHub),
                 ],
             ),
-            (tr("Personalizza"), &[(tr("Aspetto"), tr("Tema dell'app"), Ic::PaletteOutline, SettingsPage::Appearance)]),
+            (
+                tr("Personalizza"),
+                &[
+                    (tr("Aspetto"), tr("Tema dell'app"), Ic::PaletteOutline, SettingsPage::Appearance),
+                    (tr("Lingua"), tr("Lingua dell'app"), Ic::Language, SettingsPage::Language),
+                    (tr("Paese"), tr("Tendenze in Home"), Ic::FlagOutline, SettingsPage::Country),
+                ],
+            ),
             (tr("Dispositivi"), &[("Connect", tr("Telefono come telecomando, libreria sincronizzata in Wi-Fi"), Ic::Devices, SettingsPage::Connect)]),
             (
                 "Hybris",
@@ -1527,7 +1664,13 @@ impl App {
                 out.push(B { kind: K::Radio, title: tr("Spento").into(), flag: !s.eq_on, ..Default::default() }, Act::Key("eq-off"));
                 let gains = crate::dsp::gains_from(&s.eq_gains);
                 let preset = crate::dsp::preset_of(&gains);
-                let mut chips: Vec<C> = crate::dsp::PRESETS.iter().enumerate().map(|(i, p)| chip(tr(p.1), preset == Some(i))).collect();
+                // Preset oltre Piatto: Hybris Pro (state 2 = col lucchetto, più tenue).
+                let unlocked = self.cloud.unlocked();
+                let mut chips: Vec<C> = crate::dsp::PRESETS
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| C { state: if i != 0 && !unlocked { 2 } else { 0 }, ..chip(tr(p.1), preset == Some(i)) })
+                    .collect();
                 if preset.is_none() {
                     chips.push(chip(tr("Personalizzato"), true));
                 }
@@ -1547,14 +1690,20 @@ impl App {
                     },
                     Act::Key("eq-band"),
                 );
+                out.text("", if unlocked { tr("Preset sbloccati (Hybris Pro). I cursori restano liberi per tutti.") } else { tr("Preset col lucchetto: con Hybris Pro. I cursori restano liberi per tutti.") });
+                out.section(tr("AutoEQ"));
+                out.text("", tr("Corregge il suono delle tue cuffie con un profilo misurato in laboratorio (progetto AutoEq, oltre 6000 modelli). Il profilo si scarica quando lo scegli e va nei cursori qui sopra."));
+                if let Some(name) = self.autoeq_applied() {
+                    out.push(B { kind: K::Info, title: tf!("In uso: {}", name), ..Default::default() }, Act::None);
+                }
+                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::GraphicEq, if unlocked { 1 } else { 0 })], ..Default::default() }, Act::Key("autoeq"));
                 out.section(tr("Crossfade"));
                 out.text("", tr("Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu."));
                 let steps: Vec<C> = crate::dsp::CROSSFADE_STEPS.iter().map(|&x| chip(&if x == 0 { tr("Spento").to_string() } else { format!("{x} s") }, x == s.crossfade_s)).collect();
                 out.push(B { kind: K::Chips, cards: steps, ..Default::default() }, Act::Key("crossfade"));
             }
-            SettingsPage::Appearance => {
-                out.back_title = tr("Aspetto").into();
-                out.section(tr("Lingua"));
+            SettingsPage::Language => {
+                out.back_title = tr("Lingua").into();
                 out.text("", tr("I titoli dei brani e i nomi delle playlist restano come sono."));
                 let lang = self.settings.language.as_str();
                 let system = crate::i18n::LANGUAGES.iter().find(|(c, _)| *c == crate::i18n::system_language()).map(|(_, n)| *n).unwrap_or(tr("English"));
@@ -1568,6 +1717,25 @@ impl App {
                     };
                     out.push(B { kind: K::Radio, title: name.into(), flag: lang == code, ..Default::default() }, Act::Key(key));
                 }
+            }
+            SettingsPage::Country => {
+                out.back_title = tr("Paese").into();
+                out.text("", tr("Decide quali Tendenze vedi in Home. Le Tendenze nel mondo restano sempre."));
+                let cur = self.settings.country.as_str();
+                let auto = COUNTRIES.iter().find(|(c, _)| *c == country_of_language(crate::i18n::current())).map(|(_, n)| tr(n)).unwrap_or_default();
+                out.push(B { kind: K::Radio, title: tf!("Dalla lingua dell'app ({})", auto), flag: !COUNTRIES.iter().any(|(c, _)| *c == cur), ..Default::default() }, Act::Key("country-auto"));
+                for (code, name) in COUNTRIES {
+                    let key = match code {
+                        "IT" => "country-IT",
+                        "US" => "country-US",
+                        "FR" => "country-FR",
+                        _ => "country-ES",
+                    };
+                    out.push(B { kind: K::Radio, title: tr(name).into(), flag: cur == code, ..Default::default() }, Act::Key(key));
+                }
+            }
+            SettingsPage::Appearance => {
+                out.back_title = tr("Aspetto").into();
                 out.section(tr("Colore dell'app"));
                 out.text("", tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente)."));
                 let unlocked = self.cloud.unlocked();

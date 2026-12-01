@@ -131,7 +131,8 @@ abstract class MusicDao {
     @Query("SELECT * FROM tracks WHERE isFavorite = 1 ORDER BY title COLLATE NOCASE")
     abstract fun observeFavorites(): Flow<List<TrackEntity>>
 
-    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 ORDER BY lastPlayedAt DESC LIMIT 50")
+    // Le puntate dei podcast non sono brani: fuori dagli ascoltati di recente (stanno in Libreria › Podcast).
+    @Query("SELECT * FROM tracks WHERE lastPlayedAt > 0 AND id NOT IN (SELECT trackId FROM play_events WHERE podcast = 1) ORDER BY lastPlayedAt DESC LIMIT 50")
     abstract fun observeRecent(): Flow<List<TrackEntity>>
 
     @Query("SELECT * FROM tracks WHERE localFilePath IS NOT NULL ORDER BY title COLLATE NOCASE")

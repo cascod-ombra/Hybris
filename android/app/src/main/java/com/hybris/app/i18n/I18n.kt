@@ -24,6 +24,31 @@ object I18n {
 
     private const val PREFS = "hybris_lang"
     private const val KEY = "lang"
+    private const val KEY_COUNTRY = "country"
+
+    /** Paesi delle Tendenze in Home: codice e nome (testo italiano, da tradurre). Come su Windows. */
+    val countries = listOf("IT" to "Italia", "US" to "Stati Uniti", "FR" to "Francia", "ES" to "Spagna")
+
+    /** Paese scelto per le Tendenze: "" = quello della lingua dell'app. */
+    var country by mutableStateOf("")
+        private set
+
+    /** Paese delle Tendenze quando non ne scegli uno: quello della lingua. */
+    fun countryOfLanguage(lang: String): String = when (lang) {
+        "en" -> "US"
+        "fr" -> "FR"
+        "es" -> "ES"
+        else -> "IT"
+    }
+
+    /** Paese in uso per le Tendenze (letto dentro i composable). */
+    val trendsCountry: String get() = country.ifEmpty { countryOfLanguage(lang) }
+
+    fun selectCountry(context: Context, code: String) {
+        val c = code.takeIf { countries.any { it.first == code } }.orEmpty()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_COUNTRY, c).apply()
+        country = c
+    }
 
     /** Scelta salvata: "" = lingua del sistema. */
     var choice by mutableStateOf("")
@@ -42,6 +67,8 @@ object I18n {
         app = context.applicationContext
         assets = context.applicationContext.assets
         choice = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+        country = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_COUNTRY, "").orEmpty()
+            .takeIf { c -> countries.any { it.first == c } }.orEmpty()
         apply()
     }
 

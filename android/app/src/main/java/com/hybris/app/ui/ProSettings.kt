@@ -19,6 +19,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,10 +49,10 @@ import com.hybris.app.i18n.tr
 /** Stato di Hybris Pro in poche parole, per la scheda in cima alla pagina. */
 internal fun proStatus(ui: CloudUi): Pair<String, String> = when {
     ui.owner -> tr("Attivo") to tr("Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app.")
-    ui.lic == Lic.ACTIVE -> tr("Attivo") to tr("Grazie per sostenere Hybris: backup OneDrive e colori riservati sono sbloccati.")
+    ui.lic == Lic.ACTIVE -> tr("Attivo") to tr("Grazie per sostenere Hybris: backup OneDrive, AutoEQ, preset dell'equalizzatore, colori e stili del widget riservati sono sbloccati.")
     ui.lic == Lic.STALE -> tr("Da ricontrollare") to tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")
     ui.lic == Lic.EXPIRED -> tr("Sospeso") to tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")
-    else -> tr("Non attivo") to tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico e qualche colore in più.")
+    else -> tr("Non attivo") to tr("Hybris resta gratis e senza pubblicità. Pro aggiunge il backup automatico, AutoEQ e qualche stile in più.")
 }
 
 /**
@@ -88,13 +90,21 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
         tr("Su questo telefono, su un telefono nuovo o sul PC: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.")
     )
     Perk(
+        Icons.Outlined.GraphicEq, tr("AutoEQ e preset dell'equalizzatore"),
+        tr("AutoEQ corregge il suono delle tue cuffie con un profilo misurato (oltre 6000 modelli); i preset Bassi, Alti, Voce, Rock, Pop, Elettronica e Acustica sono a un tocco (Impostazioni › Suono).")
+    )
+    Perk(
         Icons.Outlined.Palette, tr("Colori riservati"),
         tr("Corallo, Lavanda e Cremisi per l'app (Impostazioni › Aspetto).")
+    )
+    Perk(
+        Icons.Outlined.Widgets, tr("Stili del widget"),
+        tr("Copertina, Notte e Vetro per il widget In ascolto (Impostazioni › Aspetto).")
     )
 
     ProSection(tr("Cosa resta gratis"))
     Text(
-        tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il PC, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale)."),
+        tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline con l'esportazione, podcast, playlist, equalizzatore a 10 bande regolato a mano, velocità di riproduzione, Chromecast, Connect con il PC, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale)."),
         color = Color.White, fontSize = 14.sp
     )
 

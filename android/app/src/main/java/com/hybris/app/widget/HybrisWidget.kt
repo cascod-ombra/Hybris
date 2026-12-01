@@ -3,13 +3,20 @@ package com.hybris.app.widget
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.drawable.toBitmap
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -36,6 +43,8 @@ import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
+import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
@@ -47,22 +56,30 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.hybris.app.HybrisActivity
+import com.hybris.app.MusicApp
 import com.hybris.app.R
 import com.hybris.app.player.PlaybackStateStore
+import com.hybris.app.ui.theme.HybrisThemeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.hybris.app.i18n.tr
 
 /**
- * Widget "In ascolto" della schermata home: copertina, titolo, artista e i tre tasti.
- * Il fondo prende il colore della copertina (come il mini player), il simbolo di Hybris è in basso a destra.
+ * Widget "In ascolto", ispirato a quelli di Apple Music: fondo a sfumatura dal colore della
+ * copertina, copertina grande, tasto Play rotondo e bianco. Quattro forme secondo lo spazio:
+ *  - barra (4×1): copertina, titolo e i tre tasti;
+ *  - piccolo (2×2): copertina in alto a sinistra, Play in alto a destra, titolo sotto;
+ *  - medio (4×2): a sinistra il brano con i tasti, a destra quattro ascoltati di recente;
+ *  - grande (4×4): il brano in alto e otto ascoltati di recente sotto.
+ * Un ascoltato di recente si tocca e parte (con tutti i recenti in coda, come in Android Auto).
  */
 class HybrisWidget : GlanceAppWidget() {
 
-    // Dimensione vera del widget: la copertina occupa tutta l'altezza disponibile.
-    override val sizeMode: SizeMode = SizeMode.Exact
+    override val sizeMode: SizeMode = SizeMode.Responsive(setOf(TINY, BAR, SMALL, MEDIUM, LARGE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val style = WidgetStyle.effective(WidgetStyle.saved(context), HybrisThemeState.premiumUnlocked)
         provideContent {
             val source by NowPlayingWidgetState.source.collectAsState()
             // Senza servizio si legge l'ultima coda salvata (file su disco: fuori dal main thread).
@@ -72,135 +89,302 @@ class HybrisWidget : GlanceAppWidget() {
             val track = NowPlayingWidgetState.resolve(source) { saved }
             val art = track?.artworkUrl
             val cover by produceState(cachedCover(art), art) { value = loadCover(context, art) }
-            Content(track, cover?.bitmap, cover?.tone)
+            // Recenti: si rileggono quando cambia il brano (è lì che cambia l'ordine).
+            val recent by produceState(lastRecent, track?.trackId, art) { value = loadRecent(context, track?.trackId) }
+            Content(track, cover, recent, style)
         }
     }
 
     @Composable
-    private fun Content(track: NowPlaying?, cover: Bitmap?, tone: Int?) {
+    private fun Content(track: NowPlaying?, cover: Cover?, recent: List<Recent>, style: WidgetStyle) {
         val context = LocalContext.current
         val openApp = actionStartActivity(
             Intent(context, HybrisActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         )
         val size = LocalSize.current
-        val side = coverSide(size.width, size.height)
-        Box(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(if (tone != null) Color(tone) else BACKGROUND)
-                .cornerRadius(20.dp)
-        ) {
-            Row(
-                modifier = GlanceModifier
-                    .fillMaxSize()
-                    // A destra più spazio: lì sotto c'è il simbolo di Hybris.
-                    .padding(start = COVER_INSET, end = 20.dp, top = COVER_INSET, bottom = COVER_INSET),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(modifier = GlanceModifier.size(side).cornerRadius(14.dp).clickable(openApp)) {
-                    Image(
-                        provider = if (cover != null) ImageProvider(cover) else ImageProvider(R.drawable.logo_mark),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = GlanceModifier.fillMaxSize().cornerRadius(14.dp)
-                    )
-                }
-                Column(
-                    modifier = GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp)
-                ) {
-                    Text(
-                        text = track?.title?.ifBlank { null } ?: tr("Niente in riproduzione"),
-                        maxLines = 1,
-                        style = TextStyle(color = ColorProvider(Color.White), fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = when {
-                            track == null -> tr("Tocca per aprire Hybris")
-                            track.artist.isNotBlank() -> track.artist
-                            else -> "Hybris"
-                        },
-                        maxLines = 1,
-                        style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp)
-                    )
-                }
-                val live = track?.live == true
-                ControlButton(
-                    icon = R.drawable.widget_previous,
-                    label = tr("Precedente"),
-                    action = if (live && track?.hasPrevious == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PREVIOUS)) else null
-                )
-                Spacer(GlanceModifier.width(2.dp))
-                val playing = track?.isPlaying == true
-                ControlButton(
-                    icon = if (playing) R.drawable.widget_pause else R.drawable.widget_play,
-                    label = if (playing) tr("Pausa") else tr("Riproduci"),
-                    large = true,
-                    action = when {
-                        track == null -> openApp // niente da riprendere: si sceglie un brano nell'app
-                        playing -> actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PAUSE))
-                        else -> actionStartService(WidgetActions.playIntent(context), isForegroundService = true)
-                    }
-                )
-                Spacer(GlanceModifier.width(2.dp))
-                ControlButton(
-                    icon = R.drawable.widget_next,
-                    label = tr("Successivo"),
-                    action = if (live && track?.hasNext == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_NEXT)) else null
+        val tone = cover?.tone ?: DEFAULT_TONE
+        Box(modifier = GlanceModifier.fillMaxSize().cornerRadius(RADIUS).background(baseColor(style, tone))) {
+            Background(style, tone, cover)
+            val buttons = Buttons(context, track, openApp)
+            when (formOf(size.width, size.height)) {
+                Form.LARGE -> Large(track, cover, recent, buttons, openApp, style)
+                Form.MEDIUM -> Medium(track, cover, recent, buttons, openApp, style)
+                Form.SMALL -> Small(track, cover, buttons, openApp, style)
+                Form.BAR -> Bar(track, cover, buttons, openApp, style, withSkip = true)
+                Form.TINY -> Bar(track, cover, buttons, openApp, style, withSkip = false)
+            }
+        }
+    }
+
+    /** Fondo dello stile: sfumatura, copertina con velo, nero o vetro. */
+    @Composable
+    private fun Background(style: WidgetStyle, tone: Int, cover: Cover?) {
+        when (style) {
+            WidgetStyle.ADATTIVO -> Image(
+                ImageProvider(gradient(lighten(tone), darken(tone))), null,
+                contentScale = ContentScale.FillBounds, modifier = GlanceModifier.fillMaxSize()
+            )
+            WidgetStyle.COPERTINA -> {
+                if (cover != null) Image(ImageProvider(cover.bitmap), null, contentScale = ContentScale.Crop, modifier = GlanceModifier.fillMaxSize())
+                Image(
+                    ImageProvider(gradient(0x33000000, 0xD9000000.toInt())), null,
+                    contentScale = ContentScale.FillBounds, modifier = GlanceModifier.fillMaxSize()
                 )
             }
-            // Simbolo di Hybris piccolo e nero in basso a destra (fuori dalla zona dei tasti).
-            Box(
-                modifier = GlanceModifier.fillMaxSize().padding(end = 7.dp, bottom = 6.dp),
-                contentAlignment = Alignment.BottomEnd
-            ) {
-                Image(
-                    provider = ImageProvider(R.drawable.logo_mark),
-                    contentDescription = null,
-                    colorFilter = ColorFilter.tint(ColorProvider(Color.Black)),
-                    modifier = GlanceModifier.size(11.dp)
-                )
+            WidgetStyle.NOTTE, WidgetStyle.VETRO -> Unit
+        }
+    }
+
+    /** Azioni dei tasti (null = tasto spento). */
+    private class Buttons(context: Context, track: NowPlaying?, openApp: Action) {
+        val live = track?.live == true
+        val playing = track?.isPlaying == true
+        val previous: Action? = if (live && track?.hasPrevious == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PREVIOUS)) else null
+        val next: Action? = if (live && track?.hasNext == true) actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_NEXT)) else null
+        val play: Action = when {
+            track == null -> openApp // niente da riprendere: si sceglie un brano nell'app
+            playing -> actionSendBroadcast(WidgetActions.controlIntent(context, WidgetActions.ACTION_PAUSE))
+            else -> actionStartService(WidgetActions.playIntent(context), isForegroundService = true)
+        }
+    }
+
+    // ---- Forme ----
+
+    @Composable
+    private fun Bar(track: NowPlaying?, cover: Cover?, b: Buttons, openApp: Action, style: WidgetStyle, withSkip: Boolean) {
+        Row(
+            modifier = GlanceModifier.fillMaxSize().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val side = (LocalSize.current.height - 16.dp).coerceIn(40.dp, 72.dp)
+            CoverImage(cover, side, 10.dp, openApp)
+            Titles(track, GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp), 14.sp)
+            if (withSkip) SkipButton(R.drawable.widget_previous, tr("Precedente"), b.previous)
+            PlayCircle(b, style, 40.dp)
+            if (withSkip) SkipButton(R.drawable.widget_next, tr("Successivo"), b.next)
+        }
+    }
+
+    @Composable
+    private fun Small(track: NowPlaying?, cover: Cover?, b: Buttons, openApp: Action, style: WidgetStyle) {
+        val size = LocalSize.current
+        Column(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
+            Row(modifier = GlanceModifier.fillMaxWidth()) {
+                CoverImage(cover, (minOf(size.width, size.height) * 0.48f).coerceIn(48.dp, 96.dp), 10.dp, openApp)
+                Spacer(GlanceModifier.defaultWeight())
+                PlayCircle(b, style, 40.dp)
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 14.sp)
+        }
+    }
+
+    @Composable
+    private fun Medium(track: NowPlaying?, cover: Cover?, recent: List<Recent>, b: Buttons, openApp: Action, style: WidgetStyle) {
+        val size = LocalSize.current
+        Row(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                CoverImage(cover, (size.height - 24.dp - 52.dp).coerceIn(44.dp, 96.dp), 10.dp, openApp)
+                Spacer(GlanceModifier.defaultWeight())
+                Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 13.sp)
+                Spacer(GlanceModifier.height(4.dp))
+                Controls(b, style)
+            }
+            if (recent.isNotEmpty()) {
+                Spacer(GlanceModifier.width(12.dp))
+                // Quattro recenti in due righe, quadrati quanto metà dell'altezza.
+                val cell = ((size.height - 24.dp - 8.dp) / 2).coerceIn(36.dp, 80.dp)
+                Grid(recent.take(4), columns = 2, cell = cell)
             }
         }
     }
 
     @Composable
-    private fun ControlButton(icon: Int, label: String, action: Action?, large: Boolean = false) {
-        val size = if (large) 44.dp else 36.dp
-        Box(
-            modifier = GlanceModifier.size(size).let { if (action != null) it.clickable(action) else it },
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                provider = ImageProvider(icon),
-                contentDescription = label,
-                colorFilter = ColorFilter.tint(ColorProvider(if (action != null) Color.White else DISABLED)),
-                modifier = GlanceModifier.size(if (large) 32.dp else 26.dp)
+    private fun Large(track: NowPlaying?, cover: Cover?, recent: List<Recent>, b: Buttons, openApp: Action, style: WidgetStyle) {
+        val size = LocalSize.current
+        Column(modifier = GlanceModifier.fillMaxSize().padding(14.dp)) {
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CoverImage(cover, 96.dp, 12.dp, openApp)
+                Column(modifier = GlanceModifier.defaultWeight().padding(start = 12.dp)) {
+                    Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 16.sp)
+                    Spacer(GlanceModifier.height(6.dp))
+                    Controls(b, style)
+                }
+            }
+            if (recent.isNotEmpty()) {
+                Spacer(GlanceModifier.height(14.dp))
+                Text(
+                    tr("Ascoltati di recente"), maxLines = 1,
+                    style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                )
+                Spacer(GlanceModifier.height(8.dp))
+                val cell = ((size.width - 28.dp - 8.dp * 3) / 4).coerceIn(40.dp, 84.dp)
+                Grid(recent.take(8), columns = 4, cell = cell)
+            }
+        }
+    }
+
+    // ---- Pezzi ----
+
+    @Composable
+    private fun CoverImage(cover: Cover?, side: Dp, radius: Dp, onClick: Action) {
+        Box(modifier = GlanceModifier.size(side).cornerRadius(radius).background(PLACEHOLDER).clickable(onClick), contentAlignment = Alignment.Center) {
+            if (cover != null) Image(
+                ImageProvider(cover.bitmap), null,
+                contentScale = ContentScale.Crop, modifier = GlanceModifier.fillMaxSize().cornerRadius(radius)
+            ) else Image(
+                ImageProvider(R.drawable.logo_mark), null,
+                colorFilter = ColorFilter.tint(ColorProvider(SECONDARY)), modifier = GlanceModifier.size(side * 0.45f)
             )
         }
     }
 
+    @Composable
+    private fun Titles(track: NowPlaying?, modifier: GlanceModifier, titleSize: androidx.compose.ui.unit.TextUnit) {
+        Column(modifier = modifier) {
+            Text(
+                text = track?.title?.ifBlank { null } ?: tr("Niente in riproduzione"),
+                maxLines = 1,
+                style = TextStyle(color = ColorProvider(Color.White), fontSize = titleSize, fontWeight = FontWeight.Bold)
+            )
+            Text(
+                text = when {
+                    track == null -> tr("Tocca per aprire Hybris")
+                    track.artist.isNotBlank() -> track.artist
+                    else -> "Hybris"
+                },
+                maxLines = 1,
+                style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp)
+            )
+        }
+    }
+
+    @Composable
+    private fun Controls(b: Buttons, style: WidgetStyle) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SkipButton(R.drawable.widget_previous, tr("Precedente"), b.previous)
+            Spacer(GlanceModifier.width(4.dp))
+            PlayCircle(b, style, 36.dp)
+            Spacer(GlanceModifier.width(4.dp))
+            SkipButton(R.drawable.widget_next, tr("Successivo"), b.next)
+        }
+    }
+
+    /** Play/Pausa in un cerchio pieno: bianco con icona nera (Notte: colore dell'app). */
+    @Composable
+    private fun PlayCircle(b: Buttons, style: WidgetStyle, side: Dp) {
+        val fill = if (style == WidgetStyle.NOTTE) com.hybris.app.ui.theme.Accent else Color.White
+        val ink = if (style == WidgetStyle.NOTTE) com.hybris.app.ui.theme.OnAccent else Color.Black
+        Box(
+            modifier = GlanceModifier.size(side).cornerRadius(side / 2).background(fill).clickable(b.play),
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                ImageProvider(if (b.playing) R.drawable.widget_pause else R.drawable.widget_play),
+                if (b.playing) tr("Pausa") else tr("Riproduci"),
+                colorFilter = ColorFilter.tint(ColorProvider(ink)),
+                modifier = GlanceModifier.size(side * 0.62f)
+            )
+        }
+    }
+
+    @Composable
+    private fun SkipButton(icon: Int, label: String, action: Action?) {
+        Box(
+            modifier = GlanceModifier.size(36.dp).let { if (action != null) it.clickable(action) else it },
+            contentAlignment = Alignment.Center
+        ) {
+            Image(
+                ImageProvider(icon), label,
+                colorFilter = ColorFilter.tint(ColorProvider(if (action != null) Color.White else DISABLED)),
+                modifier = GlanceModifier.size(26.dp)
+            )
+        }
+    }
+
+    /** Copertine dei recenti in griglia; un tocco fa partire quel brano. */
+    @Composable
+    private fun Grid(items: List<Recent>, columns: Int, cell: Dp) {
+        val context = LocalContext.current
+        Column {
+            items.chunked(columns).forEachIndexed { r, row ->
+                if (r > 0) Spacer(GlanceModifier.height(8.dp))
+                Row {
+                    row.forEachIndexed { c, item ->
+                        if (c > 0) Spacer(GlanceModifier.width(8.dp))
+                        val play = actionSendBroadcast(WidgetActions.playRecentIntent(context, item.trackId))
+                        Box(modifier = GlanceModifier.size(cell).cornerRadius(8.dp).background(PLACEHOLDER).clickable(play)) {
+                            if (item.bitmap != null) Image(
+                                ImageProvider(item.bitmap), item.title,
+                                contentScale = ContentScale.Crop, modifier = GlanceModifier.fillMaxSize().cornerRadius(8.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Copertina e colore di fondo (lo stesso tono del mini player). */
+    class Cover(val bitmap: Bitmap, val tone: Int)
+
+    /** Un ascoltato di recente: id del brano, titolo (per TalkBack) e copertina piccola. */
+    class Recent(val trackId: String, val title: String, val bitmap: Bitmap?)
+
+    internal enum class Form { TINY, BAR, SMALL, MEDIUM, LARGE }
+
     companion object {
-        private val BACKGROUND = Color(0xF0121212)
-        /** Testo secondario sul colore della copertina (come nel mini player). */
+        /** Quale forma per uno spazio di [width]×[height] dp. */
+        internal fun formOf(width: Dp, height: Dp): Form = when {
+            height >= LARGE.height && width >= LARGE.width -> Form.LARGE
+            height >= SMALL.height && width >= MEDIUM.width -> Form.MEDIUM
+            height >= SMALL.height -> Form.SMALL
+            width >= BAR.width -> Form.BAR
+            else -> Form.TINY
+        }
+
+        // Forme: Android sceglie la più grande che sta nello spazio del widget.
+        private val TINY = DpSize(110.dp, 56.dp)
+        private val BAR = DpSize(220.dp, 56.dp)
+        private val SMALL = DpSize(110.dp, 110.dp)
+        private val MEDIUM = DpSize(250.dp, 110.dp)
+        private val LARGE = DpSize(250.dp, 250.dp)
+
+        private val RADIUS = 22.dp
         private val SECONDARY = Color(0xB8FFFFFF)
-        private val DISABLED = Color(0xFF5C5C5C)
+        private val DISABLED = Color(0x66FFFFFF)
+        private val PLACEHOLDER = Color(0x33FFFFFF)
+        private const val DEFAULT_TONE = 0xFF2A2A2A.toInt()
         private const val COVER_PX = 288
-        private val COVER_INSET = 6.dp
-        /** Larghezza che resta sempre a titolo (110 dp) e tasti (116 dp) più i margini. */
-        private val REST_OF_ROW = 252.dp
+        private const val RECENT_PX = 144
 
-        /**
-         * Copertina quadrata alta quanto il widget (meno il bordo), finché a destra restano
-         * titolo e tasti leggibili; mai sotto i 40 dp.
-         */
-        internal fun coverSide(width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp) =
-            maxOf(40.dp, minOf(height - COVER_INSET * 2, width - REST_OF_ROW))
+        /** Colore pieno sotto il fondo (si vede anche dove il launcher non arrotonda). */
+        private fun baseColor(style: WidgetStyle, tone: Int): Color = when (style) {
+            WidgetStyle.ADATTIVO -> Color(darken(tone))
+            WidgetStyle.COPERTINA -> Color(0xFF000000)
+            WidgetStyle.NOTTE -> Color(0xFF000000)
+            WidgetStyle.VETRO -> Color(0x99101010)
+        }
 
-        /** Copertina e colore di fondo (lo stesso tono scurito del mini player). */
-        class Cover(val bitmap: Bitmap, val tone: Int)
+        /** Il tono della copertina un po' più chiaro (in alto) e più scuro (in basso). */
+        internal fun lighten(c: Int): Int = ColorUtils.blendARGB(c or 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.08f)
+        internal fun darken(c: Int): Int = ColorUtils.blendARGB(c or 0xFF000000.toInt(), 0xFF000000.toInt(), 0.45f)
+
+        /** Sfumatura verticale piccolissima (2×64): Glance la stira, i RemoteViews restano leggeri. */
+        private val gradients = HashMap<Long, Bitmap>()
+        internal fun gradient(top: Int, bottom: Int): Bitmap = synchronized(gradients) {
+            gradients.getOrPut((top.toLong() shl 32) or (bottom.toLong() and 0xFFFFFFFFL)) {
+                if (gradients.size > 8) gradients.clear()
+                Bitmap.createBitmap(2, 64, Bitmap.Config.ARGB_8888).also { bmp ->
+                    val paint = Paint().apply { shader = LinearGradient(0f, 0f, 0f, 64f, top, bottom, Shader.TileMode.CLAMP) }
+                    Canvas(bmp).drawRect(0f, 0f, 2f, 64f, paint)
+                }
+            }
+        }
 
         @Volatile private var lastCover: Pair<String, Cover>? = null
+        @Volatile private var lastRecent: List<Recent> = emptyList()
 
         private fun cachedCover(url: String?): Cover? = lastCover?.takeIf { it.first == url }?.second
 
@@ -208,32 +392,46 @@ class HybrisWidget : GlanceAppWidget() {
         private suspend fun loadCover(context: Context, url: String?): Cover? {
             if (url.isNullOrBlank()) return null
             cachedCover(url)?.let { return it }
-            val request = ImageRequest.Builder(context)
-                .data(url)
-                .size(COVER_PX)
-                .allowHardware(false)
-                .build()
-            val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
+            val bitmap = loadSquare(context, url, COVER_PX) ?: return null
+            // Il colore si legge a 24×24 come per il mini player: stesso tono, poco lavoro.
             val cover = withContext(Dispatchers.Default) {
-                val bitmap = squareCover(result.drawable.toBitmap(), url)
-                // Il colore si legge a 24×24 come per il mini player: stesso tono, poco lavoro.
                 Cover(bitmap, com.hybris.app.ui.components.CoverColors.tone(Bitmap.createScaledBitmap(bitmap, 24, 24, true)))
             }
             lastCover = url to cover
             return cover
         }
 
+        private suspend fun loadSquare(context: Context, url: String, px: Int): Bitmap? {
+            val request = ImageRequest.Builder(context).data(url).size(px).allowHardware(false).build()
+            val result = context.imageLoader.execute(request) as? SuccessResult ?: return null
+            return withContext(Dispatchers.Default) { squareCover(result.drawable.toBitmap(), url, px) }
+        }
+
+        /** Ultimi brani ascoltati, senza quello in riproduzione (al massimo otto, con la copertina). */
+        private suspend fun loadRecent(context: Context, currentId: String?): List<Recent> {
+            val app = context.applicationContext as? MusicApp ?: return emptyList()
+            val tracks = runCatching { withContext(Dispatchers.IO) { app.database.musicDao().observeRecent().first() } }.getOrNull() ?: return lastRecent
+            val picked = tracks.filter { it.id != currentId }.take(8)
+            val old = lastRecent.associateBy { it.trackId }
+            val out = picked.map { t ->
+                val bmp = old[t.id]?.bitmap ?: t.lowResThumbUrl.takeIf { it.isNotBlank() }?.let { runCatching { loadSquare(context, it, RECENT_PX) }.getOrNull() }
+                Recent(t.id, t.title, bmp)
+            }
+            lastRecent = out
+            return out
+        }
+
         /**
          * Ritaglio quadrato centrale, come la copertina nell'app: hqdefault/sddefault sono 4:3
          * con bande nere sopra e sotto il 16:9, quindi il lato è l'altezza del 16:9.
          */
-        internal fun squareCover(source: Bitmap, url: String): Bitmap {
+        internal fun squareCover(source: Bitmap, url: String, px: Int = COVER_PX): Bitmap {
             val w = source.width
             val h = source.height
             val letterboxed = "/hqdefault" in url || "/sddefault" in url
             val side = (if (letterboxed) minOf(h, w * 9 / 16) else minOf(w, h)).coerceAtLeast(1)
             val square = Bitmap.createBitmap(source, (w - side) / 2, (h - side) / 2, side, side)
-            return Bitmap.createScaledBitmap(square, COVER_PX, COVER_PX, true)
+            return Bitmap.createScaledBitmap(square, px, px, true)
         }
 
         private suspend fun loadSaved(context: Context): NowPlaying? = withContext(Dispatchers.IO) {

@@ -144,6 +144,8 @@ class MusicPlaybackService : MediaLibraryService() {
         player.addAnalyticsListener(diagnosticsListener)
         // Widget della schermata home: legge lo stato del player, non lo comanda.
         widgetUpdater = WidgetUpdater(this, player, serviceScope).also { it.start() }
+        // Puntate dei podcast: riprendono da dove le avevi lasciate.
+        player.addListener(PodcastResume(player, com.hybris.app.data.podcast.PodcastLibrary.get(this), serviceScope).also { it.start() })
         // La coda ripristinata qui sopra non passa dal listener: senza questo il cancello non
         // conoscerebbe il brano corrente e ExoPlayer caricherebbe subito anche i successivi.
         NextTrackGate.onCurrent(player.currentMediaItem?.mediaId)

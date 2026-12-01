@@ -68,6 +68,31 @@ struct Data {
     /// ID riconosciuti come puntate di podcast (fuori da statistiche e Wrapped).
     #[serde(default)]
     podcasts: HashSet<String>,
+    /// Libreria › Podcast: programmi seguiti, puntate salvate, dove eri arrivato.
+    #[serde(default)]
+    podcast_shows: Vec<crate::ytmusic::PodcastItem>,
+    #[serde(default)]
+    podcast_episodes: Vec<SavedEpisode>,
+    #[serde(default)]
+    podcast_positions: HashMap<String, u64>,
+}
+
+/// Puntata salvata in Libreria › Podcast.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedEpisode {
+    pub id: String,
+    pub title: String,
+    pub show: String,
+    #[serde(default)]
+    pub thumb: String,
+    #[serde(default)]
+    pub duration_sec: u64,
+}
+
+/// Sotto i 10 secondi la puntata riparte dall'inizio; negli ultimi 30 conta come finita.
+pub fn keep_position(position_ms: u64, duration_ms: u64) -> u64 {
+    if position_ms < 10_000 || (duration_ms > 0 && position_ms + 30_000 >= duration_ms) { 0 } else { position_ms }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -292,7 +317,8 @@ impl Library {
 
     /// "Continua ad ascoltare": ultimi brani suonati.
     pub fn recent(&self, limit: usize) -> Vec<Track> {
-        let mut v: Vec<&BTrack> = self.data.tracks.iter().filter(|t| t.last_played_at > 0).collect();
+        // Le puntate dei podcast non sono brani: stanno in Libreria › Podcast.
+        let mut v: Vec<&BTrack> = self.data.tracks.iter().filter(|t| t.last_played_at > 0 && !self.data.podcasts.contains(&t.id)).collect();
         v.sort_by_key(|t| std::cmp::Reverse(t.last_played_at));
         v.into_iter().take(limit).map(|b| self.to_track(b)).collect()
     }
@@ -600,6 +626,103 @@ impl Library {
 
     pub fn is_podcast(&self, id: &str) -> bool {
         self.data.podcasts.contains(id)
+    }
+
+    /// Puntate viste nella ricerca o nella pagina di un programma: subito fuori da statistiche e Wrapped.
+    pub fn mark_podcasts(&mut self, ids: &[String]) {
+        let fresh: Vec<&String> = ids.iter().filter(|id| !self.data.podcasts.contains(*id)).collect();
+        if fresh.is_empty() {
+            return;
+        }
+        let fresh: Vec<String> = fresh.into_iter().cloned().collect();
+        for id in &fresh {
+            self.data.podcasts.insert(id.clone());
+        }
+        self.save();
+        let mut changed = false;
+        for p in self.plays.iter_mut().filter(|p| !p.podcast && fresh.contains(&p.track_id)) {
+            p.podcast = true;
+            changed = true;
+        }
+        if changed {
+            self.rewrite_plays();
+        }
+    }
+
+    pub fn podcast_shows(&self) -> &[crate::ytmusic::PodcastItem] {
+        &self.data.podcast_shows
+    }
+
+    pub fn is_followed_show(&self, id: &str) -> bool {
+        self.data.podcast_shows.iter().any(|s| s.id == id)
+    }
+
+    pub fn toggle_follow_show(&mut self, show: &crate::ytmusic::PodcastItem) -> bool {
+        let now = if self.is_followed_show(&show.id) {
+            self.data.podcast_shows.retain(|s| s.id != show.id);
+            false
+        } else {
+            self.data.podcast_shows.insert(0, show.clone());
+            true
+        };
+        self.save();
+        now
+    }
+
+    pub fn saved_episodes(&self) -> Vec<Track> {
+        self.data
+            .podcast_episodes
+            .iter()
+            .map(|e| Track {
+                id: e.id.clone(),
+                title: e.title.clone(),
+                artists: e.show.clone(),
+                duration: if e.duration_sec > 0 { format_duration(e.duration_sec) } else { String::new() },
+                thumbnail: e.thumb.clone(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    pub fn is_saved_episode(&self, id: &str) -> bool {
+        self.data.podcast_episodes.iter().any(|e| e.id == id)
+    }
+
+    pub fn toggle_saved_episode(&mut self, t: &Track) -> bool {
+        let now = if self.is_saved_episode(&t.id) {
+            self.data.podcast_episodes.retain(|e| e.id != t.id);
+            false
+        } else {
+            self.data.podcast_episodes.insert(0, SavedEpisode { id: t.id.clone(), title: t.title.clone(), show: t.artists.clone(), thumb: t.thumbnail.clone(), duration_sec: t.duration_sec() });
+            self.data.podcasts.insert(t.id.clone());
+            true
+        };
+        self.save();
+        now
+    }
+
+    pub fn podcast_position(&self, id: &str) -> u64 {
+        self.data.podcast_positions.get(id).copied().unwrap_or(0)
+    }
+
+    /// Dove sei arrivato in una puntata (0 = appena iniziata o finita: si toglie).
+    pub fn set_podcast_position(&mut self, id: &str, position_ms: u64, duration_ms: u64) {
+        let keep = keep_position(position_ms, duration_ms);
+        if keep == self.podcast_position(id) {
+            return;
+        }
+        if keep > 0 {
+            self.data.podcast_positions.insert(id.to_string(), keep);
+        } else {
+            self.data.podcast_positions.remove(id);
+        }
+        // Non cresce senza fine: oltre 200 puntate a metà si dimentica la posizione più bassa.
+        if self.data.podcast_positions.len() > 200 {
+            if let Some(k) = self.data.podcast_positions.iter().min_by_key(|(_, v)| **v).map(|(k, _)| k.clone()) {
+                self.data.podcast_positions.remove(&k);
+            }
+        }
+        self.save();
     }
 
     /// `id` è una puntata di podcast: lo restano anche gli ascolti già salvati.

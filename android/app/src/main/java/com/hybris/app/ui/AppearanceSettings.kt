@@ -39,7 +39,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.glance.appwidget.updateAll
 import com.hybris.app.R
+import kotlinx.coroutines.launch
 import com.hybris.app.ui.theme.Appearance
 import com.hybris.app.ui.theme.HybrisThemeChoice
 import com.hybris.app.ui.theme.HybrisThemeState
@@ -52,7 +54,6 @@ internal fun AppearanceSettingsSection() {
     val context = LocalContext.current
     var icon by remember { mutableStateOf(Appearance.iconTheme(context)) }
 
-    LanguageSettingsSection()
     Text(tr("Colore dell'app"), color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(
@@ -121,6 +122,83 @@ internal fun AppearanceSettingsSection() {
         tr("Cambiando icona l'app si riapre (la musica continua). Su alcuni telefoni l'icona sulla schermata Home sparisce e va rimessa dall'elenco delle app."),
         color = TextSecondary, fontSize = 12.sp
     )
+    Spacer(Modifier.height(20.dp))
+    WidgetStyleSection()
+}
+
+/** Stile del widget "In ascolto": Adattivo gratis, gli altri con Hybris Pro. */
+@Composable
+private fun WidgetStyleSection() {
+    val context = LocalContext.current
+    val unlocked = HybrisThemeState.premiumUnlocked
+    var style by remember { mutableStateOf(com.hybris.app.widget.WidgetStyle.saved(context)) }
+    val shown = com.hybris.app.widget.WidgetStyle.effective(style, unlocked)
+    Text(tr("Stile del widget"), color = Color.White, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(4.dp))
+    Text(
+        tr("Il widget si adatta alla grandezza che gli dai sulla schermata Home: barra, quadrato piccolo, medio con gli ascoltati di recente o grande."),
+        color = TextSecondary, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        com.hybris.app.widget.WidgetStyle.entries.forEach { s ->
+            val sel = s == shown
+            val locked = s.premium && !unlocked
+            Column(
+                Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                    .selectable(selected = sel, role = Role.RadioButton, onClick = {
+                        if (locked) android.widget.Toast.makeText(context, tr("Stile riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro"), android.widget.Toast.LENGTH_LONG).show()
+                        else {
+                            com.hybris.app.widget.WidgetStyle.save(context, s)
+                            style = s
+                            val app = context.applicationContext
+                            kotlinx.coroutines.MainScope().launch {
+                                runCatching { com.hybris.app.widget.HybrisWidget().updateAll(app) }
+                            }
+                        }
+                    })
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                WidgetStylePreview(s, sel, locked)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    s.label, fontSize = 12.sp,
+                    color = if (sel) Color.White else TextSecondary,
+                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        if (unlocked) tr("Stili riservati sbloccati (Hybris Pro).") else tr("Stili col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro)."),
+        color = TextSecondary, fontSize = 12.sp
+    )
+}
+
+/** Anteprima in piccolo: fondo dello stile, un quadrato al posto della copertina e il Play. */
+@Composable
+private fun WidgetStylePreview(style: com.hybris.app.widget.WidgetStyle, selected: Boolean, locked: Boolean) {
+    val cover = Color(0xFF7A4BD6)
+    val bg: Modifier = when (style) {
+        com.hybris.app.widget.WidgetStyle.ADATTIVO -> Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF8355DA), Color(0xFF432976))))
+        com.hybris.app.widget.WidgetStyle.COPERTINA -> Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFB07CF0), Color(0xFF120A20))))
+        com.hybris.app.widget.WidgetStyle.NOTTE -> Modifier.background(Color.Black)
+        com.hybris.app.widget.WidgetStyle.VETRO -> Modifier.background(Color(0x99303030))
+    }
+    Box(
+        Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).then(bg)
+            .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .padding(8.dp)
+    ) {
+        if (style != com.hybris.app.widget.WidgetStyle.COPERTINA) Box(Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(cover))
+        Box(
+            Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape)
+                .background(if (style == com.hybris.app.widget.WidgetStyle.NOTTE) com.hybris.app.ui.theme.Accent else Color.White)
+        )
+        if (locked) Icon(Icons.Filled.Lock, contentDescription = tr("Riservato"), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.BottomEnd).size(16.dp))
+    }
 }
 
 private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {

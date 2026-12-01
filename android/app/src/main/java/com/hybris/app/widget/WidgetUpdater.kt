@@ -58,7 +58,8 @@ class WidgetUpdater(
                     isPlaying = player.playWhenReady,
                     hasPrevious = true, // "Precedente" riavvolge anche il primo brano
                     hasNext = player.hasNextMediaItem(),
-                    live = true
+                    live = true,
+                    trackId = it.mediaId.takeIf { id -> id.isNotBlank() }
                 )
             }
         )

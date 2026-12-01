@@ -100,6 +100,9 @@ data class PlayerUiState(
     val shuffleEnabled: Boolean get() = shuffleMode != ShuffleMode.OFF
 }
 
+/** Il brano prima e quello dopo nell'ordine di ascolto: per lo scorrimento su player e mini player. */
+data class Neighbors(val previous: Track? = null, val next: Track? = null)
+
 /** Un brano della coda: [index] è la posizione nella coda del player. */
 data class QueueEntry(val index: Int, val key: String, val track: Track)
 
@@ -143,8 +146,19 @@ data class SuggestUiState(
     val isEmpty: Boolean get() = local.isEmpty() && items.isEmpty() && texts.isEmpty()
 }
 
+/** Cosa si cerca: musica o podcast, mai mescolati. */
+enum class SearchMode(private val labelIt: String) {
+    MUSIC("Musica"), PODCAST("Podcast");
+
+    val label: String get() = tr(labelIt)
+}
+
 data class SearchUiState(
     val query: String = "",
+    val mode: SearchMode = SearchMode.MUSIC,
+    /** Modalità Podcast: programmi e puntate. */
+    val shows: List<com.hybris.app.data.ytmusic.PodcastItem> = emptyList(),
+    val episodes: List<Track> = emptyList(),
     /** Testo dei risultati mostrati (il campo può essere già cambiato). */
     val searchedQuery: String = "",
     val filter: SearchFilter = SearchFilter.ALL,
@@ -161,7 +175,8 @@ data class SearchUiState(
     val isFallback: Boolean = false
 ) {
     val isEmpty: Boolean
-        get() = results.isEmpty() && top == null && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty()
+        get() = results.isEmpty() && top == null && artists.isEmpty() && albums.isEmpty() && playlists.isEmpty() &&
+            shows.isEmpty() && episodes.isEmpty()
 }
 
 data class StorageUiState(
@@ -363,6 +378,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val controllerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             syncFromController()
+            refreshNeighbors()
             if (queueViewers > 0) refreshQueue()
         }
 
@@ -587,6 +603,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setQueueVisible(visible: Boolean) {
         queueViewers = (queueViewers + if (visible) 1 else -1).coerceAtLeast(0)
         if (visible) refreshQueue()
+    }
+
+    private val _neighbors = MutableStateFlow(Neighbors())
+    val neighbors: StateFlow<Neighbors> = _neighbors.asStateFlow()
+
+    /** Solo due brani: si calcola a ogni evento del player senza pesare (anche con code lunghe). */
+    private fun refreshNeighbors() {
+        val c = controller
+        if (c == null || routed.value || c.currentMediaItemIndex == C.INDEX_UNSET) {
+            if (_neighbors.value != Neighbors()) _neighbors.value = Neighbors()
+            return
+        }
+        val p = c.previousMediaItemIndex.takeIf { it != C.INDEX_UNSET && it < c.mediaItemCount }?.let { trackOf(c.getMediaItemAt(it)) }
+        val n = c.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET && it < c.mediaItemCount }?.let { trackOf(c.getMediaItemAt(it)) }
+        val v = Neighbors(p, n)
+        if (v != _neighbors.value) _neighbors.value = v
     }
 
     private fun refreshQueue() {
@@ -1784,6 +1816,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         search()
     }
 
+    fun setSearchMode(mode: SearchMode) {
+        if (mode == _search.value.mode) return
+        _search.update { it.copy(mode = mode) }
+        if (_search.value.query.isNotBlank() && _search.value.hasSearched) search()
+    }
+
+    /** Podcast: programmi seguiti, puntate salvate e punto di ripresa. */
+    val podcastLibrary = com.hybris.app.data.podcast.PodcastLibrary.get(app)
+
+    suspend fun loadPodcast(show: com.hybris.app.data.ytmusic.PodcastItem): Result<com.hybris.app.data.ytmusic.PlaylistPage> =
+        runCatching { app.youTubeMusic.podcastEpisodes(show) }.onFailure {
+            if (it is CancellationException) throw it
+            PlaybackDiagnostics.error("Podcast non caricato", it)
+        }
+
     fun setSearchFilter(filter: SearchFilter) {
         if (filter == _search.value.filter) return
         _search.update { it.copy(filter = filter) }
@@ -1799,11 +1846,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val query = _search.value.query.trim()
         if (query.isEmpty()) return
         val filter = _search.value.filter
+        val mode = _search.value.mode
         searchJob?.cancel()
         _search.update { it.copy(isLoading = true, error = null) }
         searchJob = viewModelScope.launch {
             val result = runCatching {
-                if (filter == SearchFilter.ALL) {
+                if (mode == SearchMode.PODCAST) {
+                    val found = app.youTubeMusic.searchPodcasts(query)
+                    SearchUiState(query = query, mode = mode, filter = filter, shows = found.shows, episodes = found.episodes)
+                } else if (filter == SearchFilter.ALL) {
                     // In parallelo la lista completa dei brani: serve solo se tra i 3 di "Tutto" manca il titolo esatto.
                     val (rawAll: SearchAll, songs: List<Track>) = kotlinx.coroutines.coroutineScope {
                         val songsAsync = async {
@@ -1845,7 +1896,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.recoverCatching { e ->
                 if (e is CancellationException) throw e
                 PlaybackDiagnostics.error("Ricerca YouTube Music fallita", e)
-                if (filter != SearchFilter.ALL && filter != SearchFilter.SONGS) throw e
+                if (mode == SearchMode.PODCAST || (filter != SearchFilter.ALL && filter != SearchFilter.SONGS)) throw e
                 SearchUiState(
                     query = query, filter = filter,
                     results = SearchRanking.rank(query, app.extractor.searchTracks(query).getOrThrow()),
@@ -1862,7 +1913,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is TopResult.Album -> top.item.thumbUrl to tr("Album")
                     is TopResult.Playlist -> top.item.thumbUrl to tr("Playlist")
                     is TopResult.Song -> top.track.lowResThumbUrl to tr("Brano • {0}", top.track.artist)
-                    null -> found.results.firstOrNull()?.lowResThumbUrl to tr("Ricerca")
+                    null -> (found.results.firstOrNull()?.lowResThumbUrl ?: found.shows.firstOrNull()?.thumbUrl ?: found.episodes.firstOrNull()?.lowResThumbUrl) to tr("Ricerca")
                 }
                 if (!found.isEmpty) {
                     rememberSearch(

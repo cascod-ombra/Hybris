@@ -29,12 +29,10 @@ import com.hybris.app.i18n.tr
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
 
-/** Impostazioni › Aspetto › Lingua: quella del sistema (inglese se non è tra le nostre) o una scelta. */
+/** Impostazioni › Lingua: quella del sistema (inglese se non è tra le nostre) o una scelta. */
 @Composable
 internal fun LanguageSettingsSection() {
     val context = LocalContext.current
-    Text(tr("Lingua"), color = Color.White, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(4.dp))
     Text(
         tr("I titoli dei brani e i nomi delle playlist restano come sono."),
         color = TextSecondary, fontSize = 12.sp
@@ -58,6 +56,34 @@ internal fun LanguageSettingsSection() {
         }
     }
     Spacer(Modifier.height(20.dp))
+}
+
+/** Impostazioni › Paese: quali Tendenze si vedono in Home (dalla lingua, o uno scelto). */
+@Composable
+internal fun CountrySettingsSection() {
+    val context = LocalContext.current
+    Text(
+        tr("Decide quali Tendenze vedi in Home. Le Tendenze nel mondo restano sempre."),
+        color = TextSecondary, fontSize = 12.sp
+    )
+    Spacer(Modifier.height(8.dp))
+    val auto = I18n.countries.first { it.first == I18n.countryOfLanguage(I18n.lang) }.second
+    val options = listOf("" to tr("Dalla lingua dell'app ({0})", tr(auto))) + I18n.countries.map { it.first to tr(it.second) }
+    Column(Modifier.selectableGroup()) {
+        options.forEach { (code, name) ->
+            val selected = I18n.country == code
+            Row(
+                Modifier.fillMaxWidth()
+                    .selectable(selected, role = Role.RadioButton) { if (!selected) I18n.selectCountry(context, code) }
+                    .padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RadioButton(selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Accent))
+                Spacer(Modifier.padding(start = 8.dp))
+                Text(name, color = Color.White, fontSize = 15.sp)
+            }
+        }
+    }
 }
 
 /**
