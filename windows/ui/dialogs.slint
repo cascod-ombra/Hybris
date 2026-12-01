@@ -2,7 +2,7 @@
 // tag, brani saltati, conferme, aggiungi brani, link di artisti e album) e storia del Wrapped.
 // Il contenuto lo decide Rust; le liste dentro la finestra sono blocchi (lista "dialog").
 
-import { ListView } from "std-widgets.slint";
+import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Icons, Bridge } from "theme.slint";
 import { LinkRow } from "player.slint";
 import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field } from "components.slint";
@@ -123,6 +123,8 @@ export component MenuOverlay inherits Rectangle {
 export component DialogOverlay inherits Rectangle {
     property <length> box-w: DialogState.style == 1 ? root.width : min(root.width - 32px, 480px);
     property <length> list-max: DialogState.style == 1 ? root.height : root.height * 0.55;
+    // Spazio massimo del testo: il resto va a titolo e pulsanti.
+    property <length> body-max: max(80px, root.height - 260px);
     background: DialogState.style == 1 ? Theme.background : #000000AA;
     TouchArea {
         clicked => {
@@ -182,14 +184,21 @@ export component DialogOverlay inherits Rectangle {
                 wrap: word-wrap;
                 }
             }
+            // Testo lungo (note di una nuova versione): scorre, così i pulsanti restano visibili.
             if DialogState.body != "": HorizontalLayout {
                 padding-left: 24px;
-                padding-right: 24px;
-                Text {
-                text: DialogState.body;
-                color: Theme.text-secondary;
-                font-size: 14px;
-                wrap: word-wrap;
+                padding-right: 8px;
+                body-scroll := ScrollView {
+                    min-height: min(body-text.preferred-height, root.body-max);
+                    preferred-height: self.min-height;
+                    viewport-height: body-text.preferred-height;
+                    body-text := Text {
+                        width: body-scroll.visible-width - 16px;
+                        text: DialogState.body;
+                        color: Theme.text-secondary;
+                        font-size: 14px;
+                        wrap: word-wrap;
+                    }
                 }
             }
             if DialogState.has-input: VerticalLayout {

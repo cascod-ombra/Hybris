@@ -67,8 +67,6 @@ pub const TRENDS_ES: &[Trend] = &[
     ("RDCLAK5uy_mlZxK41b9W2tgD4_TnQ9yVjHp6JcQcYaQ", "Revolución Rap", "YouTube Music"),
 ];
 pub const TRENDS_GLOBAL: &[Trend] = &[
-    ("PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", "Top 100 Songs Global", "Classifica settimanale"),
-    ("PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM", "Top 100 Music Videos Global", "Video più visti"),
     ("RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs", "The Hit List", "Le hit del momento"),
     ("RDCLAK5uy_k5n4srrEB1wgvIjPNTXS9G1ufE9WQxhnA", "RELEASED", "Nuove uscite del venerdì"),
     ("RDCLAK5uy_nmS3YoxSwVVQk9lEQJ0UX4ZCjXsW_psU8", "Pop's Biggest Hits", "Pop nel mondo"),
@@ -77,6 +75,9 @@ pub const TRENDS_GLOBAL: &[Trend] = &[
     ("RDCLAK5uy_n4zzKHbXQU-ankKNLRVD-ctQmP9YsjtxA", "Latin Hits 2025", "YouTube Music"),
     ("RDCLAK5uy_kmq8ZD0NbHbKkZZ6frtlEjd8khfeZrAd0", "Afrobeats Now", "YouTube Music"),
     ("RDCLAK5uy_mkXiaMATud8GJQ3aX7f0nCeCqvehA9wTQ", "Dance Party Hits", "YouTube Music"),
+    // Le Top 100 mondiali in fondo: piene di brani indiani, poco utili qui.
+    ("PL4fGSI1pDJn6puJdseH2Rt9sMvt9E2M4i", "Top 100 Songs Global", "Classifica settimanale"),
+    ("PL4fGSI1pDJn5kI81J1fYWK5eZRl1zJ5kM", "Top 100 Music Videos Global", "Video più visti"),
 ];
 
 /// Tendenze del paese della lingua in uso: titolo della sezione (testo italiano, da tradurre) e playlist.
@@ -1772,7 +1773,7 @@ impl App {
                     },
                 );
                 out.section(tr("Grafica"));
-                out.text("", tr("Leggera disegna con il processore e usa circa 50 MB di RAM. Con la scheda video il driver grafico resta caricato in Hybris e ne aggiunge circa 200, senza un vantaggio visibile. Vale dal prossimo avvio."));
+                out.text("", tr("Leggera disegna con il processore; Scheda video usa la grafica del PC. Vale dal prossimo avvio."));
                 let gpu = self.settings.gpu();
                 out.push(B { kind: K::Radio, title: tr("Leggera (consigliata)").into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
                 out.push(B { kind: K::Radio, title: tr("Scheda video").into(), flag: gpu, ..Default::default() }, Act::Key("render-gpu"));

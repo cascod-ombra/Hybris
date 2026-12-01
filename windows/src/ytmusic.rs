@@ -831,9 +831,9 @@ impl YtMusic<'_> {
                 {
                     if let Ok(other) = self.song_links(&song_id) {
                         l.album = other.album;
-                        if l.artists.is_empty() {
-                            l.artists = other.artists;
-                        }
+                        // Gli artisti del brano valgono più di quelli del video: nel video di
+                        // "STRESSATA" YouTube collega "Mia" a un altro canale con lo stesso nome.
+                        l.artists = prefer_song(std::mem::take(&mut l.artists), other.artists);
                     }
                 }
             }
@@ -1230,5 +1230,39 @@ mod tests {
         assert_eq!(declared_count("Playlist"), None);
         assert!(is_single_label("Singolo • 2024"));
         assert!(!is_single_label("Album • 2024"));
+    }
+}
+
+/// Artisti di un videoclip corretti con quelli del brano corrispondente: prima quelli del brano
+/// (canali giusti), poi quelli del video con un nome che il brano non ha.
+pub fn prefer_song(video: Vec<ArtistItem>, song: Vec<ArtistItem>) -> Vec<ArtistItem> {
+    let n = |a: &ArtistItem| a.name.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let names: std::collections::HashSet<String> = song.iter().map(n).collect();
+    let extra: Vec<ArtistItem> = video.into_iter().filter(|a| !names.contains(&n(a))).collect();
+    dedup_by(song.into_iter().chain(extra).collect(), |a| a.id.clone())
+}
+
+#[cfg(test)]
+mod prefer_song_tests {
+    use super::*;
+
+    fn a(id: &str, name: &str) -> ArtistItem {
+        ArtistItem { id: id.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn video_artists_take_the_song_channels() {
+        let video = vec![a("UCymZ", "Artthur Lima"), a("UCKwH", "Pucho"), a("UCuis", "Mia")];
+        let song = vec![a("UCKwH", "Pucho"), a("UCEZf", "Mia"), a("UCymZ", "Artthur Lima")];
+        let ids: Vec<String> = prefer_song(video, song).into_iter().map(|x| x.id).collect();
+        assert_eq!(ids, ["UCKwH", "UCEZf", "UCymZ"]);
+    }
+
+    #[test]
+    fn extra_video_artists_stay_and_no_song_keeps_the_video() {
+        let ids: Vec<String> = prefer_song(vec![a("V1", "Pucho"), a("V2", "Ospite")], vec![a("S1", "PUCHO")]).into_iter().map(|x| x.id).collect();
+        assert_eq!(ids, ["S1", "V2"]);
+        let ids: Vec<String> = prefer_song(vec![a("V1", "Pucho")], vec![]).into_iter().map(|x| x.id).collect();
+        assert_eq!(ids, ["V1"]);
     }
 }

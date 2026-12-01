@@ -622,7 +622,7 @@
   "Le tue playlist al sicuro": "Tus playlists a salvo",
   "Le tue statistiche": "Tus estadísticas",
   "Leggera (consigliata)": "Ligera (recomendada)",
-  "Leggera disegna con il processore e usa circa 50 MB di RAM. Con la scheda video il driver grafico resta caricato in Hybris e ne aggiunge circa 200, senza un vantaggio visibile. Vale dal prossimo avvio.": "Ligera dibuja con el procesador y usa unos 50 MB de RAM. Con la tarjeta gráfica el controlador gráfico queda cargado en Hybris y suma unos 200, sin una ventaja visible. Se aplica en el próximo inicio.",
+  "Leggera disegna con il processore; Scheda video usa la grafica del PC. Vale dal prossimo avvio.": "Ligera dibuja con el procesador; Tarjeta gráfica usa la gráfica del PC. Se aplica en el próximo inicio.",
   "Leggo la playlist…": "Leyendo la playlist…",
   "Leggo le copie su OneDrive…": "Leyendo las copias en OneDrive…",
   "Lettura brani: {0} di {1}": "Leyendo canciones: {0} de {1}",

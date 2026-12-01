@@ -26,7 +26,19 @@ import com.hybris.app.i18n.tr
 data class ArtistItem(val id: String, val name: String, val subtitle: String, val thumbUrl: String?)
 
 /** Dove porta un brano: i suoi artisti e il suo album (null per i video senza album). */
-data class SongLinks(val artists: List<ArtistItem>, val album: AlbumItem?)
+data class SongLinks(val artists: List<ArtistItem>, val album: AlbumItem?) {
+    companion object {
+        /**
+         * Artisti di un videoclip corretti con quelli del brano corrispondente: prima quelli del
+         * brano (canali giusti), poi quelli del video con un nome che il brano non ha.
+         */
+        fun preferSong(video: List<ArtistItem>, song: List<ArtistItem>): List<ArtistItem> {
+            fun n(a: ArtistItem) = a.name.lowercase().filter { it.isLetterOrDigit() }
+            val names = song.map(::n).toSet()
+            return (song + video.filter { n(it) !in names }).distinctBy { it.id }
+        }
+    }
+}
 
 data class AlbumItem(
     val id: String,

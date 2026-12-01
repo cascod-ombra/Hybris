@@ -814,7 +814,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun artistNamed(track: Track, name: String): ArtistItem? {
         val wanted = com.hybris.app.ui.components.ArtistNames.normalize(name)
         if (wanted.isEmpty()) return null
-        val linked = artistsOf(track)
+        // Gli stessi artisti del pannello: per un videoclip, quelli del brano corrispondente.
+        val linked = songLinks(track).artists.ifEmpty { artistsOf(track) }
         fun n(a: ArtistItem) = com.hybris.app.ui.components.ArtistNames.normalize(a.name)
         return linked.firstOrNull { n(it) == wanted }
             ?: linked.firstOrNull { n(it).isNotEmpty() && (n(it).contains(wanted) || wanted.contains(n(it))) }
@@ -861,19 +862,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val links = runCatching { app.youTubeMusic.songLinks(track.id) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
-        val artists = links?.artists.orEmpty().ifEmpty { artistsOf(track) }
-        // Videoclip senza album (No Kizzy, 1.24): l'album del brano che lo sostituisce, o del
-        // brano con lo stesso titolo e artista trovato tra i Brani.
-        val album = links?.album ?: runCatching { albumFromSong(track) }
+        // Videoclip senza album (No Kizzy, 1.24): album e artisti del brano che lo sostituisce, o
+        // del brano con lo stesso titolo e artista trovato tra i Brani. Gli artisti del brano
+        // valgono più di quelli del video: nel video di "STRESSATA" YouTube collega "Mia" a un
+        // altro canale con lo stesso nome, nel brano a quello giusto.
+        val song = if (links?.album != null) null else runCatching { songOf(track) }
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
+        val video = links?.artists.orEmpty()
+        val artists = com.hybris.app.data.ytmusic.SongLinks.preferSong(video, song?.artists.orEmpty())
+            .ifEmpty { artistsOf(track) }
+        val album = links?.album ?: song?.album
         val result = com.hybris.app.data.ytmusic.SongLinks(artists, album)
         if (links != null) songLinksCache[track.id] = result
         if (artists.isNotEmpty()) songArtistCache[track.id] = artists
         return result
     }
 
-    private suspend fun albumFromSong(track: Track): com.hybris.app.data.ytmusic.AlbumItem? {
+    /** Il brano (non il video) che corrisponde a [track]: quello scelto per l'audio o trovato tra i Brani. */
+    private suspend fun songOf(track: Track): com.hybris.app.data.ytmusic.SongLinks? {
         val songId = app.extractor.audioSource(track.id).takeIf { it != track.id }
             ?: com.hybris.app.data.extractor.SongMatch.pick(
                 com.hybris.app.data.extractor.VideoInfo("MUSIC_VIDEO_TYPE_OMV", track.title, track.artist, track.durationSec),
@@ -881,7 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 track.id
             )?.id
             ?: return null
-        return app.youTubeMusic.songLinks(songId).album
+        return app.youTubeMusic.songLinks(songId)
     }
 
     /** Il "+" sull'album nel menu artisti: lo salva come playlist della libreria. */

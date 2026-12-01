@@ -290,13 +290,10 @@ private fun PlayerHero(
                 hasNext = state.hasNext,
                 onPrevious = onPreviousTrack,
                 onNext = onNext,
-                commitFraction = 0.25f
+                commitFraction = 0.25f,
+                pageKey = { page -> swipeCover(page, coverUrl, neighbors) }
             ) { page ->
-                val url = when (page) {
-                    SwipePage.CURRENT -> coverUrl
-                    SwipePage.NEXT -> neighbors.next?.highResThumbUrl?.ifBlank { null } ?: neighbors.next?.lowResThumbUrl
-                    SwipePage.PREVIOUS -> neighbors.previous?.highResThumbUrl?.ifBlank { null } ?: neighbors.previous?.lowResThumbUrl
-                }
+                val url = swipeCover(page, coverUrl, neighbors)
                 CoverImage(
                     url,
                     Modifier.fillMaxWidth().aspectRatio(1f, matchHeightConstraintsFirst = true),
@@ -711,6 +708,13 @@ private fun UpNextCard(upNext: List<Track>, onPlay: (Int) -> Unit, onOpenQueue: 
             }
         }
     }
+}
+
+/** Copertina di una pagina del carosello (la stessa formula del player, così le pagine si riconoscono). */
+private fun swipeCover(page: SwipePage, coverUrl: String?, neighbors: com.hybris.app.ui.Neighbors): String? = when (page) {
+    SwipePage.CURRENT -> coverUrl
+    SwipePage.NEXT -> neighbors.next?.highResThumbUrl?.ifBlank { null } ?: neighbors.next?.lowResThumbUrl
+    SwipePage.PREVIOUS -> neighbors.previous?.highResThumbUrl?.ifBlank { null } ?: neighbors.previous?.lowResThumbUrl
 }
 
 @Composable

@@ -105,13 +105,8 @@ impl Settings {
             s.theme = "adattivo".into();
             let _ = s.save_to(p);
         }
-        // Dalla 0.07 la grafica di base è la Leggera: chi aveva la scheda video (la vecchia base)
-        // passa alla Leggera una volta sola, poi può rimettere la scheda video in Aspetto.
-        if !s.light_once {
-            s.light_once = true;
-            s.renderer = "software".into();
-            let _ = s.save_to(p);
-        }
+        // La grafica scelta in Aspetto resta com'è: niente più passaggio forzato alla Leggera
+        // (0.07), che a ogni aggiornamento poteva rimettere la Leggera a chi aveva la scheda video.
         if !s.volume_curve {
             s.volume_curve = true;
             s.volume = s.volume.clamp(0.0, 1.0).cbrt();
@@ -170,13 +165,15 @@ mod tests {
         s.theme = "cyan".into();
         s.save_to(&p).unwrap();
         assert_eq!(Settings::load_from(&p).theme, "cyan");
-        // Installazione nuova: Leggera. Chi aveva la scheda video (file vecchio) passa alla
-        // Leggera una volta sola; se poi rimette la scheda video, la scelta resta.
+        // Installazione nuova: Leggera. La scheda video scelta resta, anche nei file di prima
+        // della 0.07 (senza lightOnce) e dopo un aggiornamento.
         assert!(!Settings::default().gpu());
         std::fs::write(&p, r#"{"renderer":"gpu","adattivoOnce":true}"#).unwrap();
-        assert!(!Settings::load_from(&p).gpu());
+        assert!(Settings::load_from(&p).gpu());
         let mut s = Settings::load_from(&p);
-        assert!(s.light_once);
+        s.renderer = "software".into();
+        s.save_to(&p).unwrap();
+        assert!(!Settings::load_from(&p).gpu());
         s.renderer = "gpu".into();
         s.save_to(&p).unwrap();
         assert!(Settings::load_from(&p).gpu());

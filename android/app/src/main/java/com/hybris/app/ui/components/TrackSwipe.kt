@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -36,6 +39,10 @@ enum class SwipePage { PREVIOUS, CURRENT, NEXT }
  * nuovo ([currentKey] cambia), così non si vede la copertina vecchia tornare indietro. Se il
  * brano non cambia entro poco (errore, coda finita) torna al suo posto.
  *
+ * Ogni pagina resta legata al suo brano ([pageKey]): la copertina accanto, già disegnata, diventa
+ * quella in corso senza ricaricarsi, e lo spostamento torna a zero nello stesso fotogramma in cui
+ * arriva il brano nuovo. Così non si vedono copertine sovrapposte o sbagliate per un attimo.
+ *
  * Senza brano prima ([hasPrevious] false) il trascinamento verso destra fa resistenza e al
  * rilascio riavvolge il brano in corso. Solo i movimenti orizzontali: lo scorrimento verticale
  * del player resta libero.
@@ -50,6 +57,7 @@ fun TrackSwipe(
     modifier: Modifier = Modifier,
     commitFraction: Float = 0.3f,
     gap: Dp = 20.dp,
+    pageKey: (SwipePage) -> Any? = { it },
     page: @Composable (SwipePage) -> Unit
 ) {
     val density = LocalDensity.current
@@ -60,11 +68,18 @@ fun TrackSwipe(
     val next by rememberUpdatedState(onNext)
     val canPrev by rememberUpdatedState(hasPrevious)
     val canNext by rememberUpdatedState(hasNext)
+    val keyNow by rememberUpdatedState(currentKey)
+    // Brano per cui vale lo spostamento: con un brano diverso la posizione è subito zero.
+    var heldFor by remember { mutableStateOf(currentKey) }
     val gapPx = with(density) { gap.toPx() }
     val flingPx = with(density) { FLING_DP_PER_S.dp.toPx() }
 
     // Arrivato il brano nuovo, la pagina accanto è diventata quella in corso: si torna a zero senza animare.
-    LaunchedEffect(currentKey) { offset.snapTo(0f) }
+    LaunchedEffect(currentKey) {
+        offset.snapTo(0f)
+        heldFor = currentKey
+    }
+    fun shown(): Float = if (heldFor == keyNow) offset.value else 0f
 
     BoxWithConstraints(modifier.clipToBounds()) {
         val width = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -74,7 +89,7 @@ fun TrackSwipe(
                 val tracker = VelocityTracker()
                 var armed = false
                 detectHorizontalDragGestures(
-                    onDragStart = { tracker.resetTracking(); armed = false },
+                    onDragStart = { tracker.resetTracking(); armed = false; heldFor = keyNow },
                     onDragCancel = { scope.launch { offset.animateTo(0f, spring()) } },
                     onDragEnd = {
                         val d = swipeDecision(offset.value, tracker.calculateVelocity().x, width, commitFraction, flingPx, canNext)
@@ -106,13 +121,16 @@ fun TrackSwipe(
                 )
             }
         ) {
-            val x = offset.value
-            Box(Modifier.graphicsLayer { translationX = offset.value }) { page(SwipePage.CURRENT) }
-            if (x < 0f && hasNext) {
-                Box(Modifier.graphicsLayer { translationX = offset.value + step }) { page(SwipePage.NEXT) }
+            val x = shown()
+            val pages = buildList {
+                add(SwipePage.CURRENT to 0f)
+                if (x < 0f && hasNext) add(SwipePage.NEXT to step)
+                if (x > 0f && hasPrevious) add(SwipePage.PREVIOUS to -step)
             }
-            if (x > 0f && hasPrevious) {
-                Box(Modifier.graphicsLayer { translationX = offset.value - step }) { page(SwipePage.PREVIOUS) }
+            for ((p, shift) in pages) {
+                key(pageKey(p) ?: p) {
+                    Box(Modifier.graphicsLayer { translationX = shown() + shift }) { page(p) }
+                }
             }
         }
     }

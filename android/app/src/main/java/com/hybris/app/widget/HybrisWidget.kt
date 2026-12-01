@@ -13,7 +13,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.ColorUtils
@@ -68,17 +67,14 @@ import com.hybris.app.i18n.tr
 
 /**
  * Widget "In ascolto", ispirato a quelli di Apple Music: fondo a sfumatura dal colore della
- * copertina, copertina grande, tasto Play rotondo e bianco. Quattro forme secondo lo spazio:
- *  - barra (4×1): copertina, titolo e i tre tasti;
- *  - piccolo (2×2): copertina in alto a sinistra, Play in alto a destra, titolo sotto;
- *  - medio (4×2): a sinistra il brano con i tasti, a destra i prossimi quattro in coda;
- *  - grande (4×4): il brano in alto e i prossimi otto in coda sotto.
+ * copertina, tasto Play rotondo e bianco. Una sola forma, 4×2: a sinistra la copertina grande
+ * con sotto titolo e artista, a destra i prossimi quattro in coda, in basso a destra i tasti.
  * Un brano in coda si tocca e la riproduzione salta a lui; i riquadri mostrano allora i successivi.
  */
 class HybrisWidget : GlanceAppWidget() {
 
-    // Misure intermedie: senza, a 4×3 il widget si disegna per 110 dp e resta mezzo vuoto.
-    override val sizeMode: SizeMode = SizeMode.Responsive(setOf(TINY, BAR, SMALL, SMALL_TALL, MEDIUM, MEDIUM_TALL, LARGE))
+    // Misura vera del riquadro (4×2 cambia da un telefono all'altro): copertina grande quanto si può.
+    override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val style = WidgetStyle.effective(WidgetStyle.saved(context), HybrisThemeState.premiumUnlocked)
@@ -110,13 +106,7 @@ class HybrisWidget : GlanceAppWidget() {
         Box(modifier = GlanceModifier.fillMaxSize().cornerRadius(RADIUS).background(baseColor(style, tone))) {
             Background(style, tone, cover)
             val buttons = Buttons(context, track, openApp)
-            when (formOf(size.width, size.height)) {
-                Form.LARGE -> Large(track, cover, recent, buttons, openApp, style)
-                Form.MEDIUM -> Medium(track, cover, recent, buttons, openApp, style)
-                Form.SMALL -> Small(track, cover, buttons, openApp, style)
-                Form.BAR -> Bar(track, cover, buttons, openApp, style, withSkip = true)
-                Form.TINY -> Bar(track, cover, buttons, openApp, style, withSkip = false)
-            }
+            Wide(track, cover, recent, buttons, openApp, style, measure(size.width, size.height))
         }
     }
 
@@ -152,80 +142,29 @@ class HybrisWidget : GlanceAppWidget() {
         }
     }
 
-    // ---- Forme ----
+    // ---- Forma 4×2 ----
 
     @Composable
-    private fun Bar(track: NowPlaying?, cover: Cover?, b: Buttons, openApp: Action, style: WidgetStyle, withSkip: Boolean) {
-        Row(
-            modifier = GlanceModifier.fillMaxSize().padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val side = (LocalSize.current.height - 16.dp).coerceIn(40.dp, 72.dp)
-            CoverImage(cover, side, 10.dp, openApp)
-            Titles(track, GlanceModifier.defaultWeight().padding(horizontal = 10.dp).clickable(openApp), 14.sp)
-            if (withSkip) SkipButton(R.drawable.widget_previous, tr("Precedente"), b.previous)
-            PlayCircle(b, style, 40.dp)
-            if (withSkip) SkipButton(R.drawable.widget_next, tr("Successivo"), b.next)
-        }
-    }
-
-    @Composable
-    private fun Small(track: NowPlaying?, cover: Cover?, b: Buttons, openApp: Action, style: WidgetStyle) {
-        val size = LocalSize.current
-        Column(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
-            Row(modifier = GlanceModifier.fillMaxWidth()) {
-                CoverImage(cover, (minOf(size.width, size.height) * 0.48f).coerceIn(48.dp, 96.dp), 10.dp, openApp)
-                Spacer(GlanceModifier.defaultWeight())
-                PlayCircle(b, style, 40.dp)
-            }
-            Spacer(GlanceModifier.defaultWeight())
-            Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 14.sp)
-        }
-    }
-
-    @Composable
-    private fun Medium(track: NowPlaying?, cover: Cover?, recent: List<Queued>, b: Buttons, openApp: Action, style: WidgetStyle) {
-        val size = LocalSize.current
-        Row(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
-            Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                CoverImage(cover, (size.height - 24.dp - 92.dp).coerceIn(44.dp, 120.dp), 10.dp, openApp)
-                Spacer(GlanceModifier.defaultWeight())
-                Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 13.sp)
-                Spacer(GlanceModifier.height(4.dp))
-                Controls(b, style)
-            }
-            if (recent.isNotEmpty()) {
-                Spacer(GlanceModifier.width(12.dp))
-                // Quattro recenti in due righe, quadrati quanto metà dell'altezza.
-                val cell = ((size.height - 24.dp - 8.dp) / 2).coerceIn(36.dp, 80.dp)
-                Column(modifier = GlanceModifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    Grid(recent.take(4), columns = 2, cell = cell)
+    private fun Wide(track: NowPlaying?, cover: Cover?, recent: List<Queued>, b: Buttons, openApp: Action, style: WidgetStyle, m: Measures) {
+        Column(modifier = GlanceModifier.fillMaxSize().padding(PAD)) {
+            Row(modifier = GlanceModifier.fillMaxWidth().height(m.cover)) {
+                CoverImage(cover, m.cover, 12.dp, openApp)
+                if (recent.isNotEmpty()) {
+                    Spacer(GlanceModifier.width(GAP))
+                    Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            tr("Prossimi in coda"), maxLines = 1,
+                            style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        )
+                        Spacer(GlanceModifier.height(6.dp))
+                        Grid(recent.take(4), columns = 4, cell = m.cell)
+                    }
                 }
             }
-        }
-    }
-
-    @Composable
-    private fun Large(track: NowPlaying?, cover: Cover?, recent: List<Queued>, b: Buttons, openApp: Action, style: WidgetStyle) {
-        val size = LocalSize.current
-        Column(modifier = GlanceModifier.fillMaxSize().padding(14.dp)) {
+            Spacer(GlanceModifier.height(4.dp))
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                CoverImage(cover, 96.dp, 12.dp, openApp)
-                Column(modifier = GlanceModifier.defaultWeight().padding(start = 12.dp)) {
-                    Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 16.sp)
-                    Spacer(GlanceModifier.height(6.dp))
-                    Controls(b, style)
-                }
-            }
-            if (recent.isNotEmpty()) {
-                Spacer(GlanceModifier.height(14.dp))
-                Text(
-                    tr("Prossimi in coda"), maxLines = 1,
-                    style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                )
-                Spacer(GlanceModifier.height(8.dp))
-                val cell = ((size.width - 28.dp - 8.dp * 3) / 4).coerceIn(40.dp, 84.dp)
-                Grid(recent.take(8), columns = 4, cell = cell)
+                Titles(track, GlanceModifier.defaultWeight().clickable(openApp), 15.sp)
+                Controls(b, style)
             }
         }
     }
@@ -337,26 +276,24 @@ class HybrisWidget : GlanceAppWidget() {
     /** Un brano in coda: posizione, id, titolo (per TalkBack) e copertina piccola. */
     class Queued(val index: Int, val trackId: String, val title: String, val url: String?, val bitmap: Bitmap?)
 
-    internal enum class Form { TINY, BAR, SMALL, MEDIUM, LARGE }
+    /** Lato della copertina e dei riquadri in coda per un widget di quella misura. */
+    internal data class Measures(val cover: Dp, val cell: Dp)
 
     companion object {
-        /** Quale forma per uno spazio di [width]×[height] dp. */
-        internal fun formOf(width: Dp, height: Dp): Form = when {
-            height >= LARGE.height && width >= LARGE.width -> Form.LARGE
-            height >= SMALL.height && width >= MEDIUM.width -> Form.MEDIUM
-            height >= SMALL.height -> Form.SMALL
-            width >= BAR.width -> Form.BAR
-            else -> Form.TINY
-        }
+        private val PAD = 12.dp
+        private val GAP = 12.dp
+        /** Riga di titolo e tasti sotto la copertina. */
+        private val BOTTOM = 44.dp
 
-        // Forme: Android sceglie la più grande che sta nello spazio del widget.
-        private val TINY = DpSize(110.dp, 56.dp)
-        private val BAR = DpSize(220.dp, 56.dp)
-        private val SMALL = DpSize(110.dp, 110.dp)
-        private val SMALL_TALL = DpSize(110.dp, 180.dp)
-        private val MEDIUM = DpSize(250.dp, 110.dp)
-        private val MEDIUM_TALL = DpSize(250.dp, 180.dp)
-        private val LARGE = DpSize(250.dp, 250.dp)
+        /** Copertina alta quanto lo spazio sopra titolo e tasti (al massimo metà larghezza); i quattro in coda nello spazio a destra. */
+        internal fun measure(width: Dp, height: Dp): Measures {
+            val innerW = width - PAD * 2
+            val innerH = height - PAD * 2
+            val cover = minOf(innerH - BOTTOM, innerW / 2).coerceIn(36.dp, 180.dp)
+            val right = innerW - cover - GAP
+            val cell = minOf((right - 8.dp * 3) / 4, cover - 20.dp).coerceIn(24.dp, 72.dp)
+            return Measures(cover, cell)
+        }
 
         private val RADIUS = 22.dp
         private val SECONDARY = Color(0xB8FFFFFF)

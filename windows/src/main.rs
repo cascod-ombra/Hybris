@@ -11,7 +11,7 @@ mod backup;
 mod cloud;
 mod config;
 /// Versione mostrata e usata nei rilasci (Telegram, Drive): +0.01 a ogni EXE inviato.
-pub const APP_VERSION: &str = "0.09(alpha)";
+pub const APP_VERSION: &str = "0.10(alpha)";
 /// Pagina Ko-fi del tasto "Sostienimi" in fondo alle Impostazioni .
 pub const KOFI_URL: &str = "https://ko-fi.com/cascodombra";
 
@@ -231,7 +231,7 @@ fn main() {
                     if !title.is_empty() {
                         let t = crate::queue::Track { id: arg.clone(), title, artists, ..Default::default() };
                         match yt.song_links_full(&t, None) {
-                            Ok(l) => println!("completo: album {:?}", l.album.map(|a| (a.id, a.title))),
+                            Ok(l) => println!("completo: artisti {:?} album {:?}", l.artists.iter().map(|a| (&a.id, &a.name)).collect::<Vec<_>>(), l.album.map(|a| (a.id, a.title))),
                             Err(e) => println!("errore: {e}"),
                         }
                     }
