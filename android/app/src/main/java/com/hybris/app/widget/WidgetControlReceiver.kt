@@ -18,10 +18,18 @@ import com.hybris.app.player.MusicPlaybackService
  */
 class WidgetControlReceiver : BroadcastReceiver() {
 
+    companion object {
+        /** Dove sta [trackId] in coda: a [index] se è ancora lì, altrimenti la prima volta che compare. */
+        internal fun queueIndex(index: Int, trackId: String, count: Int, idAt: (Int) -> String): Int? = when {
+            index in 0 until count && idAt(index) == trackId -> index
+            else -> (0 until count).firstOrNull { idAt(it) == trackId }
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action == WidgetActions.ACTION_PLAY_RECENT) {
-            playRecent(context, intent.getStringExtra(WidgetActions.EXTRA_TRACK_ID) ?: return)
+        if (action == WidgetActions.ACTION_PLAY_QUEUED) {
+            playQueued(context, intent.getIntExtra(WidgetActions.EXTRA_INDEX, -1), intent.getStringExtra(WidgetActions.EXTRA_TRACK_ID) ?: return)
             return
         }
         if (action !in WidgetActions.CONTROLLER_ACTIONS) return
@@ -50,11 +58,10 @@ class WidgetControlReceiver : BroadcastReceiver() {
     }
 
     /**
-     * Fa partire un ascoltato di recente: lo chiede alla sessione come fa Android Auto
-     * ("item/recent/<id>"), che mette in coda tutti i recenti partendo da lui. Funziona anche ad
-     * app chiusa: il controller avvia il servizio (il tocco sul widget permette il primo piano).
+     * Salta a un brano della coda. Funziona anche ad app chiusa: il controller avvia il servizio,
+     * che ripristina l'ultima coda salvata (il tocco sul widget permette il primo piano).
      */
-    private fun playRecent(context: Context, trackId: String) {
+    private fun playQueued(context: Context, index: Int, trackId: String) {
         val app = context.applicationContext
         val result = goAsync()
         val token = SessionToken(app, ComponentName(app, MusicPlaybackService::class.java))
@@ -65,10 +72,13 @@ class WidgetControlReceiver : BroadcastReceiver() {
                 result.finish()
                 return@addListener
             }
-            val id = com.hybris.app.player.LibraryIds.item(com.hybris.app.player.LibraryIds.TrackList.Recent, trackId)
-            controller.setMediaItem(androidx.media3.common.MediaItem.Builder().setMediaId(id).build())
-            controller.prepare()
-            controller.play()
+            // La coda può essere cambiata dopo l'ultimo aggiornamento del widget: conta l'id.
+            val at = queueIndex(index, trackId, controller.mediaItemCount) { controller.getMediaItemAt(it).mediaId }
+            if (at != null) {
+                controller.seekTo(at, 0)
+                controller.prepare()
+                controller.play()
+            }
             Handler(Looper.getMainLooper()).postDelayed({
                 controller.release()
                 result.finish()

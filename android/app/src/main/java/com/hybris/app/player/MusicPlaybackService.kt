@@ -87,6 +87,7 @@ class MusicPlaybackService : MediaLibraryService() {
     private val stateWriter = Dispatchers.IO.limitedParallelism(1)
     private var positionSaverJob: Job? = null
     private var widgetUpdater: WidgetUpdater? = null
+    private var castBridge: CastBridge? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -142,6 +143,11 @@ class MusicPlaybackService : MediaLibraryService() {
         }
         player.addListener(playerListener)
         player.addAnalyticsListener(diagnosticsListener)
+        // Chromecast: il dispositivo scelto in "Dove ascolti" suona la coda, il telefono resta muto.
+        castBridge = CastBridge(
+            player, serviceScope, app.audioCacheProvider.createSmartDataSourceFactory(gatedForPlayback = false),
+            filesDir, com.hybris.app.BuildConfig.DEBUG
+        ).also { it.start() }
         // Widget della schermata home: legge lo stato del player, non lo comanda.
         widgetUpdater = WidgetUpdater(this, player, serviceScope).also { it.start() }
         // Puntate dei podcast: riprendono da dove le avevi lasciate.
@@ -190,7 +196,8 @@ class MusicPlaybackService : MediaLibraryService() {
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
                     .build().also { it.setPlaybackSpeed(player.playbackParameters.speed) } to faderFx
             },
-            fadeMs = { crossfadeMs },
+            // Mentre si trasmette niente crossfade: suonerebbe dal telefono.
+            fadeMs = { if (castBridge?.active == true) 0 else crossfadeMs },
             log = { PlaybackDiagnostics.log(it) }
         )
 
@@ -891,6 +898,8 @@ class MusicPlaybackService : MediaLibraryService() {
         tracker.flush()
         prefetchJob?.cancel()
         if (::crossfader.isInitialized) crossfader.shutdown()
+        castBridge?.shutdown()
+        castBridge = null
         savePosition()
         stopWaitingForNetwork()
         widgetUpdater?.stop((application as MusicApp).appScope)

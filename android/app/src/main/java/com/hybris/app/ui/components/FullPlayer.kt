@@ -421,10 +421,11 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
         }
     }
     val connected by (LocalContext.current.applicationContext as com.hybris.app.MusicApp).connect.link.collectAsState()
+    val casting = com.hybris.app.data.cast.CastHub.status.collectAsState().value is com.hybris.app.data.cast.CastStatus.On
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onShowConnect) {
-            val on = connected is com.hybris.app.data.connect.ConnectLink.Online
-            Icon(Icons.Rounded.Devices, contentDescription = if (on) tr("Connect: collegato al PC") else tr("Connect: dispositivi"), tint = if (on) Accent else OnTintMuted)
+            val on = connected is com.hybris.app.data.connect.ConnectLink.Online || casting
+            Icon(Icons.Rounded.Devices, contentDescription = if (casting) tr("Suona su un altro dispositivo") else if (on) tr("Connect: collegato al PC") else tr("Connect: dispositivi"), tint = if (on) Accent else OnTintMuted)
         }
         IconButton(onClick = onShowLyrics) { Icon(Icons.Rounded.Lyrics, contentDescription = tr("Testo a schermo intero"), tint = OnTintMuted) }
         Row(verticalAlignment = Alignment.CenterVertically) {

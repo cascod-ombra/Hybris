@@ -825,6 +825,8 @@ pub enum Cmd {
 
 struct Shared {
     volume: AtomicU32,
+    /// Chromecast: suona il dispositivo, il PC resta muto (il volume scelto non cambia).
+    cast_mute: AtomicBool,
     fx: Mutex<crate::dsp::FxSettings>,
     /// Cresce a ogni cambio di `fx`: il decoder rilegge le impostazioni solo allora.
     fx_ver: AtomicU64,
@@ -852,6 +854,7 @@ impl Player {
     pub fn new(ex: Arc<Extractor>, quality: AudioQuality) -> Self {
         let shared = Arc::new(Shared {
             volume: AtomicU32::new(1.0f32.to_bits()),
+            cast_mute: AtomicBool::new(false),
             fx: Mutex::new(crate::dsp::FxSettings::default()),
             fx_ver: AtomicU64::new(1),
             crossfade_ms: AtomicU32::new(0),
@@ -899,6 +902,16 @@ impl Player {
 
     pub fn queue_version(&self) -> u64 {
         self.shared.queue.lock().unwrap().version
+    }
+
+    /// Chromecast: il PC continua a guidare la coda ma non si sente.
+    pub fn set_cast_mute(&self, on: bool) {
+        self.shared.cast_mute.store(on, Ordering::Relaxed);
+    }
+
+    /// Velocità di riproduzione in uso (1.0 = normale).
+    pub fn speed(&self) -> f32 {
+        f32::from_bits(self.shared.speed.load(Ordering::Relaxed))
     }
 
     pub fn take_messages(&self) -> Vec<String> {
@@ -1967,7 +1980,7 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                         }
                     }
                 }
-                let vol = f32::from_bits(shared_cb.volume.load(Ordering::Relaxed));
+                let vol = if shared_cb.cast_mute.load(Ordering::Relaxed) { 0.0 } else { f32::from_bits(shared_cb.volume.load(Ordering::Relaxed)) };
                 let n = cons.slots().min(out.len());
                 let n = n - n % ch as usize;
                 let played = ctl_cb.played.load(Ordering::Relaxed);

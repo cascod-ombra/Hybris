@@ -42,6 +42,7 @@ import androidx.glance.layout.Column
 import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
+import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
@@ -70,13 +71,14 @@ import com.hybris.app.i18n.tr
  * copertina, copertina grande, tasto Play rotondo e bianco. Quattro forme secondo lo spazio:
  *  - barra (4×1): copertina, titolo e i tre tasti;
  *  - piccolo (2×2): copertina in alto a sinistra, Play in alto a destra, titolo sotto;
- *  - medio (4×2): a sinistra il brano con i tasti, a destra quattro ascoltati di recente;
- *  - grande (4×4): il brano in alto e otto ascoltati di recente sotto.
- * Un ascoltato di recente si tocca e parte (con tutti i recenti in coda, come in Android Auto).
+ *  - medio (4×2): a sinistra il brano con i tasti, a destra i prossimi quattro in coda;
+ *  - grande (4×4): il brano in alto e i prossimi otto in coda sotto.
+ * Un brano in coda si tocca e la riproduzione salta a lui; i riquadri mostrano allora i successivi.
  */
 class HybrisWidget : GlanceAppWidget() {
 
-    override val sizeMode: SizeMode = SizeMode.Responsive(setOf(TINY, BAR, SMALL, MEDIUM, LARGE))
+    // Misure intermedie: senza, a 4×3 il widget si disegna per 110 dp e resta mezzo vuoto.
+    override val sizeMode: SizeMode = SizeMode.Responsive(setOf(TINY, BAR, SMALL, SMALL_TALL, MEDIUM, MEDIUM_TALL, LARGE))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val style = WidgetStyle.effective(WidgetStyle.saved(context), HybrisThemeState.premiumUnlocked)
@@ -89,14 +91,15 @@ class HybrisWidget : GlanceAppWidget() {
             val track = NowPlayingWidgetState.resolve(source) { saved }
             val art = track?.artworkUrl
             val cover by produceState(cachedCover(art), art) { value = loadCover(context, art) }
-            // Recenti: si rileggono quando cambia il brano (è lì che cambia l'ordine).
-            val recent by produceState(lastRecent, track?.trackId, art) { value = loadRecent(context, track?.trackId) }
-            Content(track, cover, recent, style)
+            // Prossimi in coda: si ricaricano solo le copertine che non c'erano già.
+            val queue = track?.upNext.orEmpty()
+            val upNext by produceState(cachedUpNext(queue), queue) { value = loadUpNext(context, queue) }
+            Content(track, cover, upNext, style)
         }
     }
 
     @Composable
-    private fun Content(track: NowPlaying?, cover: Cover?, recent: List<Recent>, style: WidgetStyle) {
+    private fun Content(track: NowPlaying?, cover: Cover?, recent: List<Queued>, style: WidgetStyle) {
         val context = LocalContext.current
         val openApp = actionStartActivity(
             Intent(context, HybrisActivity::class.java)
@@ -181,11 +184,11 @@ class HybrisWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun Medium(track: NowPlaying?, cover: Cover?, recent: List<Recent>, b: Buttons, openApp: Action, style: WidgetStyle) {
+    private fun Medium(track: NowPlaying?, cover: Cover?, recent: List<Queued>, b: Buttons, openApp: Action, style: WidgetStyle) {
         val size = LocalSize.current
         Row(modifier = GlanceModifier.fillMaxSize().padding(12.dp)) {
-            Column(modifier = GlanceModifier.defaultWeight()) {
-                CoverImage(cover, (size.height - 24.dp - 52.dp).coerceIn(44.dp, 96.dp), 10.dp, openApp)
+            Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                CoverImage(cover, (size.height - 24.dp - 92.dp).coerceIn(44.dp, 120.dp), 10.dp, openApp)
                 Spacer(GlanceModifier.defaultWeight())
                 Titles(track, GlanceModifier.fillMaxWidth().clickable(openApp), 13.sp)
                 Spacer(GlanceModifier.height(4.dp))
@@ -195,13 +198,15 @@ class HybrisWidget : GlanceAppWidget() {
                 Spacer(GlanceModifier.width(12.dp))
                 // Quattro recenti in due righe, quadrati quanto metà dell'altezza.
                 val cell = ((size.height - 24.dp - 8.dp) / 2).coerceIn(36.dp, 80.dp)
-                Grid(recent.take(4), columns = 2, cell = cell)
+                Column(modifier = GlanceModifier.fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                    Grid(recent.take(4), columns = 2, cell = cell)
+                }
             }
         }
     }
 
     @Composable
-    private fun Large(track: NowPlaying?, cover: Cover?, recent: List<Recent>, b: Buttons, openApp: Action, style: WidgetStyle) {
+    private fun Large(track: NowPlaying?, cover: Cover?, recent: List<Queued>, b: Buttons, openApp: Action, style: WidgetStyle) {
         val size = LocalSize.current
         Column(modifier = GlanceModifier.fillMaxSize().padding(14.dp)) {
             Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -215,7 +220,7 @@ class HybrisWidget : GlanceAppWidget() {
             if (recent.isNotEmpty()) {
                 Spacer(GlanceModifier.height(14.dp))
                 Text(
-                    tr("Ascoltati di recente"), maxLines = 1,
+                    tr("Prossimi in coda"), maxLines = 1,
                     style = TextStyle(color = ColorProvider(SECONDARY), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 )
                 Spacer(GlanceModifier.height(8.dp))
@@ -303,9 +308,9 @@ class HybrisWidget : GlanceAppWidget() {
         }
     }
 
-    /** Copertine dei recenti in griglia; un tocco fa partire quel brano. */
+    /** Copertine dei prossimi in coda; un tocco fa saltare la riproduzione a quel brano. */
     @Composable
-    private fun Grid(items: List<Recent>, columns: Int, cell: Dp) {
+    private fun Grid(items: List<Queued>, columns: Int, cell: Dp) {
         val context = LocalContext.current
         Column {
             items.chunked(columns).forEachIndexed { r, row ->
@@ -313,7 +318,7 @@ class HybrisWidget : GlanceAppWidget() {
                 Row {
                     row.forEachIndexed { c, item ->
                         if (c > 0) Spacer(GlanceModifier.width(8.dp))
-                        val play = actionSendBroadcast(WidgetActions.playRecentIntent(context, item.trackId))
+                        val play = actionSendBroadcast(WidgetActions.playQueuedIntent(context, item.index, item.trackId))
                         Box(modifier = GlanceModifier.size(cell).cornerRadius(8.dp).background(PLACEHOLDER).clickable(play)) {
                             if (item.bitmap != null) Image(
                                 ImageProvider(item.bitmap), item.title,
@@ -329,8 +334,8 @@ class HybrisWidget : GlanceAppWidget() {
     /** Copertina e colore di fondo (lo stesso tono del mini player). */
     class Cover(val bitmap: Bitmap, val tone: Int)
 
-    /** Un ascoltato di recente: id del brano, titolo (per TalkBack) e copertina piccola. */
-    class Recent(val trackId: String, val title: String, val bitmap: Bitmap?)
+    /** Un brano in coda: posizione, id, titolo (per TalkBack) e copertina piccola. */
+    class Queued(val index: Int, val trackId: String, val title: String, val url: String?, val bitmap: Bitmap?)
 
     internal enum class Form { TINY, BAR, SMALL, MEDIUM, LARGE }
 
@@ -348,7 +353,9 @@ class HybrisWidget : GlanceAppWidget() {
         private val TINY = DpSize(110.dp, 56.dp)
         private val BAR = DpSize(220.dp, 56.dp)
         private val SMALL = DpSize(110.dp, 110.dp)
+        private val SMALL_TALL = DpSize(110.dp, 180.dp)
         private val MEDIUM = DpSize(250.dp, 110.dp)
+        private val MEDIUM_TALL = DpSize(250.dp, 180.dp)
         private val LARGE = DpSize(250.dp, 250.dp)
 
         private val RADIUS = 22.dp
@@ -358,6 +365,7 @@ class HybrisWidget : GlanceAppWidget() {
         private const val DEFAULT_TONE = 0xFF2A2A2A.toInt()
         private const val COVER_PX = 288
         private const val RECENT_PX = 144
+        private const val GRADIENT_ROWS = 512
 
         /** Colore pieno sotto il fondo (si vede anche dove il launcher non arrotonda). */
         private fun baseColor(style: WidgetStyle, tone: Int): Color = when (style) {
@@ -371,20 +379,28 @@ class HybrisWidget : GlanceAppWidget() {
         internal fun lighten(c: Int): Int = ColorUtils.blendARGB(c or 0xFF000000.toInt(), 0xFFFFFFFF.toInt(), 0.08f)
         internal fun darken(c: Int): Int = ColorUtils.blendARGB(c or 0xFF000000.toInt(), 0xFF000000.toInt(), 0.45f)
 
-        /** Sfumatura verticale piccolissima (2×64): Glance la stira, i RemoteViews restano leggeri. */
+        /**
+         * Sfumatura verticale stretta (2×512) con dithering e un punto intermedio: Glance la stira
+         * senza gradini visibili, e i RemoteViews restano leggeri (4 KB).
+         */
         private val gradients = HashMap<Long, Bitmap>()
         internal fun gradient(top: Int, bottom: Int): Bitmap = synchronized(gradients) {
             gradients.getOrPut((top.toLong() shl 32) or (bottom.toLong() and 0xFFFFFFFFL)) {
                 if (gradients.size > 8) gradients.clear()
-                Bitmap.createBitmap(2, 64, Bitmap.Config.ARGB_8888).also { bmp ->
-                    val paint = Paint().apply { shader = LinearGradient(0f, 0f, 0f, 64f, top, bottom, Shader.TileMode.CLAMP) }
-                    Canvas(bmp).drawRect(0f, 0f, 2f, 64f, paint)
+                Bitmap.createBitmap(2, GRADIENT_ROWS, Bitmap.Config.ARGB_8888).also { bmp ->
+                    val h = GRADIENT_ROWS.toFloat()
+                    val mid = ColorUtils.blendARGB(top, bottom, 0.35f)
+                    val paint = Paint().apply {
+                        isDither = true
+                        shader = LinearGradient(0f, 0f, 0f, h, intArrayOf(top, mid, bottom), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                    }
+                    Canvas(bmp).drawRect(0f, 0f, 2f, h, paint)
                 }
             }
         }
 
         @Volatile private var lastCover: Pair<String, Cover>? = null
-        @Volatile private var lastRecent: List<Recent> = emptyList()
+        @Volatile private var lastUpNext: List<Queued> = emptyList()
 
         private fun cachedCover(url: String?): Cover? = lastCover?.takeIf { it.first == url }?.second
 
@@ -407,17 +423,21 @@ class HybrisWidget : GlanceAppWidget() {
             return withContext(Dispatchers.Default) { squareCover(result.drawable.toBitmap(), url, px) }
         }
 
-        /** Ultimi brani ascoltati, senza quello in riproduzione (al massimo otto, con la copertina). */
-        private suspend fun loadRecent(context: Context, currentId: String?): List<Recent> {
-            val app = context.applicationContext as? MusicApp ?: return emptyList()
-            val tracks = runCatching { withContext(Dispatchers.IO) { app.database.musicDao().observeRecent().first() } }.getOrNull() ?: return lastRecent
-            val picked = tracks.filter { it.id != currentId }.take(8)
-            val old = lastRecent.associateBy { it.trackId }
-            val out = picked.map { t ->
-                val bmp = old[t.id]?.bitmap ?: t.lowResThumbUrl.takeIf { it.isNotBlank() }?.let { runCatching { loadSquare(context, it, RECENT_PX) }.getOrNull() }
-                Recent(t.id, t.title, bmp)
+        /** Copertine già caricate: il widget si ridisegna subito, senza riquadri vuoti. */
+        private fun cachedUpNext(queue: List<UpNext>): List<Queued> {
+            val old = lastUpNext.associateBy { it.url }
+            return queue.map { q -> Queued(q.index, q.mediaId, q.title, q.artworkUrl, old[q.artworkUrl]?.bitmap) }
+        }
+
+        /** I prossimi in coda con la copertina piccola (riusa quelle già caricate). */
+        private suspend fun loadUpNext(context: Context, queue: List<UpNext>): List<Queued> {
+            val old = lastUpNext.associateBy { it.url }
+            val out = queue.map { q ->
+                val bmp = old[q.artworkUrl]?.bitmap
+                    ?: q.artworkUrl?.takeIf { it.isNotBlank() }?.let { runCatching { loadSquare(context, it, RECENT_PX) }.getOrNull() }
+                Queued(q.index, q.mediaId, q.title, q.artworkUrl, bmp)
             }
-            lastRecent = out
+            lastUpNext = out
             return out
         }
 
@@ -437,6 +457,12 @@ class HybrisWidget : GlanceAppWidget() {
         private suspend fun loadSaved(context: Context): NowPlaying? = withContext(Dispatchers.IO) {
             val snapshot = runCatching { PlaybackStateStore(context).load() }.getOrNull() ?: return@withContext null
             val meta = snapshot.items.getOrNull(snapshot.index)?.mediaMetadata ?: return@withContext null
+            // Ad app chiusa l'ordine casuale non è salvato: con lo shuffle acceso i prossimi non si sanno.
+            val next = if (snapshot.shuffle) emptyList() else
+                (snapshot.index + 1 until snapshot.items.size).take(8).map { i ->
+                    val m = snapshot.items[i]
+                    UpNext(i, m.mediaId, m.mediaMetadata.title?.toString().orEmpty(), m.mediaMetadata.artworkUri?.toString())
+                }
             NowPlaying(
                 title = meta.title?.toString().orEmpty(),
                 artist = meta.artist?.toString().orEmpty(),
@@ -444,7 +470,8 @@ class HybrisWidget : GlanceAppWidget() {
                 isPlaying = false,
                 hasPrevious = false,
                 hasNext = false,
-                live = false
+                live = false,
+                upNext = next
             )
         }
     }

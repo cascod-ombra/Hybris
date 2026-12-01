@@ -12,6 +12,8 @@ import kotlinx.coroutines.launch
  * Ascolta il player del servizio e tiene aggiornato il widget. Non comanda nulla:
  * legge soltanto, così la logica di riproduzione resta quella del servizio.
  */
+private const val MAX_UP_NEXT = 8
+
 class WidgetUpdater(
     private val context: Context,
     private val player: Player,
@@ -46,6 +48,23 @@ class WidgetUpdater(
         ) publish()
     }
 
+    /** I prossimi [MAX_UP_NEXT] brani nell'ordine vero di riproduzione (shuffle e ripeti tutto). */
+    private fun upNext(): List<UpNext> {
+        val timeline = player.currentTimeline
+        if (timeline.isEmpty) return emptyList()
+        val current = player.currentMediaItemIndex
+        val repeat = if (player.repeatMode == Player.REPEAT_MODE_ALL) Player.REPEAT_MODE_ALL else Player.REPEAT_MODE_OFF
+        val out = ArrayList<UpNext>(MAX_UP_NEXT)
+        var i = current
+        while (out.size < MAX_UP_NEXT) {
+            i = timeline.getNextWindowIndex(i, repeat, player.shuffleModeEnabled)
+            if (i == androidx.media3.common.C.INDEX_UNSET || i == current) break
+            val item = player.getMediaItemAt(i)
+            out += UpNext(i, item.mediaId, item.mediaMetadata.title?.toString().orEmpty(), item.mediaMetadata.artworkUri?.toString())
+        }
+        return out
+    }
+
     private fun publish() {
         val item = player.currentMediaItem
         NowPlayingWidgetState.publish(
@@ -59,7 +78,8 @@ class WidgetUpdater(
                     hasPrevious = true, // "Precedente" riavvolge anche il primo brano
                     hasNext = player.hasNextMediaItem(),
                     live = true,
-                    trackId = it.mediaId.takeIf { id -> id.isNotBlank() }
+                    trackId = it.mediaId.takeIf { id -> id.isNotBlank() },
+                    upNext = upNext()
                 )
             }
         )

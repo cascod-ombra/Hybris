@@ -286,6 +286,7 @@ impl App {
             }
         }
         self.connect_tick();
+        self.cast_tick();
         self.cloud_tick();
     }
 

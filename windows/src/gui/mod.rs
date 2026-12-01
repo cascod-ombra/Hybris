@@ -6,6 +6,7 @@ mod accent;
 pub(crate) mod sleep;
 mod actions;
 mod cloud;
+mod cast;
 mod connect;
 mod model;
 mod nowplaying;
@@ -241,6 +242,8 @@ pub(crate) struct App {
     pub releases_checking: bool,
     pub now: nowplaying::NowState,
     pub connect: connect::ConnectView,
+    /// Chromecast: dispositivo che suona la coda del PC (cast.rs).
+    pub cast: cast::CastView,
     /// Backup OneDrive (cloud.rs).
     pub cloud: cloud::CloudView,
     /// Filtro della Home: 0 Tutto, 1 Playlist, 2 Brani.
@@ -703,6 +706,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         releases_checking: false,
         now: nowplaying::NowState::new(),
         connect: connect::ConnectView::new(),
+        cast: Default::default(),
         cloud: cloud_view,
         home_filter: 0,
         accent: RefCell::new(accent),

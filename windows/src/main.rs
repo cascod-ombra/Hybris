@@ -15,6 +15,7 @@ pub const APP_VERSION: &str = "0.08(alpha)";
 /// Pagina Ko-fi del tasto "Sostienimi" in fondo alle Impostazioni .
 pub const KOFI_URL: &str = "https://ko-fi.com/cascodombra";
 
+mod cast;
 mod connect;
 mod covercache;
 mod covers;

@@ -17,9 +17,14 @@ data class NowPlaying(
      * false = brano letto dalla coda salvata, app chiusa: si può solo far ripartire l'ascolto.
      */
     val live: Boolean,
-    /** Id del brano (per non mostrarlo anche tra gli ascoltati di recente). */
-    val trackId: String? = null
+    /** Id del brano in riproduzione. */
+    val trackId: String? = null,
+    /** I prossimi brani in coda, nell'ordine in cui suoneranno (shuffle compreso). */
+    val upNext: List<UpNext> = emptyList()
 )
+
+/** Un brano in coda dopo quello attuale: posizione nella coda, id, titolo e copertina. */
+data class UpNext(val index: Int, val mediaId: String, val title: String, val artworkUrl: String?)
 
 /**
  * Stato condiviso tra il servizio (che scrive) e il widget (che legge).

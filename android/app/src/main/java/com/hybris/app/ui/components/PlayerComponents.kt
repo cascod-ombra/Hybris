@@ -460,7 +460,8 @@ fun MiniPlayer(
 ) {
     val track = state.currentTrack ?: return
     val connected = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.hybris.app.MusicApp)
-        .connect.link.collectAsState().value is com.hybris.app.data.connect.ConnectLink.Online
+        .connect.link.collectAsState().value is com.hybris.app.data.connect.ConnectLink.Online ||
+        com.hybris.app.data.cast.CastHub.status.collectAsState().value is com.hybris.app.data.cast.CastStatus.On
     // Fondo del colore della copertina (scurito), come nei player moderni; grigio finché non è pronto.
     val tint = rememberCoverColor(track.lowResThumbUrl, settleMs = com.hybris.app.ui.MINI_PLAYER_SETTLE_MS)
     val background by androidx.compose.animation.animateColorAsState(tint ?: CardSurface, androidx.compose.animation.core.tween(com.hybris.app.ui.MINI_PLAYER_TINT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "miniTint")

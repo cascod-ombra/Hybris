@@ -461,6 +461,10 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                         viewModel.chooseOutput(pc)
                         showMiniConnect = false
                     },
+                    onCast = { d ->
+                        viewModel.chooseCast(d)
+                        showMiniConnect = false
+                    },
                     onSettings = {
                         showMiniConnect = false
                         showFullPlayer = false

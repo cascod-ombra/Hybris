@@ -11,8 +11,9 @@ object WidgetActions {
     const val ACTION_PAUSE = "com.hybris.app.widget.PAUSE"
     const val ACTION_NEXT = "com.hybris.app.widget.NEXT"
     const val ACTION_PREVIOUS = "com.hybris.app.widget.PREVIOUS"
-    const val ACTION_PLAY_RECENT = "com.hybris.app.widget.PLAY_RECENT"
+    const val ACTION_PLAY_QUEUED = "com.hybris.app.widget.PLAY_QUEUED"
     const val EXTRA_TRACK_ID = "trackId"
+    const val EXTRA_INDEX = "index"
     val CONTROLLER_ACTIONS = setOf(ACTION_PAUSE, ACTION_NEXT, ACTION_PREVIOUS)
 
     /**
@@ -25,12 +26,13 @@ object WidgetActions {
             .setComponent(ComponentName(context, MusicPlaybackService::class.java))
             .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
 
-    /** Un ascoltato di recente toccato nel widget: parte lui, con gli altri recenti dopo. */
-    fun playRecentIntent(context: Context, trackId: String): Intent =
-        Intent(ACTION_PLAY_RECENT)
+    /** Un brano in coda toccato nel widget: la riproduzione salta a lui (quello attuale lascia il posto). */
+    fun playQueuedIntent(context: Context, index: Int, trackId: String): Intent =
+        Intent(ACTION_PLAY_QUEUED)
             .setComponent(ComponentName(context, WidgetControlReceiver::class.java))
             // Un intent diverso per brano: altrimenti Android riusa lo stesso PendingIntent.
-            .setData(android.net.Uri.parse("hybris-widget://recent/" + android.net.Uri.encode(trackId)))
+            .setData(android.net.Uri.parse("hybris-widget://queue/" + index + "/" + android.net.Uri.encode(trackId)))
+            .putExtra(EXTRA_INDEX, index)
             .putExtra(EXTRA_TRACK_ID, trackId)
 
     fun controlIntent(context: Context, action: String): Intent =

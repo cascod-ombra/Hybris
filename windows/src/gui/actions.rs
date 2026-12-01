@@ -87,6 +87,8 @@ pub enum Dialog {
     CloudFirstRestore { path: String, label: String },
     /// AutoEQ (Hybris Pro): ricerca delle cuffie (sound.rs).
     AutoEq(super::sound::AutoEqDialog),
+    /// Chromecast: TV aggiunta con l'indirizzo IP (cast.rs).
+    CastAddress,
 }
 
 /// Storia del Wrapped aperta (le copertine arrivano dopo).
@@ -639,7 +641,7 @@ impl App {
             }
             ("stats-reset", "button") => self.open_dialog(Dialog::ResetStats),
             ("connect-on", _) | ("connect-off", _) | ("connect-pair", "button") | ("connect-remove", "button") => self.connect_key(k, j),
-            ("dev-pc", _) | ("dev-phone", _) | ("dev-settings", _) => self.device_key(k, block),
+            ("dev-pc", _) | ("dev-phone", _) | ("dev-settings", _) | ("dev-cast", _) | ("dev-cast-add", _) | ("dev-cast-clear", _) => self.device_key(k, block),
             ("cache", "button") => {
                 let cur = crate::store::limit_mb();
                 match j {
@@ -942,16 +944,16 @@ impl App {
         std::thread::spawn(move || {
             let Some(dir) = crate::win::pick_folder_with(owner, tr("Dove esportare i brani scaricati?"), true) else { return };
             let n = items.len();
-            let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.toast(tf!("Esporto {} brani…", n))));
+            let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.toast(tf!("Esporto i brani scaricati ({})…", n))));
             let r = crate::export::export(&items, &dir);
             crate::diag::log(format!("Esportazione in {}: {} copiati, {} già presenti, {} non riusciti", dir.display(), r.copied, r.already, r.failed));
             if r.copied + r.already > 0 {
                 let _ = std::process::Command::new("explorer").arg(&dir).spawn();
             }
             let msg = match (r.copied, r.already, r.failed) {
-                (c, 0, 0) => tf!("Esportati {} brani: li trovi nella cartella che si è aperta", c),
-                (c, a, 0) => tf!("Esportati {} brani ({} c'erano già)", c, a),
-                (c, _, f) => tf!("Esportati {} brani, {} non riusciti (spazio o permessi della cartella?)", c, f),
+                (c, 0, 0) => tf!("Brani esportati: {}. La cartella si è aperta in Esplora file", c),
+                (c, a, 0) => tf!("Brani esportati: {}; già nella cartella: {}", c, a),
+                (c, _, f) => tf!("Brani esportati: {}; non riusciti: {} (spazio o permessi della cartella?)", c, f),
             };
             let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.toast(msg)));
         });
@@ -1726,6 +1728,16 @@ impl App {
                 let (title, body, input, placeholder, confirm, danger, cancel) = self.cloud_dialog_parts(d).unwrap_or_default();
                 (0, title, body, input, placeholder, confirm, danger, cancel)
             }
+            Dialog::CastAddress => (
+                0,
+                tr("Aggiungi una TV").into(),
+                tr("Indirizzo IP della TV o della cassa con Chromecast. Lo trovi nelle impostazioni di rete della TV.").into(),
+                true,
+                "192.168.1.20",
+                tr("Aggiungi"),
+                false,
+                tr("Annulla"),
+            ),
             Dialog::Skipped { uid } => {
                 let rows = self.lib.skipped(uid);
                 for r in &rows {
@@ -1891,6 +1903,15 @@ impl App {
             Dialog::Update => {
                 self.dialog = Some(Dialog::Update);
                 self.update_confirmed();
+            }
+            Dialog::CastAddress => {
+                if self.cast_add_address(&text) {
+                    self.close_dialog();
+                    self.open_devices();
+                } else {
+                    self.dialog = Some(Dialog::CastAddress);
+                    self.ui.global::<DialogState>().set_error(tr("Indirizzo non valido: scrivi per esempio 192.168.1.20").into());
+                }
             }
             Dialog::Skipped { uid } => {
                 self.lib.hide_skipped(&uid);

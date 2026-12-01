@@ -188,24 +188,39 @@ impl App {
 
     /// Finestra "Dove ascolti" dal mini player e dal player.
     pub fn open_devices(&mut self) {
-        if self.connect.c.is_none() {
-            self.toast(tr("Connect non è disponibile su questo PC (vedi il registro)"));
-            return;
-        }
+        self.cast_prepare();
         self.open_dialog(Dialog::Devices);
     }
 
+    /// Prima riga Chromecast nella finestra (dopo il PC, i telefoni e l'eventuale avviso).
+    fn cast_first_block(&self) -> usize {
+        match &self.connect.c {
+            Some(c) => 1 + c.devices().len().max(1),
+            None => 1,
+        }
+    }
+
     pub(crate) fn devices_blocks(&self, blocks: &mut Vec<B>, acts: &mut Vec<Act>) {
-        let Some(c) = self.connect.c.clone() else { return };
+        let c = self.connect.c.clone();
         let away = self.phone_playing();
+        let casting = self.cast.session.is_some();
         let s = self.player.status();
         let here = match self.now.current_track() {
+            _ if casting => tr("Clic per far suonare la musica qui").to_string(),
             Some(t) if away.is_none() && s.state == PlayState::Playing => tf!("In riproduzione: {}", t.title),
             _ if away.is_none() => tr("Stai ascoltando qui").to_string(),
             _ => tr("Tocca per far suonare la musica qui").to_string(),
         };
-        blocks.push(B { kind: K::Browse, title: tf!("Questo PC ({})", c.name()), subtitle: here, icon: Ic::Devices, current: away.is_none(), ..Default::default() });
+        let title = match &c {
+            Some(c) => tf!("Questo PC ({})", c.name()),
+            None => tr("Questo PC").to_string(),
+        };
+        blocks.push(B { kind: K::Browse, title, subtitle: here, icon: Ic::Devices, current: away.is_none() && !casting, ..Default::default() });
         acts.push(Act::Key("dev-pc"));
+        let Some(c) = c else {
+            self.cast_blocks(blocks, acts);
+            return;
+        };
         for d in c.devices() {
             let r = self.connect.routes.get(&d.id).cloned().unwrap_or_default();
             let sub = if !c.is_connected(&d.id) {
@@ -224,6 +239,7 @@ impl App {
             blocks.push(B { kind: K::Text, subtitle: tr("Nessun telefono abbinato. Abbinane uno da Impostazioni › Connect.").into(), ..Default::default() });
             acts.push(Act::None);
         }
+        self.cast_blocks(blocks, acts);
         blocks.push(B { kind: K::Browse, title: tr("Impostazioni Connect").into(), subtitle: tr("Abbina o rimuovi telefoni").into(), icon: Ic::Link, ..Default::default() });
         acts.push(Act::Key("dev-settings"));
     }
@@ -232,6 +248,11 @@ impl App {
         match k {
             "dev-pc" => {
                 self.close_dialog();
+                if self.cast.session.is_some() {
+                    self.cast_stop(false);
+                    self.toast(tr("Ora ascolti sul PC"));
+                    return;
+                }
                 match self.phone_playing() {
                     Some(dev) => {
                         let name = self.device_name(&dev);
@@ -241,6 +262,10 @@ impl App {
                     }
                     None => self.toast(tr("Stai già ascoltando su questo PC")),
                 }
+            }
+            "dev-cast" | "dev-cast-add" | "dev-cast-clear" => {
+                let first = self.cast_first_block();
+                self.cast_key(k, block.saturating_sub(first));
             }
             "dev-phone" => {
                 // Righe dei telefoni nello stesso ordine di `devices_blocks`, dopo "Questo PC".
@@ -252,6 +277,7 @@ impl App {
                 } else if self.phone_playing().as_deref() == Some(dev.as_str()) {
                     self.toast(tr("La musica suona già lì"));
                 } else {
+                    self.cast_stop(false);
                     self.handoff_to_phone(&dev);
                 }
             }

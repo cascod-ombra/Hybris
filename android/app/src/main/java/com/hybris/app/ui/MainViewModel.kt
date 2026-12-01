@@ -392,6 +392,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         connectController()
         viewModelScope.launch { app.connect.events.collect(::onConnectEvent) }
+        // Chromecast caduto (TV spenta, altra app, errore): si dice perché, la musica è in pausa qui.
+        viewModelScope.launch {
+            com.hybris.app.data.cast.CastHub.status.collect { s ->
+                if (s is com.hybris.app.data.cast.CastStatus.Failed) message(tr("{0}: {1}. Ora ascolti sul telefono", s.name, s.reason))
+            }
+        }
         // Coda del PC nella schermata della coda mentre l'audio è lì.
         viewModelScope.launch {
             combine(routed, app.connect.remote) { on, r -> on to r }.collect { if (queueViewers > 0) refreshQueue() }
@@ -573,6 +579,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun chooseOutput(pc: String?) {
         val connect = app.connect
+        // Un PC o il telefono: smette di trasmettere alla TV e la musica continua qui.
+        com.hybris.app.data.cast.CastHub.select(null)
         if (pc == null) {
             if (connect.output.value == null) return
             val wasRouted = routed.value
@@ -590,6 +598,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val playing = controller?.isPlaying == true
         connect.setOutput(pc)
         if (playing) handoffToPc()
+    }
+
+    /** Chromecast scelto in "Dove ascolti": la coda del telefono suona lì (vedi CastBridge). */
+    fun chooseCast(d: com.hybris.app.data.cast.CastDevice) {
+        if (app.connect.output.value != null) chooseOutput(null)
+        com.hybris.app.data.cast.CastHub.select(d)
+        if (controller?.mediaItemCount == 0) message(tr("Avvia un brano: suonerà su {0}", d.name))
     }
 
     // ------------------------------------------------------------ Coda
@@ -2292,14 +2307,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             message(tr("Nessun brano scaricato da esportare"))
             return
         }
-        message(tr("Esporto {0} brani…", list.size))
+        message(tr("Esporto i brani scaricati ({0})…", list.size))
         viewModelScope.launch {
             val r = com.hybris.app.data.download.OfflineExport.export(app, list, tree)
             message(
                 when {
-                    r.failed > 0 -> tr("Esportati {0} brani, {1} non riusciti (spazio o permessi della cartella?)", r.copied, r.failed)
-                    r.already > 0 -> tr("Esportati {0} brani ({1} c'erano già)", r.copied, r.already)
-                    else -> tr("Esportati {0} brani nella cartella scelta", r.copied)
+                    r.failed > 0 -> tr("Brani esportati: {0}; non riusciti: {1} (spazio o permessi della cartella?)", r.copied, r.failed)
+                    r.already > 0 -> tr("Brani esportati: {0}; già nella cartella: {1}", r.copied, r.already)
+                    else -> tr("Brani esportati nella cartella scelta: {0}", r.copied)
                 }
             )
         }
