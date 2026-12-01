@@ -176,10 +176,11 @@ class Crossfader(
         try {
             while (true) {
                 val t = ((System.nanoTime() - t0) / 1_000_000f) / fade
-                p.volume = AudioFx.fadeIn(t)
                 f.volume = AudioFx.fadeOut(t)
-                // Chi esce si è già spento: i bassi passano subito a chi entra.
+                // Chi esce si è già spento: i bassi passano subito a chi entra, e chi entra sale al
+                // pieno in mezzo secondo (se no restano deboli tutti e due: un buco nell'audio).
                 if (gone < 0 && ffx.dropDb >= AudioFx.GONE_DB) gone = System.nanoTime()
+                p.volume = AudioFx.fadeIn(if (gone < 0) t else AudioFx.forcedRise(t, (System.nanoTime() - gone) / 1e9f))
                 val s = if (gone < 0) t else AudioFx.forcedSwap(t, (System.nanoTime() - gone) / 1e9f)
                 mainFx.setBassDb(AudioFx.bassInAt(t, s))
                 ffx.setBassDb(AudioFx.bassOut(t))

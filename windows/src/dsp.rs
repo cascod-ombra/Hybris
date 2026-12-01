@@ -275,6 +275,15 @@ pub fn forced_swap(t: f32, since_s: f32) -> f32 {
     t.max(0.4 + 0.2 * (since_s / SWAP_GLIDE_S).clamp(0.0, 1.0))
 }
 
+/// Se il brano che esce si spegne prima del tempo (finale che sfuma da solo), chi entra non deve
+/// salire piano per tutto il crossfade: arriva al volume pieno in `FADE_RISE_S` secondi, così non
+/// resta un buco in cui sono deboli tutti e due.
+pub const FADE_RISE_S: f32 = 0.5;
+
+pub fn forced_rise(t: f32, since_s: f32) -> f32 {
+    t.max((since_s / FADE_RISE_S).clamp(0.0, 1.0))
+}
+
 pub fn bass_out(t: f32) -> f32 {
     shelf_db(1.0 - swap(t), fade_out(t))
 }
@@ -622,6 +631,16 @@ mod tests {
         assert!(m.drop_db().abs() < 1.0);
         m.feed(&sine(220.0, 48_000, 1.0, 0.05), &[]);
         assert!(m.drop_db() > GONE_DB, "{}", m.drop_db());
+    }
+
+    #[test]
+    fn incoming_track_rises_quickly_when_the_outgoing_one_is_gone() {
+        // Senza "spento" resta la curva normale; dopo, in mezzo secondo si arriva a 1, senza salti.
+        assert_eq!(forced_rise(0.2, 0.0), 0.2);
+        assert!((forced_rise(0.2, 0.25) - 0.5).abs() < 1e-6);
+        assert_eq!(forced_rise(0.2, FADE_RISE_S), 1.0);
+        assert_eq!(forced_rise(0.9, 0.1), 0.9);
+        assert!((fade_in(forced_rise(0.1, 1.0)) - 1.0).abs() < 1e-6);
     }
 
     #[test]

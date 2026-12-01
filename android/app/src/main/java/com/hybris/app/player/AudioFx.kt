@@ -94,6 +94,13 @@ object AudioFx {
     const val SWAP_GLIDE_S = 0.3f
 
     fun forcedSwap(t: Float, sinceS: Float): Float = maxOf(t, 0.4f + 0.2f * (sinceS / SWAP_GLIDE_S).coerceIn(0f, 1f))
+    /**
+     * Se il brano che esce si spegne prima del tempo (finale che sfuma da solo), chi entra arriva al
+     * volume pieno in [FADE_RISE_S] secondi invece di salire piano: niente buco a metà crossfade.
+     */
+    const val FADE_RISE_S = 0.5f
+
+    fun forcedRise(t: Float, sinceS: Float): Float = maxOf(t, (sinceS / FADE_RISE_S).coerceIn(0f, 1f))
     fun bassOut(t: Float): Float = shelfDb(1f - swap(t), fadeOut(t))
     private fun shelfDb(share: Float, vol: Float): Float {
         if (share <= 0f || vol <= 1e-3f) return SWAP_CUT_DB

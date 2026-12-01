@@ -251,4 +251,13 @@ class AudioFxTest {
         Loudness.remember("loudTest002", Float.NaN)
         assertNull(Loudness.get("loudTest002"))
     }
+
+    @Test
+    fun incomingTrackRisesQuicklyWhenTheOutgoingOneIsGone() {
+        assertEquals(0.2f, AudioFx.forcedRise(0.2f, 0f), 0f)
+        assertEquals(0.5f, AudioFx.forcedRise(0.2f, 0.25f), 1e-6f)
+        assertEquals(1f, AudioFx.forcedRise(0.2f, AudioFx.FADE_RISE_S), 0f)
+        assertEquals(0.9f, AudioFx.forcedRise(0.9f, 0.1f), 0f)
+        assertEquals(1f, AudioFx.fadeIn(AudioFx.forcedRise(0.1f, 1f)), 1e-6f)
+    }
 }

@@ -28,7 +28,7 @@ object Appearance {
         HybrisThemeChoice.AMBER -> "com.hybris.app.LauncherAmber"
         // Colori solo per l'app: nessun alias nel manifest (chiedere al sistema un componente
         // che non esiste fa un'eccezione).
-        HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.GHIACCIO -> null
+        HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.CREMISI -> null
     }
 
     private fun alias(context: Context, choice: HybrisThemeChoice) = aliasName(choice)?.let { ComponentName(context.packageName, it) }

@@ -631,29 +631,8 @@ impl App {
         if plays.is_empty() {
             return;
         }
+        // In Home solo il Wrapped settimanale: quello annuale resta nelle Statistiche.
         let today = timeutil::today();
-        let year_offset = match today.m {
-            12 => Some(0),
-            1 => Some(-1),
-            _ => None,
-        };
-        if let Some(off) = year_offset {
-            let s = stats::summary(plays, &stats::range(Period::Year, off, today), 5);
-            if !s.is_empty() {
-                out.push(
-                    B {
-                        kind: K::Banner,
-                        title: tf!("Il tuo Wrapped {}", s.range.label),
-                        subtitle: tf!("{} di musica nel {}", minutes_label(s.minutes), s.range.label),
-                        color: Some(Rgb(0xFF, 0x46, 0x32)),
-                        color2: Some(Rgb(0xFF, 0xC8, 0x64)),
-                        flag: true,
-                        ..Default::default()
-                    },
-                    Act::Story(Period::Year, off),
-                );
-            }
-        }
         let last = stats::summary(plays, &stats::range(Period::Week, -1, today), 5);
         let (s, off) = if !last.is_empty() {
             (last, -1)
@@ -1613,9 +1592,9 @@ impl App {
                 out.text(
                     "",
                     if unlocked {
-                        tr("Corallo, Lavanda e Ghiaccio: grazie per sostenere Hybris con Hybris Pro.")
+                        tr("Corallo, Lavanda e Cremisi: grazie per sostenere Hybris con Hybris Pro.")
                     } else {
-                        tr("Corallo, Lavanda e Ghiaccio sono per chi sostiene Hybris: si sbloccano con Hybris Pro (Impostazioni › Hybris Pro).")
+                        tr("Corallo, Lavanda e Cremisi sono per chi sostiene Hybris: si sbloccano con Hybris Pro (Impostazioni › Hybris Pro).")
                     },
                 );
                 out.section(tr("Grafica"));
@@ -1737,6 +1716,11 @@ impl App {
             SettingsPage::Info => {
                 out.back_title = tr("Info e diagnostica").into();
                 out.add(B { kind: K::Text, title: format!("Hybris {}", crate::APP_VERSION), subtitle: tr("Solo audio, nessun account.").into(), flag: true, value: 18.0, ..Default::default() });
+                let label = if self.upd.checking { tr("Controllo…") } else { tr("Verifica aggiornamenti") };
+                out.push(B { kind: K::Buttons, cards: vec![button(label, Ic::None, 1)], ..Default::default() }, Act::Key("update-check"));
+                if !self.upd.manual_note.is_empty() {
+                    out.add(B { kind: K::Info, title: self.upd.manual_note.clone(), ..Default::default() });
+                }
                 out.section(tr("Sorgente audio"));
                 let src = if self.now.last_source.is_empty() { tr("Nessun brano caricato da YouTube in questa sessione.").to_string() } else { tf!("Ultimo brano da: {}", self.now.last_source) };
                 out.add(B { kind: K::Info, title: tr("In ascolto").into(), subtitle: src, ..Default::default() });

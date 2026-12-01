@@ -56,6 +56,33 @@ private fun rememberUpdater(): AppUpdater {
     return remember { (context.applicationContext as MusicApp).appUpdater }
 }
 
+/**
+ * Tasto "Verifica aggiornamenti" in Info: controlla subito su GitHub. Con una versione nuova apre la
+ * sua finestra; altrimenti scrive sotto se sei già all'ultima o se il controllo non è riuscito.
+ */
+@Composable
+internal fun CheckUpdatesButton() {
+    val updater = rememberUpdater()
+    val state by updater.state.collectAsStateWithLifecycle()
+    var result by remember { mutableStateOf<String?>(null) }
+    com.hybris.app.ui.components.OutlinedButton(
+        onClick = {
+            result = null
+            updater.checkNow { r ->
+                result = when (r) {
+                    null -> tr("Controllo non riuscito: verifica la connessione.")
+                    false -> tr("Hai già l'ultima versione.")
+                    true -> null
+                }
+            }
+        },
+        enabled = !state.checking && state.progress == null && !state.installing
+    ) {
+        Text(if (state.checking) tr("Controllo…") else tr("Verifica aggiornamenti"), color = Color.White)
+    }
+    result?.let { Text(it, color = TextSecondary, fontSize = 13.sp) }
+}
+
 /** "Installa nuova versione" in cima alle Impostazioni: c'è solo se su GitHub c'è una versione più nuova. */
 @Composable
 internal fun UpdateRow() {

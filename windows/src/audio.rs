@@ -153,12 +153,15 @@ impl SessionCtl {
     }
 
     /// Guadagno della dissolvenza per il frame numero `p` (contato da `played`).
-    fn fade_gain(&self, p: u64, rate: u32) -> f32 {
+    /// `gone`: come in `bass_db`; da lì chi entra sale al pieno in poco (niente buco a metà).
+    fn fade_gain(&self, p: u64, rate: u32, gone: Option<u64>) -> f32 {
         let per_ms = rate as u64 / 1000;
         let mut g = 1.0;
         let fi = self.fade_in_ms.load(Ordering::Relaxed) as u64 * per_ms;
         if fi > 0 && p < fi {
-            g *= crate::dsp::fade_in(p as f32 / fi as f32);
+            let t = p as f32 / fi as f32;
+            let t = gone.map_or(t, |g| crate::dsp::forced_rise(t, p.saturating_sub(g) as f32 / rate as f32));
+            g *= crate::dsp::fade_in(t);
         }
         let at = self.fade_out_at.load(Ordering::Relaxed);
         if p >= at {
@@ -1964,11 +1967,11 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                         // Bass swap: i bassi di questo brano secondo il punto del crossfade.
                         shelf.tune(bass, rate);
                         for (i, (o, s)) in out.iter_mut().zip(a.iter().chain(b.iter())).enumerate() {
-                            *o = shelf.run(i % ch as usize, *s) * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate);
+                            *o = shelf.run(i % ch as usize, *s) * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate, gone);
                         }
                     } else if fading {
                         for (i, (o, s)) in out.iter_mut().zip(a.iter().chain(b.iter())).enumerate() {
-                            *o = s * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate);
+                            *o = s * vol * ctl_cb.fade_gain(played + i as u64 / ch, rate, gone);
                         }
                     } else {
                         for (o, s) in out.iter_mut().zip(a.iter().chain(b.iter())) {
@@ -1992,7 +1995,7 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                 ctl_cb.frames.fetch_add(n as u64 / ch, Ordering::Relaxed);
                 let now = played + n as u64 / ch;
                 ctl_cb.played.store(now, Ordering::Relaxed);
-                if fading && ctl_cb.fade_gain(now, rate) <= 0.0001 && now > ctl_cb.fade_out_at.load(Ordering::Relaxed) {
+                if fading && ctl_cb.fade_gain(now, rate, gone) <= 0.0001 && now > ctl_cb.fade_out_at.load(Ordering::Relaxed) {
                     ctl_cb.faded.store(true, Ordering::Relaxed);
                 }
             },

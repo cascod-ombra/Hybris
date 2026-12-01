@@ -710,6 +710,7 @@ impl App {
             ("kofi", _) => {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::KOFI_URL).spawn();
             }
+            ("update-check", "button") => self.check_update(true),
             ("update-open", _) => {
                 self.open_dialog(Dialog::Update);
                 self.update_dialog_status();

@@ -51,25 +51,31 @@ pub const THEMES: [(&str, &str, Rgb, Rgb); 10] = [
     // Colori per chi sostiene Hybris (licenza del backup OneDrive), uguali su Android.
     ("corallo", "Corallo", Rgb::hex(0xFF7A59), BLACK),
     ("lavanda", "Lavanda", Rgb::hex(0xA78BFA), BLACK),
-    ("ghiaccio", "Ghiaccio", Rgb::hex(0x7DD3FC), BLACK),
+    // Cremisi al posto di Ghiaccio dalla 0.08: "ghiaccio" salvato passa a Cremisi ([canon]).
+    ("cremisi", "Cremisi", Rgb::hex(0xEE2A4A), BLACK),
 ];
 
 /// Colori riservati a chi ha la licenza del backup OneDrive. Adattivo e gli altri restano liberi.
-pub const PREMIUM: [&str; 3] = ["corallo", "lavanda", "ghiaccio"];
+pub const PREMIUM: [&str; 3] = ["corallo", "lavanda", "cremisi"];
+
+/// Chiave salvata da una versione vecchia → chiave di oggi (Ghiaccio è diventato Cremisi).
+pub fn canon(key: &str) -> &str {
+    if key == "ghiaccio" { "cremisi" } else { key }
+}
 
 pub fn is_premium(key: &str) -> bool {
-    PREMIUM.contains(&key)
+    PREMIUM.contains(&canon(key))
 }
 
 /// Tema da mostrare: un colore riservato senza licenza diventa Adattivo (la scelta salvata resta,
 /// così torna quando la licenza si riattiva).
 pub fn effective(key: &str, unlocked: bool) -> &str {
-    if is_premium(key) && !unlocked { "adattivo" } else { key }
+    if is_premium(key) && !unlocked { "adattivo" } else { canon(key) }
 }
 
 /// Chiave → indice in [THEMES]; Smeraldo se manca o non è valida.
 pub fn index_of(key: &str) -> usize {
-    THEMES.iter().position(|t| t.0 == key).unwrap_or(3)
+    THEMES.iter().position(|t| t.0 == canon(key)).unwrap_or(3)
 }
 
 /// Colori dell'app tra cui scegliere: Oro tolto nella 1.21 di Android (resta per chi l'aveva).
@@ -267,6 +273,11 @@ mod tests {
             assert!(contrast(p.accent, BASE_DARK) >= 4.5, "{k} leggibile sul fondo");
             assert_eq!(p.on_accent, on_accent(p.accent), "{k}: testo sopra il colore pieno leggibile");
         }
+        // Ghiaccio è diventato Cremisi (0.08): chi l'aveva scelto vede Cremisi, sempre riservato.
+        assert_eq!(THEMES[index_of("ghiaccio")].0, "cremisi");
+        assert!(is_premium("ghiaccio"));
+        assert_eq!(effective("ghiaccio", false), "adattivo");
+        assert_eq!(effective("ghiaccio", true), "cremisi");
         for free in ["adattivo", "verde", "emerald", "indigo", "cyan", "amber"] {
             assert!(!is_premium(free));
             assert_eq!(effective(free, false), free);

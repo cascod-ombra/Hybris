@@ -27,7 +27,9 @@ pub(crate) struct UpdateView {
     pub downloading: Option<(u8, Arc<AtomicBool>)>,
     pub error: String,
     important_shown: bool,
-    checking: bool,
+    pub checking: bool,
+    /// Esito del tasto "Verifica aggiornamenti" (vuoto finché non lo si usa).
+    pub manual_note: String,
     timer: slint::Timer,
 }
 
@@ -41,30 +43,39 @@ impl App {
         if !update::auto_check_enabled() {
             return;
         }
-        slint::Timer::single_shot(FIRST_CHECK, || with_app(|app| app.check_update()));
-        self.upd.timer.start(slint::TimerMode::Repeated, EVERY, || with_app(|app| app.check_update()));
+        slint::Timer::single_shot(FIRST_CHECK, || with_app(|app| app.check_update(false)));
+        self.upd.timer.start(slint::TimerMode::Repeated, EVERY, || with_app(|app| app.check_update(false)));
     }
 
-    fn check_update(&mut self) {
+    /// `manual`: dal tasto "Verifica aggiornamenti" in Info (apre la finestra o scrive l'esito).
+    pub(crate) fn check_update(&mut self, manual: bool) {
         if self.upd.checking || self.upd.downloading.is_some() {
             return;
         }
         self.upd.checking = true;
+        if manual {
+            self.upd.manual_note.clear();
+            self.render();
+        }
         spawn(
             &self.net,
             |n| update::check(&n.http),
-            |app, r| {
+            move |app, r| {
                 app.upd.checking = false;
                 match r {
                     Ok(found) => {
                         if let Some(u) = &found {
                             diag::log(format!("Aggiornamento disponibile: {}{}", u.version, if u.important { " (importante)" } else { "" }));
                         }
-                        let show = found.as_ref().is_some_and(|u| u.important) && !app.upd.important_shown && app.dialog.is_none();
+                        let show = (manual && found.is_some() || found.as_ref().is_some_and(|u| u.important) && !app.upd.important_shown) && app.dialog.is_none();
+                        if manual && found.is_none() {
+                            app.upd.manual_note = tr("Hai già l'ultima versione.").into();
+                        }
                         app.upd.avail = found;
                         if show {
                             app.upd.important_shown = true;
                             app.open_dialog(Dialog::Update);
+                            app.update_dialog_status();
                         }
                         // Solo per le prove (build di debug): installa subito quello che ha trovato.
                         #[cfg(debug_assertions)]
@@ -75,7 +86,15 @@ impl App {
                             app.update_confirmed();
                         }
                     }
-                    Err(e) => diag::log(format!("Controllo aggiornamenti non riuscito: {e}")),
+                    Err(e) => {
+                        diag::log(format!("Controllo aggiornamenti non riuscito: {e}"));
+                        if manual {
+                            app.upd.manual_note = tr("Controllo non riuscito: verifica la connessione.").into();
+                        }
+                    }
+                }
+                if manual {
+                    app.render();
                 }
             },
         );

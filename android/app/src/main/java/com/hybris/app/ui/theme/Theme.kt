@@ -33,7 +33,8 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, val b
     AMBER("amber", "Ambra", Color(0xFFF59E0B), Color.Black),
     CORALLO("corallo", "Corallo", Color(0xFFFF7A59), Color.Black, premium = true),
     LAVANDA("lavanda", "Lavanda", Color(0xFFA78BFA), Color.Black, premium = true),
-    GHIACCIO("ghiaccio", "Ghiaccio", Color(0xFF7DD3FC), Color.Black, premium = true);
+    /** Al posto di Ghiaccio dalla 1.28: chi aveva "ghiaccio" salvato passa a Cremisi ([fromKey]). */
+    CREMISI("cremisi", "Cremisi", Color(0xFFEE2A4A), Color.Black, premium = true);
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
     val label: String get() = tr(labelIt)
@@ -49,14 +50,17 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, val b
         val iconChoices: List<HybrisThemeChoice> get() = entries.filter { it != VERDE && it != ORO && !it.premium }
 
         /** Tema da un file di OneDrive: solo le chiavi dei colori sceglibili, il resto si ignora. */
-        fun fromRestoreKey(key: String?): HybrisThemeChoice? = appChoices.firstOrNull { it.key == key }
+        fun fromRestoreKey(key: String?): HybrisThemeChoice? = appChoices.firstOrNull { it.key == canon(key) }
 
         /** Tema mostrato: un colore [premium] senza licenza diventa Adattivo (la scelta salvata resta). */
         fun effective(choice: HybrisThemeChoice, premiumUnlocked: Boolean) =
             if (choice.premium && !premiumUnlocked) ADATTIVO else choice
 
         /** Chiave salvata → tema; Smeraldo se manca o non è valida. Dalla 1.14 "verde" e "oro" sono di nuovo temi veri. */
-        fun fromKey(key: String?) = entries.firstOrNull { it.key == key } ?: EMERALD
+        fun fromKey(key: String?) = entries.firstOrNull { it.key == canon(key) } ?: EMERALD
+
+        /** Ghiaccio è diventato Cremisi nella 1.28: le preferenze e i backup vecchi lo trovano ancora. */
+        private fun canon(key: String?) = if (key == "ghiaccio") "cremisi" else key
 
         /** Tema di chi non l'ha mai scelto: Adattivo sulle nuove installazioni, Smeraldo per chi aggiorna. */
         fun defaultFor(newInstall: Boolean) = if (newInstall) ADATTIVO else EMERALD

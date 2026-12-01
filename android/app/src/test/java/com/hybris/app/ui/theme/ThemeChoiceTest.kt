@@ -57,10 +57,10 @@ class ThemeChoiceTest {
 
     @Test
     fun supporterColoursAreAppOnlyAndNeedTheLicence() {
-        val premium = listOf(HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.GHIACCIO)
+        val premium = listOf(HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.CREMISI)
         assertEquals(premium, HybrisThemeChoice.entries.filter { it.premium })
-        assertEquals(listOf("corallo", "lavanda", "ghiaccio"), premium.map { it.key })
-        assertEquals(listOf(Color(0xFFFF7A59), Color(0xFFA78BFA), Color(0xFF7DD3FC)), premium.map { it.base })
+        assertEquals(listOf("corallo", "lavanda", "cremisi"), premium.map { it.key })
+        assertEquals(listOf(Color(0xFFFF7A59), Color(0xFFA78BFA), Color(0xFFEE2A4A)), premium.map { it.base })
         assertTrue(premium.all { it.onBase == Color.Black })
         // Nella scelta dell'app, dopo i colori liberi; mai tra le icone.
         val app = HybrisThemeChoice.appChoices
@@ -74,21 +74,24 @@ class ThemeChoiceTest {
         assertEquals(HybrisThemeChoice.CORALLO, HybrisThemeChoice.effective(HybrisThemeChoice.CORALLO, premiumUnlocked = true))
         assertEquals(HybrisThemeChoice.INDIGO, HybrisThemeChoice.effective(HybrisThemeChoice.INDIGO, premiumUnlocked = false))
         assertEquals(HybrisThemeChoice.LAVANDA, HybrisThemeChoice.fromKey("lavanda"))
-        HybrisThemeState.choice = HybrisThemeChoice.GHIACCIO
+        HybrisThemeState.choice = HybrisThemeChoice.CREMISI
         HybrisThemeState.premiumUnlocked = false
         assertEquals(HybrisThemeChoice.ADATTIVO, HybrisThemeState.effective)
         HybrisThemeState.premiumUnlocked = true
-        assertEquals(HybrisThemeChoice.GHIACCIO, HybrisThemeState.effective)
-        assertEquals(HybrisThemeChoice.GHIACCIO, HybrisThemeState.choice)
+        assertEquals(HybrisThemeChoice.CREMISI, HybrisThemeState.effective)
+        assertEquals(HybrisThemeChoice.CREMISI, HybrisThemeState.choice)
         HybrisThemeState.choice = HybrisThemeChoice.EMERALD
         HybrisThemeState.premiumUnlocked = false
     }
 
     @Test
     fun restoredThemeKeysAreTheSharedOnesOnly() {
-        for (k in listOf("adattivo", "verde", "emerald", "indigo", "cyan", "amber", "corallo", "lavanda", "ghiaccio")) {
+        for (k in listOf("adattivo", "verde", "emerald", "indigo", "cyan", "amber", "corallo", "lavanda", "cremisi")) {
             assertEquals(k, HybrisThemeChoice.fromRestoreKey(k)?.key)
         }
+        // Ghiaccio è diventato Cremisi (1.28): i backup vecchi tornano Cremisi.
+        assertEquals(HybrisThemeChoice.CREMISI, HybrisThemeChoice.fromRestoreKey("ghiaccio"))
+        assertEquals(HybrisThemeChoice.CREMISI, HybrisThemeChoice.fromKey("ghiaccio"))
         assertEquals(null, HybrisThemeChoice.fromRestoreKey("oro"))
         assertEquals(null, HybrisThemeChoice.fromRestoreKey("rosa"))
         assertEquals(null, HybrisThemeChoice.fromRestoreKey(null))

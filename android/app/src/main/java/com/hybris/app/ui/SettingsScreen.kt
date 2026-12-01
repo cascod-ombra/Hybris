@@ -455,6 +455,9 @@ private fun AboutPage(viewModel: MainViewModel) {
     val chain = remember { viewModel.playerChainSummary() }
 
     SectionTitle("Hybris ${BuildConfig.VERSION_NAME}", tr("Solo audio, nessun account."))
+    Spacer(Modifier.height(8.dp))
+    CheckUpdatesButton()
+    Spacer(Modifier.height(8.dp))
     Divider()
     SectionTitle(tr("Sorgente audio"))
     Spacer(Modifier.height(4.dp))

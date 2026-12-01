@@ -246,7 +246,7 @@ impl App {
         out.section(tr("Cosa sblocca"));
         out.push(B { kind: K::Info, title: tr("Backup automatico su OneDrive").into(), subtitle: tr("Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.").into(), ..Default::default() }, Act::None);
         out.push(B { kind: K::Info, title: tr("Ripristino da OneDrive").into(), subtitle: tr("Su questo PC, su un PC nuovo o sul telefono: scegli la copia (anche di un giorno passato) e cosa riportare. Aggiunge solo quello che manca, non cancella niente.").into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Info, title: tr("Colori riservati").into(), subtitle: tr("Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Info, title: tr("Colori riservati").into(), subtitle: tr("Corallo, Lavanda e Cremisi per l'app (Impostazioni › Aspetto).").into(), ..Default::default() }, Act::None);
         out.section(tr("Cosa resta gratis"));
         out.push(B { kind: K::Text, subtitle: tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline, playlist, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).").into(), ..Default::default() }, Act::None);
         out.section(tr("Quanto costa"));
@@ -523,7 +523,7 @@ impl App {
             ),
             Dialog::CloudDeactivate => (
                 tr("Disattivare la licenza su questo PC?").into(),
-                tr("Il posto si libera per un altro dispositivo, il backup automatico si ferma e i colori Corallo, Lavanda e Ghiaccio tornano bloccati. Puoi riattivarla qui con lo stesso codice.").into(),
+                tr("Il posto si libera per un altro dispositivo, il backup automatico si ferma e i colori Corallo, Lavanda e Cremisi tornano bloccati. Puoi riattivarla qui con lo stesso codice.").into(),
                 false,
                 "",
                 tr("Disattiva"),
@@ -906,8 +906,9 @@ impl App {
     /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
     fn cloud_apply_prefs(&mut self, p: &Prefs) -> bool {
         let mut changed = false;
-        if theme::app_choices().into_iter().any(|i| theme::THEMES[i].0 == p.theme) && p.theme != self.settings.theme {
-            self.settings.theme = p.theme.clone();
+        let key = theme::canon(&p.theme);
+        if theme::app_choices().into_iter().any(|i| theme::THEMES[i].0 == key) && key != self.settings.theme {
+            self.settings.theme = key.to_string();
             changed = true;
             self.apply_theme_now();
         }

@@ -89,7 +89,7 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
     )
     Perk(
         Icons.Outlined.Palette, tr("Colori riservati"),
-        tr("Corallo, Lavanda e Ghiaccio per l'app (Impostazioni › Aspetto).")
+        tr("Corallo, Lavanda e Cremisi per l'app (Impostazioni › Aspetto).")
     )
 
     ProSection(tr("Cosa resta gratis"))

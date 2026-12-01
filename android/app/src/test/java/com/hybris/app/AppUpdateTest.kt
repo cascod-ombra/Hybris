@@ -73,4 +73,15 @@ class AppUpdateTest {
     fun notAListIsAnError() {
         AppUpdate.pick("""{"message":"API rate limit exceeded"}""", 1 to 25)
     }
+
+    /** Risposta vera di GitHub del 2026-12-01: dalla 1.26 si deve vedere la 1.27 con il suo APK. */
+    @Test
+    fun realGitHubResponseOffers127To126() {
+        val body = javaClass.classLoader!!.getResourceAsStream("update/releases-2026-12-01.json")!!.readBytes().decodeToString()
+        val info = AppUpdate.pick(body, AppUpdate.versionKey("1.26(beta)")!!)!!
+        assertEquals("1.27(beta)", info.version)
+        assertTrue(info.apk!!.url.endsWith(".apk"))
+        assertFalse(info.important)
+        assertNull(AppUpdate.pick(body, AppUpdate.versionKey("1.27(beta)")!!))
+    }
 }

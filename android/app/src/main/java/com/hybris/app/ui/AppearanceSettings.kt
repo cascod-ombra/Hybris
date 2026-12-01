@@ -131,7 +131,7 @@ private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
     HybrisThemeChoice.CYAN -> R.mipmap.ic_launcher_foreground_cyan
     HybrisThemeChoice.AMBER -> R.mipmap.ic_launcher_foreground_amber
     // Colori solo per l'app: non sono tra le icone.
-    HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.GHIACCIO -> R.mipmap.ic_launcher_foreground_adattivo
+    HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.CREMISI -> R.mipmap.ic_launcher_foreground_adattivo
 }
 
 /** Fondo delle icone adattive (ic_launcher_background), uguale per tutte. */

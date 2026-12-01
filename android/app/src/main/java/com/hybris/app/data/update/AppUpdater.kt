@@ -40,7 +40,9 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
         /** APK passato ad Android: si aspetta la sua conferma. */
         val installing: Boolean = false,
         val error: String? = null,
-        val dialog: Boolean = false
+        val dialog: Boolean = false,
+        /** Controllo chiesto dal tasto "Verifica aggiornamenti" in corso. */
+        val checking: Boolean = false
     )
 
     private val _state = MutableStateFlow(State())
@@ -70,9 +72,28 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
         }
     }
 
-    suspend fun check() {
-        if (_state.value.progress != null || _state.value.installing) return
-        val current = AppUpdate.versionKey(BuildConfig.VERSION_NAME) ?: return
+    /**
+     * Tasto "Verifica aggiornamenti": controlla subito. Se c'è una versione nuova apre la finestra,
+     * altrimenti [onResult] riceve false (nessuna) o null (controllo non riuscito).
+     */
+    fun checkNow(onResult: (Boolean?) -> Unit) {
+        if (_state.value.checking) return
+        _state.update { it.copy(checking = true) }
+        scope.launch {
+            val ok = try { check() } finally { _state.update { it.copy(checking = false) } }
+            val found = _state.value.available
+            when {
+                !ok -> onResult(null)
+                found != null -> { openDialog(); onResult(true) }
+                else -> onResult(false)
+            }
+        }
+    }
+
+    /** true se GitHub ha risposto (con o senza versione nuova), false se il controllo non è riuscito. */
+    suspend fun check(): Boolean {
+        if (_state.value.progress != null || _state.value.installing) return true
+        val current = AppUpdate.versionKey(BuildConfig.VERSION_NAME) ?: return false
         val found = try {
             val req = Request.Builder().url(AppUpdate.RELEASES_URL)
                 .header("Accept", "application/vnd.github+json")
@@ -89,7 +110,7 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
             throw e
         } catch (e: Exception) {
             PlaybackDiagnostics.log("Controllo aggiornamenti non riuscito: ${e.message}")
-            return
+            return false
         }
         if (found != null) PlaybackDiagnostics.log("Aggiornamento disponibile: ${found.version}${if (found.important) " (importante)" else ""}")
         _state.update { s ->
@@ -97,6 +118,7 @@ class AppUpdater(private val context: Context, http: OkHttpClient, private val s
             if (show) importantShown = true
             s.copy(available = found, dialog = s.dialog || show)
         }
+        return true
     }
 
     fun openDialog() = _state.update { it.copy(dialog = true, error = null) }

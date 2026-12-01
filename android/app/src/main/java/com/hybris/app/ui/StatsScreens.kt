@@ -444,30 +444,12 @@ private fun TopArtistLine(rank: Int, row: TopArtistRow) {
 
 // ================================================================== Banner in Home
 
-/** Banner del Wrapped settimanale (e annuale a dicembre/gennaio), solo se ci sono dati. */
+/** Banner del Wrapped settimanale, solo se ci sono dati (quello annuale resta nelle Statistiche). */
 @Composable
 fun WrappedBanners(viewModel: MainViewModel) {
     var open by remember { mutableStateOf<StatsSummary?>(null) }
     val weekly by produceState<StatsSummary?>(null) {
         value = runCatching { viewModel.suggestedWrapped() }.getOrNull()
-    }
-    val yearly by produceState<StatsSummary?>(null) {
-        val today = java.time.LocalDate.now()
-        val offset = when (today.monthValue) {
-            12 -> 0
-            1 -> -1
-            else -> null
-        }
-        value = offset?.let { o ->
-            runCatching { viewModel.statsSummary(StatsPeriod.YEAR, o, topLimit = 5) }.getOrNull()?.takeIf { !it.isEmpty }
-        }
-    }
-    yearly?.let { y ->
-        WrappedBannerCard(
-            tr("Il tuo Wrapped {0}", y.range.label),
-            tr("{0} di musica nel {1}", minutesLabel(y.minutes), y.range.label),
-            listOf(Color(0xFFFF4632), Color(0xFFFFC864))
-        ) { open = y }
     }
     weekly?.let { w ->
         WrappedBannerCard(
