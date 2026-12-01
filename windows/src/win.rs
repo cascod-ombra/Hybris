@@ -278,6 +278,11 @@ const MAX_PATH: usize = 260;
 /// Dialogo di Windows per scegliere una cartella. Blocca il thread che lo chiama: va chiamato
 /// fuori dal thread dell'interfaccia.
 pub fn pick_folder(owner: isize, title: &str) -> Option<std::path::PathBuf> {
+    pick_folder_with(owner, title, false)
+}
+
+/// Come `pick_folder`; con `new_folder` c'è anche "Crea nuova cartella" (per esportare).
+pub fn pick_folder_with(owner: isize, title: &str, new_folder: bool) -> Option<std::path::PathBuf> {
     let title_w = wide(title);
     let mut name = vec![0u16; MAX_PATH];
     let mut bi = BrowseInfoW {
@@ -285,7 +290,7 @@ pub fn pick_folder(owner: isize, title: &str) -> Option<std::path::PathBuf> {
         root: std::ptr::null_mut(),
         display_name: name.as_mut_ptr(),
         title: title_w.as_ptr(),
-        flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_NONEWFOLDERBUTTON,
+        flags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | if new_folder { 0 } else { BIF_NONEWFOLDERBUTTON },
         callback: std::ptr::null_mut(),
         lparam: 0,
         image: 0,

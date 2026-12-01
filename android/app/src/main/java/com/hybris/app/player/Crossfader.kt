@@ -120,7 +120,8 @@ class Crossfader(
                 val p = main()
                 val fade = fadeMs().toLong()
                 val dur = p.duration
-                if (fade <= 0 || !p.isPlaying || dur == C.TIME_UNSET) { delay(1_000); continue }
+                // Con la velocità cambiata niente crossfade: la dissolvenza va a tempo reale.
+                if (fade <= 0 || !p.isPlaying || dur == C.TIME_UNSET || p.playbackParameters.speed != 1f) { delay(1_000); continue }
                 val left = dur - p.currentPosition
                 val ok = AudioFx.crossfadeFits(dur, fade) && p.hasNextMediaItem() &&
                     p.repeatMode != Player.REPEAT_MODE_ONE && !p.pauseAtEndOfMediaItems &&

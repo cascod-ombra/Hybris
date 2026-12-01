@@ -6,6 +6,7 @@
 mod i18n;
 mod audio;
 mod autoeq;
+mod speed;
 mod backup;
 mod cloud;
 mod config;
@@ -20,6 +21,7 @@ mod covers;
 mod diag;
 mod discord;
 mod dsp;
+mod export;
 mod extractor;
 mod gate;
 mod gui;

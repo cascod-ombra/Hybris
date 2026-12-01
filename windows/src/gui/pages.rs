@@ -557,7 +557,7 @@ impl App {
         out
     }
 
-    fn play_buttons(&self, out: &mut Built, list: &Rc<Vec<Track>>, source: &str, filtered: bool, smart: bool) {
+    fn play_buttons(&self, out: &mut Built, list: &Rc<Vec<Track>>, source: &str, filtered: bool, smart: bool, export: bool) {
         // La lista in ascolto: Riproduci diventa Pausa e Casuale si accende, come nel player.
         let mine = self.list_is_current(source);
         let play = if mine && self.now.list_playing { button(tr("Pausa"), Ic::Pause, 0) } else { button(tr("Riproduci"), Ic::Play, 0) };
@@ -568,6 +568,12 @@ impl App {
             let active = self.now.smart && self.now.source == source;
             cards.push(icon_card(if active { tr("Shuffle intelligente attivo") } else { tr("Shuffle intelligente") }, Ic::Smart, active));
             cards[2].state = 2;
+        }
+        if export {
+            // Libreria › Offline: i file scaricati in una cartella, con nomi leggibili.
+            let mut c = icon_card(tr("Esporta i brani scaricati"), Ic::Upload, false);
+            c.state = 2;
+            cards.push(c);
         }
         out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Play(PlayAct { list: list.clone(), source: source.into(), filtered }));
     }
@@ -1007,7 +1013,7 @@ impl App {
                     out.add(B { kind: K::Empty, title: empty_t.into(), subtitle: empty_b.into(), ..Default::default() });
                     return out;
                 }
-                self.filtered_list(&mut out, tracks, source, &self.libv.filter, self.libv.tags_open, None);
+                self.filtered_list(&mut out, tracks, source, &self.libv.filter, self.libv.tags_open, None, s == 2);
             }
         }
         out
@@ -1085,11 +1091,11 @@ impl App {
             return;
         }
         out.section(tr("Brani"));
-        self.filtered_list(out, tracks, tr("I tuoi file"), &self.libv.filter, self.libv.tags_open, None);
+        self.filtered_list(out, tracks, tr("I tuoi file"), &self.libv.filter, self.libv.tags_open, None, false);
     }
 
     /// Filtro per tag, pulsanti e righe di una lista (filteredTracks su Android).
-    fn filtered_list(&self, out: &mut Built, tracks: Vec<Track>, source: &str, filter: &TagFilter, open: bool, origin: Option<Origin>) {
+    fn filtered_list(&self, out: &mut Built, tracks: Vec<Track>, source: &str, filter: &TagFilter, open: bool, origin: Option<Origin>, export: bool) {
         let tagmap = self.lib.tag_map();
         let empty = BTreeSet::new();
         let total = tracks.len();
@@ -1103,7 +1109,7 @@ impl App {
         let filtered = filter.is_active();
         let label = if filtered { format!("{source} · {}", filter.describe()) } else { source.to_string() };
         let list = Rc::new(visible);
-        self.play_buttons(out, &list, &label, filtered, true);
+        self.play_buttons(out, &list, &label, filtered, true, export);
         self.tracks_into(out, &list, &label, origin.unwrap_or(Origin::Plain), filtered, false);
     }
 
@@ -1399,7 +1405,7 @@ impl App {
         let label = if v.filter.is_active() { format!("{} · {}", pl.name, v.filter.describe()) } else { pl.name.clone() };
         let list = Rc::new(visible);
         if v.selection.is_none() && !v.edit {
-            self.play_buttons(&mut out, &list, &label, filtered, true);
+            self.play_buttons(&mut out, &list, &label, filtered, true, false);
             let state = self.lib.sort_state(&v.uid);
             out.add(B {
                 kind: K::Sort,

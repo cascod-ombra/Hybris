@@ -26,7 +26,9 @@ data class UserSettings(
     val eqOn: Boolean = false,
     val eqGains: List<Float> = List(10) { 0f },
     /** Crossfade in secondi, uno di AudioFx.CROSSFADE_STEPS (0 = spento). */
-    val crossfadeS: Int = 0
+    val crossfadeS: Int = 0,
+    /** Velocità di riproduzione, una di [com.hybris.app.player.PlaybackSpeed.STEPS] (gratis). */
+    val speed: Float = 1f
 ) {
     companion object {
         const val DEFAULT_CACHE_MB = 100
@@ -59,6 +61,7 @@ class UserPreferencesRepository(private val context: Context) {
     private val keyEqOn = booleanPreferencesKey("eq_on")
     private val keyEqGains = stringPreferencesKey("eq_gains")
     private val keyCrossfade = intPreferencesKey("crossfade_s")
+    private val keySpeed = androidx.datastore.preferences.core.floatPreferencesKey("playback_speed")
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         // Predefinita: Alta qualità. "Bilanciato" (fino alla 1.08) diventa Alta qualità.
@@ -71,7 +74,8 @@ class UserPreferencesRepository(private val context: Context) {
             normalize = prefs[keyNormalize] ?: true,
             eqOn = prefs[keyEqOn] ?: false,
             eqGains = com.hybris.app.player.AudioFx.gainsFrom(prefs[keyEqGains]),
-            crossfadeS = (prefs[keyCrossfade] ?: 0).let { s -> if (s in com.hybris.app.player.AudioFx.CROSSFADE_STEPS) s else 0 }
+            crossfadeS = (prefs[keyCrossfade] ?: 0).let { s -> if (s in com.hybris.app.player.AudioFx.CROSSFADE_STEPS) s else 0 },
+            speed = com.hybris.app.player.PlaybackSpeed.clamp(prefs[keySpeed] ?: 1f)
         )
     }
 
@@ -103,6 +107,10 @@ class UserPreferencesRepository(private val context: Context) {
             it[keyEqGains] = gains.joinToString(",")
             if (on != null) it[keyEqOn] = on
         }
+    }
+
+    suspend fun setSpeed(speed: Float) {
+        context.dataStore.edit { it[keySpeed] = com.hybris.app.player.PlaybackSpeed.clamp(speed) }
     }
 
     suspend fun setCrossfade(seconds: Int) {

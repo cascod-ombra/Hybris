@@ -2285,6 +2285,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.prefsRepository.setEqGains(gains, on) }
     }
 
+    /** Libreria › Offline › Esporta: copia i brani scaricati nella cartella scelta. */
+    fun exportOffline(tracks: List<Track>, tree: android.net.Uri) {
+        val list = tracks.filter { it.isOffline }
+        if (list.isEmpty()) {
+            message(tr("Nessun brano scaricato da esportare"))
+            return
+        }
+        message(tr("Esporto {0} brani…", list.size))
+        viewModelScope.launch {
+            val r = com.hybris.app.data.download.OfflineExport.export(app, list, tree)
+            message(
+                when {
+                    r.failed > 0 -> tr("Esportati {0} brani, {1} non riusciti (spazio o permessi della cartella?)", r.copied, r.failed)
+                    r.already > 0 -> tr("Esportati {0} brani ({1} c'erano già)", r.copied, r.already)
+                    else -> tr("Esportati {0} brani nella cartella scelta", r.copied)
+                }
+            )
+        }
+    }
+
     fun setCrossfade(seconds: Int) {
         viewModelScope.launch { app.prefsRepository.setCrossfade(seconds) }
     }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -157,6 +158,7 @@ fun FullPlayer(
     val track = state.currentTrack ?: return
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
     // Il testo si carica sempre col player aperto: serve anche all'anteprima nella scheda.
     DisposableEffect(Unit) {
         onLyricsVisible(true)
@@ -189,7 +191,7 @@ fun FullPlayer(
                         onFavorite = onFavorite, onDownload = onDownload, onAddToPlaylist = onAddToPlaylist,
                         onEditTags = onEditTags, onShowLinks = onShowLinks, onOpenQueue = onOpenQueue,
                         onShowLyrics = { showLyrics = true }, onShowTimer = { showTimer = true },
-                        onShowConnect = onConnect
+                        onShowConnect = onConnect, onShowSpeed = { showSpeed = true }
                     )
                 }
                 item(key = "lyrics") {
@@ -217,6 +219,11 @@ fun FullPlayer(
     if (showTimer) {
         ModalBottomSheet(onDismissRequest = { showTimer = false }) {
             SleepTimerSheet(onDone = { showTimer = false })
+        }
+    }
+    if (showSpeed) {
+        ModalBottomSheet(onDismissRequest = { showSpeed = false }) {
+            SpeedSheet(onDone = { showSpeed = false })
         }
     }
 }
@@ -248,7 +255,8 @@ private fun PlayerHero(
     onShowLyrics: () -> Unit,
     onShowTimer: () -> Unit,
     onShowConnect: () -> Unit,
-    neighbors: com.hybris.app.ui.Neighbors = com.hybris.app.ui.Neighbors()
+    neighbors: com.hybris.app.ui.Neighbors = com.hybris.app.ui.Neighbors(),
+    onShowSpeed: () -> Unit = {}
 ) {
     val type = MaterialTheme.typography
     Column(
@@ -270,7 +278,7 @@ private fun PlayerHero(
                     fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            PlayerMenu(track, isDownloading, onDownload, onAddToPlaylist, onEditTags, onShowLinks)
+            PlayerMenu(track, isDownloading, onDownload, onAddToPlaylist, onEditTags, onShowLinks, onShowSpeed)
         }
         Spacer(Modifier.height(16.dp))
         // La copertina prende lo spazio che resta: in orizzontale si rimpicciolisce invece di spingere fuori i comandi.
@@ -394,14 +402,15 @@ private fun PlayerHero(
             }
         }
         Spacer(Modifier.height(12.dp))
-        BottomActions(track, onShowLyrics, onShowTimer, onShowConnect, onOpenQueue)
+        BottomActions(track, onShowLyrics, onShowTimer, onShowConnect, onOpenQueue, onShowSpeed)
     }
 }
 
 /** Riga in fondo alla parte alta: testo, timer, condividi, coda. */
 @Composable
-private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: () -> Unit, onShowConnect: () -> Unit, onOpenQueue: () -> Unit) {
+private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: () -> Unit, onShowConnect: () -> Unit, onOpenQueue: () -> Unit, onShowSpeed: () -> Unit) {
     val context = LocalContext.current
+    val speed = rememberSpeed()
     val timer by SleepTimer.state.collectAsState()
     // Il conto alla rovescia si aggiorna una volta al secondo, solo mentre il timer è attivo.
     var now by remember { mutableLongStateOf(SleepTimer.nowMs()) }
@@ -439,6 +448,15 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
                     Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
                 }
             }
+            // Velocità diversa da 1×: si vede sempre, così non resta accesa per sbaglio.
+            if (speed != 1f) {
+                Text(
+                    com.hybris.app.player.PlaybackSpeed.label(speed), color = Accent, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onShowSpeed)
+                        .semantics { contentDescription = tr("Velocità di riproduzione: {0}", com.hybris.app.player.PlaybackSpeed.label(speed)) }
+                        .padding(horizontal = 8.dp, vertical = 12.dp)
+                )
+            }
         }
         IconButton(onClick = {
             val text = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"
@@ -457,9 +475,11 @@ private fun PlayerMenu(
     onDownload: (Track) -> Unit,
     onAddToPlaylist: (Track) -> Unit,
     onEditTags: (Track) -> Unit,
-    onShowLinks: (Track) -> Unit
+    onShowLinks: (Track) -> Unit,
+    onShowSpeed: () -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
+    val speed = rememberSpeed()
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Altre azioni"), tint = Color.White) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -497,6 +517,11 @@ private fun PlayerMenu(
                 text = { Text(tr("Vai all'artista o all'album")) },
                 leadingIcon = { Icon(Icons.Rounded.Album, null) },
                 onClick = { open = false; onShowLinks(track) }
+            )
+            DropdownMenuItem(
+                text = { Text(tr("Velocità: {0}", com.hybris.app.player.PlaybackSpeed.label(speed))) },
+                leadingIcon = { Icon(Icons.Rounded.Speed, null) },
+                onClick = { open = false; onShowSpeed() }
             )
         }
     }
@@ -725,6 +750,37 @@ private fun SleepTimerSheet(onDone: () -> Unit) {
         TimerOption(tr("Fine del brano")) { SleepTimer.endOfTrack(); onDone() }
         if (timer !is SleepTimer.State.Off) {
             TimerOption(tr("Disattiva timer"), color = Accent) { SleepTimer.cancel(); onDone() }
+        }
+    }
+}
+
+/** Velocità salvata nelle impostazioni (la applica il servizio del player). */
+@Composable
+private fun rememberSpeed(): Float {
+    val app = LocalContext.current.applicationContext as com.hybris.app.MusicApp
+    val s by app.prefsRepository.settingsFlow.collectAsState(initial = null)
+    return s?.speed ?: 1f
+}
+
+/** Scelta della velocità: da 0,5× a 2×, il tono resta quello. */
+@Composable
+private fun SpeedSheet(onDone: () -> Unit) {
+    val app = LocalContext.current.applicationContext as com.hybris.app.MusicApp
+
+    val speed = rememberSpeed()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+        Text(tr("Velocità di riproduzione"), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Spacer(Modifier.height(4.dp))
+        Text(tr("Vale per tutto quello che ascolti finché non la cambi; il tono della voce resta lo stesso."), style = MaterialTheme.typography.bodyMedium, color = OnTintMuted)
+        Spacer(Modifier.height(12.dp))
+        com.hybris.app.player.PlaybackSpeed.STEPS.forEach { s ->
+            TimerOption(
+                com.hybris.app.player.PlaybackSpeed.label(s) + if (s == 1f) " (" + tr("normale") + ")" else "",
+                color = if (s == speed) Accent else Color.White
+            ) {
+                kotlinx.coroutines.MainScope().launch { app.prefsRepository.setSpeed(s) }
+                onDone()
+            }
         }
     }
 }

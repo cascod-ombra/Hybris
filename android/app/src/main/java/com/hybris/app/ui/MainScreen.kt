@@ -41,6 +41,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material.icons.outlined.FileUpload
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -1277,10 +1278,18 @@ private fun LibraryScreen(
                 favorites, tr("Preferiti"), tr("Nessun preferito"), tr("Tocca il cuore su un brano per salvarlo qui."),
                 viewModel, currentId, downloading, actions
             )
-            LibrarySection.OFFLINE -> TrackList(
-                offline, tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal menu ⋮ per ascoltarlo senza rete."),
-                viewModel, currentId, downloading, actions
-            )
+            LibrarySection.OFFLINE -> {
+                // Esporta: la cartella si sceglie col selettore di sistema, poi si copiano i brani mostrati.
+                var pending by remember { mutableStateOf<List<Track>>(emptyList()) }
+                val pickFolder = androidx.activity.compose.rememberLauncherForActivityResult(
+                    androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+                ) { uri -> if (uri != null) viewModel.exportOffline(pending, uri) }
+                TrackList(
+                    offline, tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal menu ⋮ per ascoltarlo senza rete."),
+                    viewModel, currentId, downloading, actions,
+                    onExport = { list -> pending = list; runCatching { pickFolder.launch(null) } }
+                )
+            }
             LibrarySection.PODCAST -> PodcastLibrarySection(viewModel, nav, currentId)
             LibrarySection.FILES -> PersonalFilesSection(viewModel, currentId, downloading, actions)
             LibrarySection.HISTORY -> TrackList(
@@ -1321,7 +1330,8 @@ private fun TrackList(
     viewModel: MainViewModel,
     currentId: String?,
     downloading: Set<String>,
-    actions: TrackActions
+    actions: TrackActions,
+    onExport: ((List<Track>) -> Unit)? = null
 ) {
     if (tracks.isEmpty()) {
         EmptyState(emptyTitle, emptyBody)
@@ -1337,7 +1347,7 @@ private fun TrackList(
         stickyHeader(key = "tag_filter") {
             TagFilterBar(available, filter, visible.size, tracks.size) { filter = it }
         }
-        filteredTracks(visible, sourceLabel, filter, viewModel, currentId, downloading, actions)
+        filteredTracks(visible, sourceLabel, filter, viewModel, currentId, downloading, actions, onExport = onExport)
     }
 }
 
@@ -1449,7 +1459,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
     downloading: Set<String>,
     actions: TrackActions,
     selection: Set<String>? = null,
-    onToggleSelect: (Track) -> Unit = {}
+    onToggleSelect: (Track) -> Unit = {},
+    onExport: ((List<Track>) -> Unit)? = null
 ) {
     if (visible.isEmpty()) {
         item(key = "no_match") { EmptyState(tr("Nessun brano con questi tag"), tr("Cambia i filtri o tocca Azzera.")) }
@@ -1473,7 +1484,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
             onSmartShuffle = { viewModel.playSmartShuffle(visible, label, filtered) },
             // Verde solo se lo shuffle intelligente sta suonando proprio questa lista.
             smartActive = player.shuffleMode == ShuffleMode.SMART && player.sourceLabel == label,
-            viewModel = viewModel, sourceLabel = label
+            viewModel = viewModel, sourceLabel = label,
+            onExport = onExport?.let { e -> { e(visible) } }
         )
     }
     itemsIndexed(visible, key = { _, t -> t.id }) { index, track ->
@@ -1491,7 +1503,9 @@ internal fun PlayButtonsRow(
     smartActive: Boolean = false,
     /** Con questi due i pulsanti mostrano se la lista sta suonando (Pausa) o è in casuale. */
     viewModel: MainViewModel? = null,
-    sourceLabel: String? = null
+    sourceLabel: String? = null,
+    /** Libreria › Offline: esporta i brani scaricati in una cartella. */
+    onExport: (() -> Unit)? = null
 ) {
     val state = if (viewModel != null && sourceLabel != null) rememberListPlayback(viewModel, sourceLabel) else ListPlayback(false, false, false)
     val shuffleColor by androidx.compose.animation.animateColorAsState(
@@ -1528,6 +1542,11 @@ internal fun PlayButtonsRow(
                     contentDescription = if (smartActive) tr("Shuffle intelligente attivo") else tr("Shuffle intelligente"),
                     tint = if (smartActive) Accent else TextSecondary
                 )
+            }
+        }
+        if (onExport != null) {
+            IconButton(onClick = onExport) {
+                Icon(Icons.Outlined.FileUpload, contentDescription = tr("Esporta i brani scaricati"), tint = TextSecondary)
             }
         }
     }

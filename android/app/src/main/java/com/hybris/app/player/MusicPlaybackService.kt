@@ -188,7 +188,7 @@ class MusicPlaybackService : MediaLibraryService() {
                 ExoPlayer.Builder(this, RenderersFactory { h, _, l, _, _ -> arrayOf(FxAudioRenderer(this, h, l, faderFx)) })
                     .setMediaSourceFactory(DefaultMediaSourceFactory(app.audioCacheProvider.createSmartDataSourceFactory(gatedForPlayback = false)))
                     .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                    .build() to faderFx
+                    .build().also { it.setPlaybackSpeed(player.playbackParameters.speed) } to faderFx
             },
             fadeMs = { crossfadeMs },
             log = { PlaybackDiagnostics.log(it) }
@@ -204,6 +204,14 @@ class MusicPlaybackService : MediaLibraryService() {
                     fx.setSettings(fxSettings)
                     crossfadeMs = cf * 1000
                 }
+        }
+
+        // Velocità di riproduzione: vale subito e resta per i brani dopo (tono invariato).
+        serviceScope.launch {
+            app.prefsRepository.settingsFlow
+                .map { it.speed }
+                .distinctUntilChanged()
+                .collect { s -> if (player.playbackParameters.speed != s) player.setPlaybackSpeed(s) }
         }
 
         // Qualità cambiata nelle impostazioni: vale subito, per il brano in ascolto e per la coda.

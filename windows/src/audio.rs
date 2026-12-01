@@ -819,6 +819,8 @@ pub enum Cmd {
     Fx(crate::dsp::FxSettings),
     /// Crossfade tra un brano e il successivo, in secondi (0 = spento).
     Crossfade(u32),
+    /// Velocità di riproduzione (speed.rs), tono invariato.
+    Speed(f32),
 }
 
 struct Shared {
@@ -827,6 +829,8 @@ struct Shared {
     /// Cresce a ogni cambio di `fx`: il decoder rilegge le impostazioni solo allora.
     fx_ver: AtomicU64,
     crossfade_ms: AtomicU32,
+    /// Velocità di riproduzione (f32 in bit, 1.0 = normale).
+    speed: AtomicU32,
     /// Durante il crossfade: di quanti dB il brano che esce è sotto la sua media (f32 in bit).
     out_drop_db: AtomicU32,
     /// Sessione corrente: solo lei può scrivere lo stato.
@@ -851,6 +855,7 @@ impl Player {
             fx: Mutex::new(crate::dsp::FxSettings::default()),
             fx_ver: AtomicU64::new(1),
             crossfade_ms: AtomicU32::new(0),
+            speed: AtomicU32::new(1.0f32.to_bits()),
             out_drop_db: AtomicU32::new(0),
             generation: AtomicU64::new(0),
             status: Mutex::new(Status::default()),
@@ -1222,6 +1227,7 @@ impl Control {
                 self.sh.fx_ver.fetch_add(1, Ordering::Release);
             }
             Cmd::Crossfade(s) => self.sh.crossfade_ms.store(s.min(12) * 1000, Ordering::Relaxed),
+            Cmd::Speed(x) => self.sh.speed.store(crate::speed::clamp(x).to_bits(), Ordering::Relaxed),
             Cmd::Quality(q) => self.set_quality(q),
             Cmd::Look(id, thumb, duration) => {
                 if self.queue.set_look(&id, &thumb, &duration) {
@@ -1376,7 +1382,10 @@ impl Control {
         let window = left <= fade as u64 + CROSSFADE_LEAD_MS + QUIET_WINDOW_MS && left > CROSSFADE_LEAD_MS + 500;
         let silent = window && s.silent_ms.load(Ordering::Relaxed) >= SILENT_HOLD_MS;
         let quiet = window && (silent || s.quiet_ms.load(Ordering::Relaxed) >= QUIET_HOLD_MS);
+        // Con la velocità cambiata niente crossfade: i tempi della dissolvenza sono quelli reali.
+        let normal_speed = f32::from_bits(self.sh.speed.load(Ordering::Relaxed)) == 1.0;
         if fade > 0
+            && normal_speed
             && self.fading.is_none()
             && self.repeat != Repeat::One
             && !s.paused.load(Ordering::Relaxed)
@@ -1729,6 +1738,8 @@ fn play_track(
     // si applica appena arriva, in dissolvenza.
     let mut loud = crate::loudness::get(id);
     let mut chain = crate::dsp::Chain::new(rate, channels);
+    let mut stretch = crate::speed::Stretcher::new(rate, channels);
+    let mut stretched: Vec<f32> = Vec::new();
     let mut fx_seen = 0u64;
     if !personal && loud.is_none() && dl.is_none() && sh.fx.lock().unwrap().normalize && online() {
         let (ex, id) = (ex.clone(), id.to_string());
@@ -1761,6 +1772,7 @@ fn play_track(
                         thread::sleep(Duration::from_millis(2));
                     }
                     ctl.frames.store(ms * rate as u64 / 1000, Ordering::Relaxed);
+                    stretch.reset();
                 }
                 Err(_) if ctl.stopped() => return None,
                 Err(e) => diag::log(format!("Seek a {ms} ms non riuscito: {e}")),
@@ -1821,6 +1833,15 @@ fn play_track(
             chain.configure(&sh.fx.lock().unwrap(), loud);
         }
         chain.process(&mut samples);
+        // Velocità diversa da 1×: il tempo si allunga o accorcia qui, prima dell'anello.
+        let sp = f32::from_bits(sh.speed.load(Ordering::Relaxed));
+        let samples: &[f32] = if sp != 1.0 || stretch.active {
+            stretched.clear();
+            stretch.process(&samples, sp, &mut stretched);
+            &stretched
+        } else {
+            &samples
+        };
         let mut off = 0;
         while off < samples.len() {
             if ctl.stopped() || ctl.seek.lock().unwrap().is_some() {
@@ -1912,6 +1933,8 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
     let mut shelf = crate::dsp::Shelf::new(channels as usize);
     let mut lead_left = 2 * rate as u64;
     let mut gone: Option<u64> = None;
+    // Frame del brano suonati, con la velocità: a 2× un frame in uscita ne vale due dell'originale.
+    let mut media_acc = 0.0f64;
     let stream = device
         .build_output_stream::<f32, _, _>(
             cfg,
@@ -1992,7 +2015,11 @@ fn open_output(sh: &Arc<Shared>, ctl: &Arc<SessionCtl>, mut cons: rtrb::Consumer
                     }
                 }
                 out[n..].fill(0.0);
-                ctl_cb.frames.fetch_add(n as u64 / ch, Ordering::Relaxed);
+                let sp = f32::from_bits(shared_cb.speed.load(Ordering::Relaxed)) as f64;
+                media_acc += (n as u64 / ch) as f64 * sp;
+                let whole = media_acc as u64;
+                media_acc -= whole as f64;
+                ctl_cb.frames.fetch_add(whole, Ordering::Relaxed);
                 let now = played + n as u64 / ch;
                 ctl_cb.played.store(now, Ordering::Relaxed);
                 if fading && ctl_cb.fade_gain(now, rate, gone) <= 0.0001 && now > ctl_cb.fade_out_at.load(Ordering::Relaxed) {

@@ -147,6 +147,11 @@ pub fn find(id: &str, q: AudioQuality) -> Option<Local> {
     Some(l)
 }
 
+/// File del download offline di `id` (per esportarlo).
+pub fn offline_file(id: &str) -> Option<PathBuf> {
+    offline_in(&offline_dir(), id).map(|l| l.path)
+}
+
 pub fn is_offline(id: &str) -> bool {
     offline_in(&offline_dir(), id).is_some()
 }

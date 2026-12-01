@@ -636,6 +636,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     player.send(Cmd::Volume(settings.volume));
     player.send(Cmd::Fx(settings.fx()));
     player.send(Cmd::Crossfade(settings.crossfade_s));
+    player.send(Cmd::Speed(settings.speed));
     let ui = AppWindow::new()?;
     // Lingua: dopo la finestra, perché anche i testi dei file .slint la seguano.
     diag::log(format!("UI: lingua {}", crate::i18n::apply(&settings.language)));

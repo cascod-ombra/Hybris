@@ -55,6 +55,8 @@ pub enum MenuAction {
     SaveEpisode(Track),
     /// Timer di spegnimento: minuti (0 = fine del brano, None = disattiva).
     Sleep(Option<u64>),
+    /// Velocità di riproduzione: None apre la scelta.
+    Speed(Option<f32>),
 }
 
 pub enum Dialog {
@@ -215,8 +217,22 @@ impl App {
                 v.push(MenuItem { label: tr("Aggiungi a playlist").into(), action: MenuAction::AddTo(t.clone()) });
                 v.push(MenuItem { label: tr("Modifica tag").into(), action: MenuAction::Tags(t.clone()) });
                 v.push(MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(t) });
+                v.push(MenuItem { label: tf!("Velocità: {}", crate::speed::label(self.settings.speed)), action: MenuAction::Speed(None) });
                 v
             }
+            "speed" => crate::speed::STEPS
+                .iter()
+                .map(|&s| {
+                    let mut label = crate::speed::label(s);
+                    if s == 1.0 {
+                        label = format!("{label} ({})", tr("normale"));
+                    }
+                    if s == self.settings.speed {
+                        label = tf!("{} (in uso)", label);
+                    }
+                    MenuItem { label, action: MenuAction::Speed(Some(s)) }
+                })
+                .collect(),
             // Brano già offline: il tocco sul download chiede prima di eliminarlo.
             "download" => vec![MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(t) }],
             "sleep" => {
@@ -257,6 +273,19 @@ impl App {
             MenuAction::SaveEpisode(t) => {
                 let on = self.lib.toggle_saved_episode(&t);
                 self.toast(if on { tr("Puntata salvata in Libreria › Podcast") } else { tr("Puntata tolta dalle salvate") });
+                self.render();
+            }
+            MenuAction::Speed(None) => {
+                let ms = self.ui.global::<MenuState>();
+                let (x, y) = (ms.get_x(), ms.get_y());
+                self.open_player_menu("speed", x, y);
+            }
+            MenuAction::Speed(Some(s)) => {
+                let s = crate::speed::clamp(s);
+                self.settings.speed = s;
+                self.save_settings();
+                self.player.send(Cmd::Speed(s));
+                self.toast(if s == 1.0 { tr("Velocità normale").to_string() } else { tf!("Velocità {}: vale finché non la cambi", crate::speed::label(s)) });
                 self.render();
             }
             MenuAction::Sleep(m) => {
@@ -396,6 +425,7 @@ impl App {
             ("button", 0) | ("play", _) => self.play_tracks(&p.list, 0, &p.source, false, p.filtered),
             ("button", 1) | ("shuffle", _) => self.play_tracks(&p.list, 0, &p.source, true, p.filtered),
             ("button", 2) => self.play_smart(&p.list.clone(), &p.source.clone(), p.filtered),
+            ("button", 3) => self.export_offline(&p.list.clone()),
             _ => {}
         }
     }
@@ -898,6 +928,33 @@ impl App {
         let tracks: Vec<Track> = ix.entries.iter().map(crate::personal::to_track).collect();
         self.lib.remember_many(&tracks);
         self.render();
+    }
+
+    /// Esporta i brani offline mostrati (col filtro per tag, se c'è) in una cartella scelta.
+    fn export_offline(&mut self, list: &[Track]) {
+        let items: Vec<(String, String, std::path::PathBuf)> =
+            list.iter().filter_map(|t| crate::store::offline_file(&t.id).map(|p| (t.artists.clone(), t.title.clone(), p))).collect();
+        if items.is_empty() {
+            self.toast(tr("Nessun brano scaricato da esportare"));
+            return;
+        }
+        let owner = crate::win::foreground();
+        std::thread::spawn(move || {
+            let Some(dir) = crate::win::pick_folder_with(owner, tr("Dove esportare i brani scaricati?"), true) else { return };
+            let n = items.len();
+            let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.toast(tf!("Esporto {} brani…", n))));
+            let r = crate::export::export(&items, &dir);
+            crate::diag::log(format!("Esportazione in {}: {} copiati, {} già presenti, {} non riusciti", dir.display(), r.copied, r.already, r.failed));
+            if r.copied + r.already > 0 {
+                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+            }
+            let msg = match (r.copied, r.already, r.failed) {
+                (c, 0, 0) => tf!("Esportati {} brani: li trovi nella cartella che si è aperta", c),
+                (c, a, 0) => tf!("Esportati {} brani ({} c'erano già)", c, a),
+                (c, _, f) => tf!("Esportati {} brani, {} non riusciti (spazio o permessi della cartella?)", c, f),
+            };
+            let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.toast(msg)));
+        });
     }
 
     pub fn offline_tracks(&self) -> Vec<Track> {
