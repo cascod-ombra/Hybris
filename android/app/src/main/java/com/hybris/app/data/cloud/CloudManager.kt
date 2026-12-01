@@ -27,6 +27,8 @@ data class CloudUi(
     val configured: Boolean,
     /** Pro della versione personale: niente codice di licenza. */
     val owner: Boolean = false,
+    /** Pro gratis per tutti (per ora): niente codice da inserire. */
+    val free: Boolean = false,
     val buyUrl: String,
     val lic: Lic,
     val linked: Boolean,
@@ -102,8 +104,9 @@ class CloudManager(
     private fun today(): LocalDate = Instant.ofEpochMilli(now()).atZone(zone).toLocalDate()
 
     private fun snapshotUi(busy: String? = null, codeError: String? = null) = CloudUi(
-        configured = ids.oneDriveReady && (ids.licenseReady || store.owner),
+        configured = ids.oneDriveReady && (ids.licenseReady || store.owner || store.free),
         owner = store.owner,
+        free = store.free && !store.owner,
         buyUrl = ids.buyUrl,
         lic = store.lic(now()),
         linked = store.linked,

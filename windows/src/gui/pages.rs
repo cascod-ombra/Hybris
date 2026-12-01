@@ -1744,7 +1744,7 @@ impl App {
             SettingsPage::Appearance => {
                 out.back_title = tr("Aspetto").into();
                 out.section(tr("Colore dell'app"));
-                out.text("", tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente)."));
+                out.text("", tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Cremisi se non suona niente)."));
                 let unlocked = self.cloud.unlocked();
                 let cur = theme::index_of(self.theme_key());
                 out.push(

@@ -156,7 +156,7 @@ class CloudBackupTest {
     }
 
     @Test fun licenceStatesFollowTheLastSuccessfulCheck() {
-        val store = CloudStore(File(tmp(), "state.json"), FakeCipher)
+        val store = CloudStore(File(tmp(), "state.json"), FakeCipher, free = false)
         val day = 24L * 3600 * 1000
         store.update { it.copy(licenseEnc = store.seal("KEY"), instanceId = "inst-1", validatedAt = 0) }
         assertEquals(Lic.ACTIVE, store.lic(45 * day))
@@ -171,25 +171,32 @@ class CloudBackupTest {
 
     @Test fun personalVersionStaysProAfterUpdatesButNotOnOtherPhones() {
         val dir = tmp()
-        val store = CloudStore(File(dir, "state.json"), FakeCipher)
+        val store = CloudStore(File(dir, "state.json"), FakeCipher, free = false)
         assertEquals(Lic.NONE, store.lic(0))
         store.markOwner()
         val enc = store.state.ownerEnc
         store.markOwner()
         assertEquals("segnato una volta sola", enc, store.state.ownerEnc)
         // L'APK pubblico installato sopra rilegge lo stesso file: resta Pro, senza scadenza.
-        val updated = CloudStore(File(dir, "state.json"), FakeCipher)
+        val updated = CloudStore(File(dir, "state.json"), FakeCipher, free = false)
         assertTrue(updated.owner)
         assertEquals(Lic.ACTIVE, updated.lic(5000L * 24 * 3600 * 1000))
         assertFalse("niente controlli della licenza da fare", updated.validationDue(5000L * 24 * 3600 * 1000))
         // Il segno copiato in un altro telefono (altro deviceId) non vale.
-        val other = CloudStore(File(tmp(), "state.json"), FakeCipher)
+        val other = CloudStore(File(tmp(), "state.json"), FakeCipher, free = false)
         other.update { it.copy(ownerEnc = enc) }
         assertFalse(other.owner)
         assertEquals(Lic.NONE, other.lic(0))
         // Scritto a mano in chiaro non vale.
         other.update { it.copy(ownerEnc = "hybris-owner-pro:${other.state.deviceId}") }
         assertFalse(other.owner)
+    }
+
+    @Test fun freeProUnlocksWithoutACode() {
+        val store = CloudStore(File(tmp(), "state.json"), FakeCipher, free = true)
+        assertEquals(Lic.NONE, store.codeLic(0))
+        assertEquals(Lic.ACTIVE, store.lic(5000L * 24 * 3600 * 1000))
+        assertFalse("niente controlli della licenza da fare", store.validationDue(5000L * 24 * 3600 * 1000))
     }
 
     @Test fun expiredLicenceBlocksOneDriveUntilARecheckSucceeds() = runTest(StandardTestDispatcher()) {
@@ -297,7 +304,7 @@ class CloudBackupTest {
         applied: MutableList<Pair<String?, String?>> = mutableListOf(),
         licensed: MutableList<Boolean> = mutableListOf()
     ): Pair<CloudManager, CloudStore> {
-        val store = CloudStore(File(dir, "state.json"), FakeCipher)
+        val store = CloudStore(File(dir, "state.json"), FakeCipher, free = false)
         val m = CloudManager(
             scope = this.backgroundScope, ids = ids, store = store, http = http,
             snapshot = { local() }, decode = BackupRepository::decodeBytes,
@@ -808,12 +815,12 @@ class CloudBackupTest {
         assertEquals(listOf(false, true, false), licensed)
         // Licenza già salvata: sbloccati subito all'avvio.
         val dir = tmp()
-        val s0 = CloudStore(File(dir, "state.json"), FakeCipher)
+        val s0 = CloudStore(File(dir, "state.json"), FakeCipher, free = false)
         s0.update { it.copy(licenseEnc = s0.seal("KEY"), instanceId = "inst-1", validatedAt = 1) }
         fun startAfter(days: Long): List<Boolean> {
             val seen = mutableListOf<Boolean>()
             CloudManager(
-                scope = backgroundScope, ids = ids, store = CloudStore(File(dir, "state.json"), FakeCipher), http = Mock(),
+                scope = backgroundScope, ids = ids, store = CloudStore(File(dir, "state.json"), FakeCipher, free = false), http = Mock(),
                 snapshot = { library() }, decode = BackupRepository::decodeBytes, importSnapshot = { BackupImport.plan(library(), it) },
                 changes = MutableSharedFlow(), deviceName = "x", log = {}, now = { 1L + days * 24 * 3600 * 1000 }, onLicensed = { seen += it }
             )

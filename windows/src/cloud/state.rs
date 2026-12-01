@@ -56,6 +56,10 @@ pub struct CloudState {
 
 /// Versione personale (quella mandata su Telegram): compilata con HYBRIS_OWNER_PRO=1, mai
 /// l'EXE pubblico. Segna il PC Pro una volta per sempre, anche dopo gli aggiornamenti dall'app.
+/// Per ora tutte le funzioni Pro sono sbloccate per tutti, senza codice (come ProOffer.FREE
+/// su Android). Più avanti Pro costerà 4 € una volta sola.
+pub const PRO_FREE: bool = true;
+
 pub fn owner_build() -> bool {
     option_env!("HYBRIS_OWNER_PRO") == Some("1")
 }
@@ -173,9 +177,16 @@ impl CloudState {
     }
 
     pub fn lic(&self, now: i64) -> Lic {
-        if self.owner() {
+        if self.owner() || PRO_FREE {
             Lic::Active
-        } else if self.instance_id.is_empty() || self.license_key().is_none() {
+        } else {
+            self.code_lic(now)
+        }
+    }
+
+    /// Stato del solo codice di licenza, senza versione personale né Pro gratis.
+    pub fn code_lic(&self, now: i64) -> Lic {
+        if self.instance_id.is_empty() || self.license_key().is_none() {
             Lic::None
         } else if now - self.validated_at > EXPIRE_MS {
             Lic::Expired

@@ -23,7 +23,8 @@ import com.hybris.app.i18n.tr
  */
 enum class HybrisThemeChoice(val key: String, private val labelIt: String, val base: Color, val onBase: Color, val premium: Boolean = false) {
     /** Segue la copertina del brano in riproduzione (grigio chiaro se è grigia); senza brano è Verde. */
-    ADATTIVO("adattivo", "Adattivo", Color(0xFF1DB954), Color.Black),
+    // Senza brano (anche al primo avvio) Adattivo è Cremisi, dalla 1.31; prima era Verde.
+    ADATTIVO("adattivo", "Adattivo", Color(0xFFEE2A4A), Color.Black),
     VERDE("verde", "Verde", Color(0xFF1DB954), Color.Black),
     /** Tolto dalla 1.21 come colore e nella 1.26 anche come icona: resta per le preferenze vecchie. */
     ORO("oro", "Oro", Color(0xFFD8B25A), Color.Black),
@@ -95,7 +96,8 @@ val BaseDark = Color(0xFF000000)
  * Colori del tema. Verde e Oro hanno le palette storiche, gli altri derivano da un solo colore.
  */
 fun paletteOf(choice: HybrisThemeChoice, coverAccent: Color? = null): HybrisPalette = when (choice) {
-    HybrisThemeChoice.ADATTIVO -> coverAccent?.let { derivedPalette(it, AdaptiveAccent.onAccent(it)) } ?: VerdePalette
+    HybrisThemeChoice.ADATTIVO -> coverAccent?.let { derivedPalette(it, AdaptiveAccent.onAccent(it)) }
+        ?: derivedPalette(HybrisThemeChoice.ADATTIVO.base, HybrisThemeChoice.ADATTIVO.onBase)
     HybrisThemeChoice.VERDE -> VerdePalette
     HybrisThemeChoice.ORO -> OroPalette
     else -> derivedPalette(choice.base, choice.onBase)

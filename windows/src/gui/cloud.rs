@@ -129,9 +129,10 @@ fn today() -> timeutil::Date {
 }
 
 /// Stato di Hybris Pro in poche parole (titolo, dettaglio).
-pub(crate) fn pro_status(owner: bool, lic: Lic) -> (&'static str, &'static str) {
+pub(crate) fn pro_status(owner: bool, free: bool, lic: Lic) -> (&'static str, &'static str) {
     match lic {
         _ if owner => (tr("Attivo"), tr("Versione personale: tutto sbloccato su questo PC, anche dopo gli aggiornamenti dall'app.")),
+        _ if free => (tr("Gratis per ora"), tr("Per ora tutte le funzioni Pro sono gratis per tutti: backup OneDrive, AutoEQ, preset dell'equalizzatore e colori riservati.")),
         Lic::Active => (tr("Attivo"), tr("Grazie per sostenere Hybris: backup OneDrive, AutoEQ, preset dell'equalizzatore e colori riservati sono sbloccati.")),
         Lic::Stale => (tr("Da ricontrollare"), tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")),
         Lic::Expired => (tr("Sospeso"), tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")),
@@ -177,12 +178,13 @@ mod pro_tests {
 
     #[test]
     fn pro_status_covers_every_state() {
-        assert_eq!(pro_status(true, Lic::None).0, "Attivo");
-        assert_eq!(pro_status(true, Lic::Expired).0, "Attivo");
-        assert_eq!(pro_status(false, Lic::Active).0, "Attivo");
-        assert_eq!(pro_status(false, Lic::Stale).0, "Da ricontrollare");
-        assert_eq!(pro_status(false, Lic::Expired).0, "Sospeso");
-        assert_eq!(pro_status(false, Lic::None).0, "Non attivo");
+        assert_eq!(pro_status(true, false, Lic::None).0, "Attivo");
+        assert_eq!(pro_status(true, true, Lic::Expired).0, "Attivo");
+        assert_eq!(pro_status(false, false, Lic::Active).0, "Attivo");
+        assert_eq!(pro_status(false, true, Lic::Active).0, "Gratis per ora");
+        assert_eq!(pro_status(false, false, Lic::Stale).0, "Da ricontrollare");
+        assert_eq!(pro_status(false, false, Lic::Expired).0, "Sospeso");
+        assert_eq!(pro_status(false, false, Lic::None).0, "Non attivo");
     }
 }
 
@@ -238,10 +240,11 @@ impl App {
     pub(super) fn pro_page(&self, out: &mut Built) {
         let c = &self.cloud;
         let owner = c.st.owner();
+        let free = cloud::state::PRO_FREE && !owner;
         let lic = c.st.lic(Self::cloud_now());
         let active = owner || lic.usable();
         out.back_title = "Hybris Pro".into();
-        let (state, detail) = pro_status(owner, lic);
+        let (state, detail) = pro_status(owner, free, lic);
         out.push(B { kind: K::Info, title: tf!("Hybris Pro: {state}"; state = state), subtitle: detail.into(), ..Default::default() }, Act::None);
         out.section(tr("Cosa sblocca"));
         out.push(B { kind: K::Info, title: tr("Backup automatico su OneDrive").into(), subtitle: tr("Playlist con l'ordine dei brani, preferiti, cronologia e impostazioni principali si salvano da sole dopo ogni modifica, più una copia al giorno tenuta per 30 giorni. Sul tuo OneDrive, senza server di Hybris in mezzo.").into(), ..Default::default() }, Act::None);
@@ -251,12 +254,14 @@ impl App {
         out.section(tr("Cosa resta gratis"));
         out.push(B { kind: K::Text, subtitle: tr("Tutto il resto, per sempre e senza pubblicità: ascolto, download e brani offline con l'esportazione, podcast, playlist, equalizzatore a 10 bande regolato a mano, velocità di riproduzione, Chromecast, Connect con il telefono, statistiche e Wrapped, e il backup manuale in un file (Impostazioni › Backup › Backup manuale).").into(), ..Default::default() }, Act::None);
         out.section(tr("Quanto costa"));
-        out.push(B { kind: K::Text, subtitle: tr("9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.").into(), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Text, subtitle: if free { tr("Per ora niente: tutte le funzioni Pro sono gratis per tutti, senza codice. Più avanti Pro costerà 4 € una volta sola, senza abbonamento.") } else { tr("4 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi PC, disattivalo sul vecchio e attivalo sul nuovo.") }.into(), ..Default::default() }, Act::None);
+        if !free {
         out.section(tr("Come si attiva"));
         let first = if buy_url().is_some() { tr("Acquista il codice con il pulsante Acquista qui sotto.") } else { tr("Procurati un codice di licenza.") };
         let steps = [first, tr("Apri Backup › Backup OneDrive, premi Inserisci il codice e incollalo."), tr("Premi Collega OneDrive e accedi con il tuo account Microsoft personale: da lì il backup va da solo.")];
         out.push(B { kind: K::Text, subtitle: numbered(&steps), ..Default::default() }, Act::None);
         out.push(B { kind: K::Text, subtitle: tr("La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online.").into(), ..Default::default() }, Act::None);
+        }
         let mut cards = vec![button(if active { tr("Apri Backup OneDrive") } else { tr("Ho già un codice") }, Ic::BackupOutline, 1)];
         if !active && buy_url().is_some() {
             cards.push(button(tr("Acquista"), Ic::Favorite, 1));
@@ -286,10 +291,12 @@ impl App {
         out.section(tr("Le tue playlist al sicuro"));
         out.push(B { kind: K::Text, subtitle: tr(WHAT).into(), ..Default::default() }, Act::None);
         let owner = c.st.owner();
-        let (state, detail) = pro_status(owner, c.st.lic(now));
+        // Versione personale o Pro gratis per tutti: niente codice da attivare o disattivare.
+        let no_code = owner || cloud::state::PRO_FREE;
+        let (state, detail) = pro_status(owner, cloud::state::PRO_FREE && !owner, c.st.lic(now));
         out.push(B { kind: K::Info, title: tf!("Hybris Pro: {state}"; state = state), subtitle: detail.into(), ..Default::default() }, Act::None);
         out.push(B { kind: K::Buttons, cards: vec![button(tr("Cosa dà Hybris Pro"), Ic::Smart, 1)], ..Default::default() }, Act::Key("pro-go"));
-        if !(c.ids.license_ready() || owner) || !c.ids.onedrive_ready() {
+        if !(c.ids.license_ready() || no_code) || !c.ids.onedrive_ready() {
             out.push(
                 B { kind: K::Info, title: tr("Non disponibile").into(), subtitle: tr("Questa versione di Hybris è stata compilata senza la configurazione del backup OneDrive. Il backup manuale (Impostazioni › Backup › Backup manuale) funziona sempre.").into(), ..Default::default() },
                 Act::None,
@@ -297,18 +304,18 @@ impl App {
             return;
         }
         out.section(tr("Come funziona"));
-        out.push(B { kind: K::Text, subtitle: cloud_how(owner), ..Default::default() }, Act::None);
+        out.push(B { kind: K::Text, subtitle: cloud_how(no_code), ..Default::default() }, Act::None);
         if let Some(b) = c.busy {
             out.push(B { kind: K::Info, title: tr("In corso").into(), subtitle: b.into(), ..Default::default() }, Act::None);
         }
         // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
-        if !owner {
+        if !no_code {
             out.section(tr("Licenza"));
         }
         match c.st.lic(now) {
-            _ if owner => {}
+            _ if no_code => {}
             Lic::None => {
-                out.push(B { kind: K::Info, title: tr("Non attiva").into(), subtitle: tr("Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.").into(), ..Default::default() }, Act::None);
+                out.push(B { kind: K::Info, title: tr("Non attiva").into(), subtitle: tr("Il backup OneDrive fa parte di Hybris Pro: 4 € una volta sola, un codice vale per due dispositivi, un telefono e un PC.").into(), ..Default::default() }, Act::None);
                 let mut cards = vec![button(tr("Inserisci il codice"), Ic::Check, 1)];
                 if buy_url().is_some() {
                     cards.push(button(tr("Acquista"), Ic::Favorite, 1));

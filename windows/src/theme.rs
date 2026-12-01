@@ -39,9 +39,10 @@ pub struct Palette {
 }
 
 /// (chiave salvata, nome mostrato, colore base, testo sopra il colore pieno).
-/// Adattivo segue la copertina in riproduzione (Verde se non suona niente), come Android 1.21+.
+/// Adattivo segue la copertina in riproduzione (Cremisi se non suona niente, dalla 0.11; prima
+/// Verde), come Android.
 pub const THEMES: [(&str, &str, Rgb, Rgb); 10] = [
-    ("adattivo", "Adattivo", Rgb::hex(0x1DB954), BLACK),
+    ("adattivo", "Adattivo", Rgb::hex(0xEE2A4A), BLACK),
     ("verde", "Verde", Rgb::hex(0x1DB954), BLACK),
     ("oro", "Oro", Rgb::hex(0xD8B25A), BLACK),
     ("emerald", "Smeraldo", Rgb::hex(0x10B981), BLACK),
@@ -87,11 +88,11 @@ pub fn is_adaptive(key: &str) -> bool {
     key == "adattivo"
 }
 
-/// Palette del tema `key`; per Adattivo con l'accento della copertina (Verde senza).
+/// Palette del tema `key`; per Adattivo con l'accento della copertina (Cremisi senza).
 pub fn palette_with(key: &str, cover_accent: Option<Rgb>) -> Palette {
     match (is_adaptive(key), cover_accent) {
         (true, Some(a)) => derived(a, on_accent(a)),
-        (true, None) => palette("verde"),
+        (true, None) => palette("cremisi"),
         _ => palette(key),
     }
 }
@@ -256,7 +257,7 @@ mod tests {
         assert_eq!(palette("indigo").cta_ink, WHITE);
         assert_eq!(palette("oro").card_surface, Rgb(0x1A, 0x16, 0x11));
         assert_eq!(palette("nessuno"), palette("emerald"));
-        assert_eq!(palette_with("adattivo", None), palette("verde"));
+        assert_eq!(palette_with("adattivo", None), palette("cremisi"));
         assert_eq!(palette_with("indigo", Some(Rgb(255, 0, 0))), palette("indigo"));
         assert!(!app_choices().iter().any(|&i| THEMES[i].0 == "oro"));
         assert_eq!(THEMES[app_choices()[0]].0, "adattivo");

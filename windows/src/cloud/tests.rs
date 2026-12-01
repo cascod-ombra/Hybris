@@ -470,7 +470,7 @@ fn state_is_encrypted_and_survives_reload() {
     let mut s = CloudState::load(&dir);
     assert_eq!(s.device_id.len(), 32);
     assert!(s.auto);
-    assert_eq!(s.lic(now_ms()), Lic::None);
+    assert_eq!(s.code_lic(now_ms()), Lic::None);
     assert!(s.set_license("SECRET-KEY-1", "inst-1", now_ms()));
     assert!(s.set_refresh("REFRESH-TOKEN-1"));
     s.save(&dir);
@@ -480,16 +480,16 @@ fn state_is_encrypted_and_survives_reload() {
     assert_eq!(t.device_id, s.device_id);
     assert_eq!(t.license_key().as_deref(), Some("SECRET-KEY-1"));
     assert_eq!(t.refresh_token().as_deref(), Some("REFRESH-TOKEN-1"));
-    assert_eq!(t.lic(now_ms()), Lic::Active);
-    assert_eq!(t.lic(now_ms() + state::GRACE_MS + 1000), Lic::Stale);
+    assert_eq!(t.code_lic(now_ms()), Lic::Active);
+    assert_eq!(t.code_lic(now_ms() + state::GRACE_MS + 1000), Lic::Stale);
     // Limiti esatti, contati dall'ultimo controllo riuscito: attiva fino a 45 giorni, da
     // ricontrollare fino a 90, poi scaduta; il codice resta e il controllo continua.
     let v = t.validated_at;
-    assert_eq!(t.lic(v + state::GRACE_MS), Lic::Active);
-    assert_eq!(t.lic(v + state::GRACE_MS + 1), Lic::Stale);
-    assert_eq!(t.lic(v + state::EXPIRE_MS), Lic::Stale);
-    assert_eq!(t.lic(v + state::EXPIRE_MS + 1), Lic::Expired);
-    assert_eq!(t.lic(v + 5000 * 86_400_000), Lic::Expired);
+    assert_eq!(t.code_lic(v + state::GRACE_MS), Lic::Active);
+    assert_eq!(t.code_lic(v + state::GRACE_MS + 1), Lic::Stale);
+    assert_eq!(t.code_lic(v + state::EXPIRE_MS), Lic::Stale);
+    assert_eq!(t.code_lic(v + state::EXPIRE_MS + 1), Lic::Expired);
+    assert_eq!(t.code_lic(v + 5000 * 86_400_000), Lic::Expired);
     assert!(Lic::Active.usable() && Lic::Stale.usable());
     assert!(!Lic::Expired.usable() && !Lic::None.usable());
     assert_eq!(t.license_key().as_deref(), Some("SECRET-KEY-1"), "scaduta ma il codice resta");
@@ -503,7 +503,7 @@ fn personal_version_stays_pro_after_updates_but_not_on_other_pcs() {
     let dir = std::env::temp_dir().join(format!("hybris-cloud-test-{}", crate::connect::crypto::hex(&crate::connect::crypto::random::<6>())));
     std::fs::create_dir_all(&dir).unwrap();
     let mut s = CloudState::load(&dir);
-    assert_eq!(s.lic(0), Lic::None);
+    assert_eq!(s.code_lic(0), Lic::None);
     assert!(s.mark_owner());
     assert!(!s.mark_owner(), "segnato una volta sola");
     s.save(&dir);
@@ -517,7 +517,7 @@ fn personal_version_stays_pro_after_updates_but_not_on_other_pcs() {
     assert!(!other.owner());
     other.owner_enc = crate::connect::crypto::hex(format!("hybris-owner-pro:{}", other.device_id).as_bytes());
     assert!(!other.owner());
-    assert_eq!(other.lic(0), Lic::None);
+    assert_eq!(other.code_lic(0), Lic::None);
     // Senza segno il file resta come prima (il campo non si scrive).
     let plain = CloudState { device_id: "1".repeat(32), ..Default::default() };
     assert!(!serde_json::to_string(&plain).unwrap().contains("ownerEnc"));
@@ -530,12 +530,13 @@ fn unreadable_state_starts_clean() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(CloudState::path(&dir), "{ rotto").unwrap();
     let s = CloudState::load(&dir);
-    assert_eq!(s.lic(now_ms()), Lic::None);
+    assert_eq!(s.code_lic(now_ms()), Lic::None);
+    assert_eq!(s.lic(now_ms()), if state::PRO_FREE { Lic::Active } else { Lic::None }, "Pro gratis per ora: sbloccato senza codice");
     assert!(!s.linked());
     let mut s = s;
     s.license_enc = "00ff".into();
     s.instance_id = "x".into();
-    assert_eq!(s.lic(now_ms()), Lic::None, "chiave non decifrabile = nessuna licenza");
+    assert_eq!(s.code_lic(now_ms()), Lic::None, "chiave non decifrabile = nessuna licenza");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

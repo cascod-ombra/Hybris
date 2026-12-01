@@ -1,6 +1,6 @@
 //! Colore della copertina in riproduzione, come MainScreen di Android 1.23+: la copertina deve
 //! restare la stessa per 0,7 s, poi fondo del mini player e (tema Adattivo) accento di tutta l'app
-//! scivolano insieme verso il nuovo colore in 1,2 s. Senza brano si torna al Verde dopo 1,5 s
+//! scivolano insieme verso il nuovo colore in 1,2 s. Senza brano si torna al Cremisi dopo 1,5 s
 //! (12 s all'avvio se c'è un colore salvato, il tempo che il brano ripristinato si ricarichi).
 
 use super::{apply_palette, with_app, App};
@@ -14,7 +14,8 @@ const TO_GREEN_MS: u64 = 1500;
 const TO_GREEN_AT_START_MS: u64 = 12_000;
 const FRAME: Duration = Duration::from_millis(16);
 
-pub fn green() -> Rgb {
+/// Accento di Adattivo senza copertina (Cremisi dalla 0.11).
+pub fn idle() -> Rgb {
     theme::THEMES[0].2
 }
 
@@ -26,7 +27,7 @@ pub struct Target {
 }
 
 pub struct AccentAnim {
-    /// Accento mostrato ora (Verde senza copertina).
+    /// Accento mostrato ora (Cremisi senza copertina).
     pub shown: Rgb,
     from: Rgb,
     to: Rgb,
@@ -42,7 +43,7 @@ impl AccentAnim {
     /// `last`: ultimo accento salvato (0 = nessuno).
     pub fn new(last: u32) -> AccentAnim {
         let saved = (last != 0).then(|| Rgb((last >> 16) as u8, (last >> 8) as u8, last as u8));
-        let shown = saved.unwrap_or_else(green);
+        let shown = saved.unwrap_or_else(idle);
         AccentAnim { shown, from: shown, to: shown, started: None, pending: None, asked: None, saved: saved.is_some(), cover_seen: false, timer: slint::Timer::default() }
     }
 
@@ -72,7 +73,7 @@ impl AccentAnim {
             if now >= at {
                 self.pending = None;
                 out.fired = Some(t);
-                let to = t.accent.unwrap_or_else(green);
+                let to = t.accent.unwrap_or_else(idle);
                 if to != self.shown {
                     self.from = self.shown;
                     self.to = to;
@@ -97,7 +98,7 @@ impl AccentAnim {
     /// Salta subito al colore richiesto (scelta del tema, niente animazione).
     pub fn jump(&mut self) {
         if let Some(t) = self.asked {
-            self.shown = t.accent.unwrap_or_else(green);
+            self.shown = t.accent.unwrap_or_else(idle);
         }
         self.started = None;
     }
@@ -211,21 +212,21 @@ mod tests {
         // Stessa richiesta: niente di nuovo.
         assert!(!a.ask(Target { accent: Some(red), tint: None }, t0));
         let s = a.step(t0 + Duration::from_millis(600));
-        assert!(s.fired.is_none() && a.shown == green() && s.busy);
+        assert!(s.fired.is_none() && a.shown == idle() && s.busy);
         let s = a.step(t0 + Duration::from_millis(SETTLE_MS));
         assert!(s.fired.is_some() && s.busy);
         a.step(t0 + Duration::from_millis(SETTLE_MS + 600));
-        assert!(a.shown != green() && a.shown != red);
+        assert!(a.shown != idle() && a.shown != red);
         let s = a.step(t0 + Duration::from_millis(SETTLE_MS + TINT_MS));
         assert!(s.finished && !s.busy && a.shown == red);
-        // Senza brano: Verde dopo 1,5 s, non prima.
+        // Senza brano: Cremisi dopo 1,5 s, non prima.
         let t1 = t0 + Duration::from_secs(10);
         a.ask(Target { accent: None, tint: None }, t1);
         a.step(t1 + Duration::from_millis(1400));
         assert_eq!(a.shown, red);
         a.step(t1 + Duration::from_millis(1500));
         a.step(t1 + Duration::from_millis(1500 + TINT_MS));
-        assert_eq!(a.shown, green());
+        assert_eq!(a.shown, idle());
     }
 
     #[test]

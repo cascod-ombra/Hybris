@@ -73,6 +73,30 @@ class AudioFxTest {
     }
 
     @Test
+    fun neighbouringBandsDoNotAddUp() {
+        // Tutte a +6: fino alla 1.30 la curva arrivava a +8,8 dB e il preamp toglieva solo 6.
+        for (gains in listOf(List(10) { 6f }, List(10) { 12f }, listOf(3f, 2f, 1f, 1f, 2f, 2f, 3f, 3f, 2f, 1f))) {
+            for (rate in listOf(44_100, 48_000)) {
+                val filt = AudioFx.filterGains(gains, rate)
+                AudioFx.BANDS.forEachIndexed { i, f ->
+                    val got = AudioFx.responseDb(filt, f.toDouble(), rate)
+                    assertTrue("$rate Hz, $f Hz: $got invece di ${gains[i]}", abs(got - gains[i]) < 0.15)
+                }
+                val pre = AudioFx.eqPreampDb(filt, rate)
+                assertTrue("preamp $pre per un massimo di ${gains.max()}", abs(pre + gains.max()) < 0.3)
+            }
+        }
+        val c = AudioFx.Chain(48_000, 2)
+        c.configure(AudioFx.Settings(normalize = false, eqOn = true, gains = List(10) { 6f }), null)
+        val buf = sine(1000f, 48_000, 2f, 0.1f)
+        c.process(buf)
+        val got = db(rmsTail(buf) / (0.1 / sqrt(2.0)))
+        assertTrue("tutte a +6, a 1 kHz: $got dB", abs(got) < 0.3)
+        assertEquals(List(10) { 0f }, AudioFx.filterGains(List(10) { 0f }, 48_000))
+        assertEquals(0f, AudioFx.eqPreampDb(List(10) { 0f }, 48_000), 0f)
+    }
+
+    @Test
     fun limiterNeverLetsASampleOverTheThreshold() {
         val c = AudioFx.Chain(48_000, 2)
         c.configure(AudioFx.Settings(normalize = true), -10f)

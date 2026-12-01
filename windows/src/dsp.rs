@@ -65,10 +65,72 @@ pub fn norm_gain_db(loudness_db: Option<f32>) -> f32 {
     }
 }
 
-/// Preamplificazione dell'equalizzatore: abbassa di quanto alza la banda più alta, così le bande
-/// alzate non saturano (il limitatore resta per i picchi).
-pub fn eq_preamp_db(gains: &[f32; 10]) -> f32 {
-    -gains.iter().copied().fold(0.0f32, f32::max)
+/// Coefficienti di una campana RBJ (b0, b1, b2, a1, a2), già divisi per a0.
+fn peak_coefs(f: f32, gain_db: f32, rate: u32) -> [f64; 5] {
+    let a = 10f64.powf(gain_db as f64 / 40.0);
+    let w0 = 2.0 * std::f64::consts::PI * f as f64 / rate as f64;
+    let alpha = w0.sin() / (2.0 * Q);
+    let c = w0.cos();
+    let a0 = 1.0 + alpha / a;
+    [(1.0 + alpha * a) / a0, -2.0 * c / a0, (1.0 - alpha * a) / a0, -2.0 * c / a0, (1.0 - alpha / a) / a0]
+}
+
+/// Bande usate a questa frequenza di campionamento (sotto 0,45 × rate).
+fn band_live(i: usize, rate: u32) -> bool {
+    (BANDS[i] as f64) < 0.45 * rate as f64
+}
+
+/// Risposta (dB) alla frequenza `f` delle campane con guadagni `filt`.
+fn response_db(filt: &[f32; 10], f: f64, rate: u32) -> f64 {
+    let w = 2.0 * std::f64::consts::PI * f / rate as f64;
+    let (c1, s1, c2, s2) = (w.cos(), -w.sin(), (2.0 * w).cos(), -(2.0 * w).sin());
+    let mut db = 0.0;
+    for i in 0..BANDS.len() {
+        if filt[i].abs() < 0.05 || !band_live(i, rate) {
+            continue;
+        }
+        let [b0, b1, b2, a1, a2] = peak_coefs(BANDS[i], filt[i], rate);
+        let (nr, ni) = (b0 + b1 * c1 + b2 * c2, b1 * s1 + b2 * s2);
+        let (dr, di) = (1.0 + a1 * c1 + a2 * c2, a1 * s1 + a2 * s2);
+        db += 10.0 * ((nr * nr + ni * ni) / (dr * dr + di * di)).log10();
+    }
+    db
+}
+
+/// Guadagni delle campane per ottenere davvero i guadagni dei cursori al centro di ogni banda.
+/// Le campane vicine si sommano (fino alla 0.10 tutte a +6 davano +8,8 dB): qui si corregge in
+/// qualche passo, così cursori, preset e AutoEQ suonano come dicono. Uguale su Android.
+pub fn filter_gains(gains: &[f32; 10], rate: u32) -> [f32; 10] {
+    let mut filt = *gains;
+    if gains.iter().all(|g| g.abs() < 0.05) {
+        return [0.0; 10];
+    }
+    for _ in 0..12 {
+        let mut next = filt;
+        for i in 0..BANDS.len() {
+            if !band_live(i, rate) {
+                continue;
+            }
+            let err = gains[i] as f64 - response_db(&filt, BANDS[i] as f64, rate);
+            next[i] = (filt[i] as f64 + 0.9 * err).clamp(-24.0, 24.0) as f32;
+        }
+        filt = next;
+    }
+    filt
+}
+
+/// Preamplificazione dell'equalizzatore: abbassa di quanto alza davvero il punto più alto della
+/// curva (campane sommate comprese), così le bande alzate non saturano; il limitatore resta per i
+/// picchi. Dalla 0.11 si misura la curva: prima contava solo il cursore più alto.
+pub fn eq_preamp_db(filt: &[f32; 10], rate: u32) -> f32 {
+    let top = (rate as f64 * 0.45).min(20_000.0);
+    let mut f = 20.0;
+    let mut max = 0.0f64;
+    while f <= top {
+        max = max.max(response_db(filt, f, rate));
+        f *= 2f64.powf(1.0 / 12.0);
+    }
+    -(max as f32)
 }
 
 fn db_to_lin(db: f32) -> f64 {
@@ -89,19 +151,8 @@ struct Peak {
 
 impl Peak {
     fn new(f: f32, gain_db: f32, rate: u32, channels: usize) -> Peak {
-        let a = 10f64.powf(gain_db as f64 / 40.0);
-        let w0 = 2.0 * std::f64::consts::PI * f as f64 / rate as f64;
-        let alpha = w0.sin() / (2.0 * Q);
-        let c = w0.cos();
-        let a0 = 1.0 + alpha / a;
-        Peak {
-            b0: (1.0 + alpha * a) / a0,
-            b1: -2.0 * c / a0,
-            b2: (1.0 - alpha * a) / a0,
-            a1: -2.0 * c / a0,
-            a2: (1.0 - alpha / a) / a0,
-            z: vec![(0.0, 0.0); channels],
-        }
+        let [b0, b1, b2, a1, a2] = peak_coefs(f, gain_db, rate);
+        Peak { b0, b1, b2, a1, a2, z: vec![(0.0, 0.0); channels] }
     }
 
     /// Nuovi coefficienti tenendo lo stato (niente salto quando cambi preset mentre suona).
@@ -160,13 +211,14 @@ impl Chain {
             db += norm_gain_db(loudness_db);
         }
         self.eq_on = fx.eq_on && fx.gains.iter().any(|g| g.abs() >= 0.05);
+        let filt = if self.eq_on { filter_gains(&fx.gains, self.rate) } else { [0.0; 10] };
         if self.eq_on {
-            db += eq_preamp_db(&fx.gains);
+            db += eq_preamp_db(&filt, self.rate);
         }
         self.target = db_to_lin(db);
         for (i, slot) in self.bands.iter_mut().enumerate() {
-            let (f, g) = (BANDS[i], fx.gains[i]);
-            if !self.eq_on || g.abs() < 0.05 || f as f64 >= 0.45 * self.rate as f64 {
+            let (f, g) = (BANDS[i], filt[i]);
+            if !self.eq_on || g.abs() < 0.05 || !band_live(i, self.rate) {
                 *slot = None;
                 continue;
             }
@@ -511,6 +563,32 @@ mod tests {
                 assert!(got.abs() < 0.3, "{rate} Hz, banda {f} Hz: {got:.2} dB");
             }
         }
+    }
+
+    #[test]
+    fn neighbouring_bands_do_not_add_up() {
+        // Tutte a +6: fino alla 0.10 la curva arrivava a +8,8 dB e il preamp toglieva solo 6.
+        // Ora a ogni centro si sente lo stesso livello di partenza (+6 di curva, -6 di preamp).
+        for gains in [[6.0f32; 10], [12.0; 10], [3.0, 2.0, 1.0, 1.0, 2.0, 2.0, 3.0, 3.0, 2.0, 1.0]] {
+            for rate in [44_100u32, 48_000] {
+                let filt = filter_gains(&gains, rate);
+                for (i, f) in BANDS.iter().enumerate() {
+                    let got = response_db(&filt, *f as f64, rate);
+                    assert!((got - gains[i] as f64).abs() < 0.15, "{rate} Hz, {f} Hz: {got:.2} invece di {}", gains[i]);
+                }
+                let max = gains.iter().copied().fold(0f32, f32::max);
+                let pre = eq_preamp_db(&filt, rate);
+                assert!((pre + max).abs() < 0.3, "preamp {pre} per un massimo di {max}");
+            }
+        }
+        let mut c = Chain::new(48_000, 2);
+        c.configure(&FxSettings { normalize: false, eq_on: true, gains: [6.0; 10] }, None);
+        let mut buf = sine(1000.0, 48_000, 2.0, 0.1);
+        c.process(&mut buf);
+        let got = db(rms_tail(&buf) / (0.1 / 2f64.sqrt()));
+        assert!(got.abs() < 0.3, "tutte a +6, a 1 kHz: {got:.2} dB");
+        assert_eq!(filter_gains(&[0.0; 10], 48_000), [0.0; 10]);
+        assert_eq!(eq_preamp_db(&[0.0; 10], 48_000), 0.0);
     }
 
     #[test]

@@ -196,7 +196,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val tagsByTrack = com.hybris.app.ui.components.LocalTrackTags.current
     val position by viewModel.positionMs.collectAsStateWithLifecycle()
     // Tema Adattivo: l'accento di tutta l'app segue la copertina in riproduzione, con un passaggio
-    // morbido a ogni cambio brano; senza brano torna il Verde. Con una copertina grigia l'accento è
+    // morbido a ogni cambio brano; senza brano torna il Cremisi (fino alla 1.30 il Verde). Con una copertina grigia l'accento è
     // un grigio chiaro come il mini player (dalla 1.23: mai Verde se il mini player non lo è).
     // La copertina deve essere "ferma" da 0,7 s prima che il colore cambi: dopo lo scambio
     // videoclip → brano la copertina arriva in ritardo, e senza attesa il colore cambiava due volte.
@@ -207,7 +207,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val rawAccent = coverAccent?.takeIf { player.currentTrack != null }
         ?: adaptiveBase
     // L'ultimo accento resta salvato: alla riapertura l'app parte già col colore del brano nel
-    // mini player (anche in pausa), senza passare dal Verde mentre brano e copertina si ricaricano.
+    // mini player (anche in pausa), senza passare dal Cremisi mentre brano e copertina si ricaricano.
     val accentContext = androidx.compose.ui.platform.LocalContext.current
     val accentPrefs = remember { accentContext.getSharedPreferences("adaptive_accent", android.content.Context.MODE_PRIVATE) }
     val savedAccent = remember { accentPrefs.getInt("last", 0).takeIf { it != 0 }?.let { androidx.compose.ui.graphics.Color(it) } }
@@ -216,7 +216,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val coverKnown = coverAccent != null && player.currentTrack != null
     LaunchedEffect(rawAccent) {
         if (rawAccent == adaptiveBase) {
-            // Verso il Verde si aspetta (1,5 s): tra un brano e l'altro il brano corrente è null per
+            // Verso il Cremisi si aspetta (1,5 s): tra un brano e l'altro il brano corrente è null per
             // un attimo. All'avvio, col colore salvato, si aspetta di più: il brano ripristinato e
             // la sua copertina arrivano dopo qualche secondo.
             kotlinx.coroutines.delay(if (savedAccent != null && !coverSeen && !coverKnown) 12_000 else 1500)
@@ -227,7 +227,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         accentPrefs.edit().putInt("last", if (rawAccent == adaptiveBase) 0 else rawAccent.toArgb()).apply()
     }
     // Passaggio morbido, con la stessa durata del fondo del mini player: tutta l'app scivola verso
-    // il nuovo colore insieme a lui, anche verso il Verde quando non c'è più un brano.
+    // il nuovo colore insieme a lui, anche verso il Cremisi quando non c'è più un brano.
     val animatedAccent = androidx.compose.animation.animateColorAsState(
         accentTarget, tween(MINI_PLAYER_TINT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "adaptiveAccent"
     )

@@ -49,6 +49,7 @@ import com.hybris.app.i18n.tr
 /** Stato di Hybris Pro in poche parole, per la scheda in cima alla pagina. */
 internal fun proStatus(ui: CloudUi): Pair<String, String> = when {
     ui.owner -> tr("Attivo") to tr("Versione personale: tutto sbloccato su questo telefono, anche dopo gli aggiornamenti dall'app.")
+    ui.free -> tr("Gratis per ora") to tr("Per ora tutte le funzioni Pro sono gratis per tutti: backup OneDrive, AutoEQ, preset dell'equalizzatore, colori e stili del widget riservati.")
     ui.lic == Lic.ACTIVE -> tr("Attivo") to tr("Grazie per sostenere Hybris: backup OneDrive, AutoEQ, preset dell'equalizzatore, colori e stili del widget riservati sono sbloccati.")
     ui.lic == Lic.STALE -> tr("Da ricontrollare") to tr("Funziona ancora, ma serve un controllo online: collegati a Internet e apri Backup OneDrive.")
     ui.lic == Lic.EXPIRED -> tr("Sospeso") to tr("La licenza non si controlla da più di 90 giorni: collegati a Internet e apri Backup OneDrive per riattivarla.")
@@ -65,7 +66,7 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
     val context = LocalContext.current
     val cloud = (context.applicationContext as MusicApp).cloud
     val ui by cloud.ui.collectAsStateWithLifecycle()
-    val active = ui.owner || ui.lic.usable
+    val active = ui.owner || ui.free || ui.lic.usable
     val (state, detail) = proStatus(ui)
 
     Row(
@@ -110,10 +111,11 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
 
     ProSection(tr("Quanto costa"))
     Text(
-        tr("9,90 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi telefono, disattivalo sul vecchio e attivalo sul nuovo."),
+        if (ui.free) tr("Per ora niente: tutte le funzioni Pro sono gratis per tutti, senza codice. Più avanti Pro costerà 4 € una volta sola, senza abbonamento.") else tr("4 € una volta sola, nessun abbonamento. Un codice vale per due dispositivi: un telefono e un PC. Se cambi telefono, disattivalo sul vecchio e attivalo sul nuovo."),
         color = Color.White, fontSize = 14.sp
     )
 
+    if (!ui.free) {
     ProSection(tr("Come si attiva"))
     Step(1, if (ui.buyUrl.isNotEmpty()) tr("Acquista il codice con il tasto Acquista qui sotto.") else tr("Procurati un codice di licenza."))
     Step(2, tr("Apri Backup › Backup OneDrive, incolla il codice e tocca Attiva."))
@@ -122,6 +124,7 @@ internal fun ProSettingsSection(onCloud: () -> Unit) {
         tr("La licenza si ricontrolla online una volta a settimana. Senza Internet tutto continua a funzionare; dopo 45 giorni il salvataggio automatico va in pausa e dopo 90 le funzioni Pro si sospendono, finché non torni online."),
         color = TextSecondary, fontSize = 12.sp
     )
+    }
     Spacer(Modifier.height(12.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Button(

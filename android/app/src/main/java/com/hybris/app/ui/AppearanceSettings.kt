@@ -57,7 +57,7 @@ internal fun AppearanceSettingsSection() {
     Text(tr("Colore dell'app"), color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(
-        tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Verde se non suona niente)."),
+        tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Cremisi se non suona niente)."),
         color = TextSecondary, fontSize = 12.sp
     )
     Spacer(Modifier.height(12.dp))

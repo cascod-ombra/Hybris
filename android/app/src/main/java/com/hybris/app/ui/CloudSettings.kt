@@ -108,7 +108,7 @@ internal fun CloudSettingsSection(onPro: () -> Unit = {}) {
     Spacer(Modifier.height(4.dp))
     if (ui.configured) {
         Section(tr("Come funziona"))
-        Text(cloudHow(ui.owner), color = Color.White, fontSize = 14.sp)
+        Text(cloudHow(ui.owner || ui.free), color = Color.White, fontSize = 14.sp)
         Spacer(Modifier.height(10.dp))
     }
     if (!ui.configured) {
@@ -126,10 +126,11 @@ internal fun CloudSettingsSection(onPro: () -> Unit = {}) {
     }
     val busy = ui.busy != null
 
-    // Versione personale: niente codice da attivare o disattivare, si passa a OneDrive.
-    if (!ui.owner) Section(tr("Licenza"))
-    if (!ui.owner && ui.lic == Lic.NONE) {
-        Info(tr("Non attiva"), tr("Il backup OneDrive fa parte di Hybris Pro: 9,90 € una volta sola, un codice vale per due dispositivi, un telefono e un PC."))
+    // Versione personale o Pro gratis per tutti: niente codice da attivare o disattivare, si passa a OneDrive.
+    val noCode = ui.owner || ui.free
+    if (!noCode) Section(tr("Licenza"))
+    if (!noCode && ui.lic == Lic.NONE) {
+        Info(tr("Non attiva"), tr("Il backup OneDrive fa parte di Hybris Pro: 4 € una volta sola, un codice vale per due dispositivi, un telefono e un PC."))
         OutlinedTextField(
             value = code, onValueChange = { code = it.take(200) }, singleLine = true,
             label = { Text(tr("Codice di licenza")) },
@@ -150,7 +151,7 @@ internal fun CloudSettingsSection(onPro: () -> Unit = {}) {
         Footer(ui)
         return
     }
-    if (!ui.owner) {
+    if (!noCode) {
         val expiresAt = ui.state.validatedAt + CloudState.EXPIRE_MS
         when (ui.lic) {
             Lic.EXPIRED -> Info(

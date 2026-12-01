@@ -61,7 +61,18 @@ enum class Lic {
     val usable: Boolean get() = this == ACTIVE || this == STALE
 }
 
-class CloudStore(private val file: File, private val cipher: TokenCipher) {
+/** Offerta di Hybris Pro. */
+object ProOffer {
+    /** true: per ora tutte le funzioni Pro sono sbloccate per tutti, senza codice. */
+    const val FREE = true
+}
+
+class CloudStore(
+    private val file: File,
+    private val cipher: TokenCipher,
+    /** Pro gratis per tutti ([ProOffer.FREE]); i test della licenza lo spengono. */
+    val free: Boolean = ProOffer.FREE,
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val lock = Any()
     @Volatile var state: CloudState = load()
@@ -114,8 +125,10 @@ class CloudStore(private val file: File, private val cipher: TokenCipher) {
     fun refreshToken(): String? = open(state.refreshEnc)
     val linked: Boolean get() = refreshToken() != null
 
-    fun lic(now: Long): Lic = when {
-        owner -> Lic.ACTIVE
+    fun lic(now: Long): Lic = if (owner || free) Lic.ACTIVE else codeLic(now)
+
+    /** Stato del solo codice di licenza, senza versione personale né Pro gratis. */
+    fun codeLic(now: Long): Lic = when {
         state.instanceId.isEmpty() || licenseKey() == null -> Lic.NONE
         now - state.validatedAt > CloudState.EXPIRE_MS -> Lic.EXPIRED
         now - state.validatedAt > CloudState.GRACE_MS -> Lic.STALE

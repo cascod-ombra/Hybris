@@ -66,8 +66,66 @@ object AudioFx {
     fun normGainDb(loudnessDb: Float?): Float =
         if (loudnessDb == null || !loudnessDb.isFinite()) 0f else (-loudnessDb).coerceIn(-MAX_CUT_DB, MAX_BOOST_DB)
 
-    /** Le bande alzate abbassano il volume generale di altrettanto: niente saturazione. */
-    fun eqPreampDb(gains: List<Float>): Float = -(gains.maxOrNull() ?: 0f).coerceAtLeast(0f)
+    /** Coefficienti di una campana RBJ (b0, b1, b2, a1, a2), già divisi per a0. */
+    internal fun peakCoefs(f: Float, gainDb: Float, rate: Int): DoubleArray {
+        val a = 10.0.pow(gainDb / 40.0)
+        val w0 = 2 * PI * f / rate
+        val alpha = sin(w0) / (2 * Q)
+        val c = cos(w0)
+        val a0 = 1 + alpha / a
+        return doubleArrayOf((1 + alpha * a) / a0, -2 * c / a0, (1 - alpha * a) / a0, -2 * c / a0, (1 - alpha / a) / a0)
+    }
+
+    /** Bande usate a questa frequenza di campionamento (sotto 0,45 × rate). */
+    private fun live(i: Int, rate: Int) = BANDS[i] < 0.45 * rate
+
+    /** Risposta (dB) alla frequenza [f] delle campane con guadagni [filt]. */
+    fun responseDb(filt: List<Float>, f: Double, rate: Int): Double {
+        val w = 2 * PI * f / rate
+        val c1 = cos(w); val s1 = -sin(w); val c2 = cos(2 * w); val s2 = -sin(2 * w)
+        var db = 0.0
+        for (i in BANDS.indices) {
+            if (abs(filt[i]) < 0.05f || !live(i, rate)) continue
+            val k = peakCoefs(BANDS[i], filt[i], rate)
+            val nr = k[0] + k[1] * c1 + k[2] * c2; val ni = k[1] * s1 + k[2] * s2
+            val dr = 1 + k[3] * c1 + k[4] * c2; val di = k[3] * s1 + k[4] * s2
+            db += 10 * log10((nr * nr + ni * ni) / (dr * dr + di * di))
+        }
+        return db
+    }
+
+    /**
+     * Guadagni delle campane per ottenere davvero i guadagni dei cursori al centro di ogni banda.
+     * Le campane vicine si sommano (fino alla 1.30 tutte a +6 davano +8,8 dB): qui si corregge in
+     * qualche passo, così cursori, preset e AutoEQ suonano come dicono. Uguale su Windows.
+     */
+    fun filterGains(gains: List<Float>, rate: Int): List<Float> {
+        if (gains.size != 10 || gains.all { abs(it) < 0.05f }) return List(10) { 0f }
+        var filt = gains
+        repeat(12) {
+            filt = List(10) { i ->
+                if (!live(i, rate)) filt[i]
+                else (filt[i] + 0.9 * (gains[i] - responseDb(filt, BANDS[i].toDouble(), rate))).coerceIn(-24.0, 24.0).toFloat()
+            }
+        }
+        return filt
+    }
+
+    /**
+     * Le bande alzate abbassano il volume generale di quanto sale davvero il punto più alto della
+     * curva (campane sommate comprese): niente saturazione. Dalla 1.31 si misura la curva; prima
+     * contava solo il cursore più alto.
+     */
+    fun eqPreampDb(filt: List<Float>, rate: Int): Float {
+        val top = minOf(rate * 0.45, 20_000.0)
+        var f = 20.0
+        var max = 0.0
+        while (f <= top) {
+            max = maxOf(max, responseDb(filt, f, rate))
+            f *= 2.0.pow(1.0 / 12)
+        }
+        return -max.toFloat()
+    }
 
     fun fadeIn(t: Float): Float = sin(t.coerceIn(0f, 1f) * (PI / 2).toFloat())
     fun fadeOut(t: Float): Float = cos(t.coerceIn(0f, 1f) * (PI / 2).toFloat())
@@ -123,16 +181,8 @@ object AudioFx {
         init { tune(f, gainDb, rate) }
 
         fun tune(f: Float, gainDb: Float, rate: Int) {
-            val a = 10.0.pow(gainDb / 40.0)
-            val w0 = 2 * PI * f / rate
-            val alpha = sin(w0) / (2 * Q)
-            val c = cos(w0)
-            val a0 = 1 + alpha / a
-            b0 = (1 + alpha * a) / a0
-            b1 = -2 * c / a0
-            b2 = (1 - alpha * a) / a0
-            a1 = -2 * c / a0
-            a2 = (1 - alpha / a) / a0
+            val k = peakCoefs(f, gainDb, rate)
+            b0 = k[0]; b1 = k[1]; b2 = k[2]; a1 = k[3]; a2 = k[4]
         }
 
         fun run(ch: Int, x: Double): Double {
@@ -197,10 +247,11 @@ object AudioFx {
             var db = 0f
             if (s.normalize) db += normGainDb(loudnessDb)
             eqOn = s.eqOn && s.gains.size == 10 && s.gains.any { abs(it) >= 0.05f }
-            if (eqOn) db += eqPreampDb(s.gains)
+            val filt = if (eqOn) filterGains(s.gains, rate) else List(10) { 0f }
+            if (eqOn) db += eqPreampDb(filt, rate)
             target = 10.0.pow(db / 20.0)
             for (i in bands.indices) {
-                val g = if (eqOn) s.gains[i] else 0f
+                val g = filt[i]
                 if (abs(g) < 0.05f || BANDS[i] >= 0.45 * rate) {
                     bands[i] = null
                     continue

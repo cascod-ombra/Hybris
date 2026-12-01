@@ -26,8 +26,8 @@ class AdaptiveAccentTest {
         // Copertina tenue ma colorata (malva, come "Come mai" degli 883): accento colorato.
         val mauve = AdaptiveAccent.fromAverage(120, 100, 104)
         assertTrue(AdaptiveAccent.rgbToHsv(Math.round(mauve.red * 255), Math.round(mauve.green * 255), Math.round(mauve.blue * 255))[1] >= 0.4f)
-        // Senza brano (nessun accento) il tema Adattivo resta Verde.
-        assertEquals(paletteOf(HybrisThemeChoice.VERDE), paletteOf(HybrisThemeChoice.ADATTIVO, null))
+        // Senza brano (nessun accento) il tema Adattivo è Cremisi (fino alla 1.30 Verde).
+        assertEquals(paletteOf(HybrisThemeChoice.CREMISI), paletteOf(HybrisThemeChoice.ADATTIVO, null))
     }
 
     @Test
