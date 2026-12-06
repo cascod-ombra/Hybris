@@ -321,6 +321,20 @@ private fun PlaybackPage(viewModel: MainViewModel) {
         )
     }
     Divider()
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            SectionTitle(
+                tr("Ferma la musica se chiudi l'app"),
+                tr("Se togli Hybris dalle app recenti la musica si ferma. Spenta, continua a suonare finché non la fermi tu.")
+            )
+        }
+        Switch(
+            checked = settings.stopOnTaskRemoved,
+            onCheckedChange = viewModel::setStopOnTaskRemoved,
+            colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = com.hybris.app.ui.theme.OnAccent)
+        )
+    }
+    Divider()
     val context = LocalContext.current
     val powerManager = remember { context.getSystemService(android.os.PowerManager::class.java) }
     var exempt by remember { mutableStateOf(powerManager?.isIgnoringBatteryOptimizations(context.packageName) == true) }

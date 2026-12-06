@@ -2344,6 +2344,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.prefsRepository.setCrossfade(seconds) }
     }
 
+    fun setStopOnTaskRemoved(enabled: Boolean) {
+        viewModelScope.launch { app.prefsRepository.setStopOnTaskRemoved(enabled) }
+    }
+
     fun setResumeAfterInterruption(enabled: Boolean) {
         viewModelScope.launch { app.prefsRepository.setResumeAfterInterruption(enabled) }
     }

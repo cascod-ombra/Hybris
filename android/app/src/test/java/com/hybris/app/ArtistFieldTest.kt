@@ -33,3 +33,16 @@ class ArtistFieldTest {
         assertEquals("A, B", field(listOf("A", "B"), listOf("A", "B")))
     }
 }
+
+class CarSettingsTest {
+    @org.junit.Test fun onlyAndroidAutoIsTreatedAsTheCar() {
+        val f = com.hybris.app.player.CarLibrary.Companion::isAndroidAuto
+        org.junit.Assert.assertTrue(f("com.google.android.projection.gearhead"))
+        org.junit.Assert.assertFalse(f("com.android.systemui"))
+        org.junit.Assert.assertFalse(f("com.hybris.app"))
+    }
+
+    @org.junit.Test fun closingTheAppKeepsPlayingByDefault() {
+        org.junit.Assert.assertFalse(com.hybris.app.data.prefs.UserSettings().stopOnTaskRemoved)
+    }
+}

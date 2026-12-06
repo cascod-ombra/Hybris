@@ -214,6 +214,9 @@ class CarLibrary(private val app: MusicApp) {
             "com.google.android.googlequicksearchbox" // Assistente
         )
 
+        /** Android Auto (anche la Desktop Head Unit), non il sistema delle auto Automotive. */
+        fun isAndroidAuto(packageName: String): Boolean = packageName == "com.google.android.projection.gearhead"
+
         fun canBrowse(packageName: String, ownPackage: String): Boolean =
             packageName == ownPackage || packageName in TRUSTED_BROWSERS
     }

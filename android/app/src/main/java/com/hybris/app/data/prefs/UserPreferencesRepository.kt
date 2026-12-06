@@ -28,7 +28,9 @@ data class UserSettings(
     /** Crossfade in secondi, uno di AudioFx.CROSSFADE_STEPS (0 = spento). */
     val crossfadeS: Int = 0,
     /** Velocità di riproduzione, una di [com.hybris.app.player.PlaybackSpeed.STEPS] (gratis). */
-    val speed: Float = 1f
+    val speed: Float = 1f,
+    /** Chiudendo l'app dalle app recenti la musica si ferma (spenta di base: continua a suonare). */
+    val stopOnTaskRemoved: Boolean = false
 ) {
     companion object {
         const val DEFAULT_CACHE_MB = 100
@@ -62,6 +64,7 @@ class UserPreferencesRepository(private val context: Context) {
     private val keyEqGains = stringPreferencesKey("eq_gains")
     private val keyCrossfade = intPreferencesKey("crossfade_s")
     private val keySpeed = androidx.datastore.preferences.core.floatPreferencesKey("playback_speed")
+    private val keyStopOnTaskRemoved = booleanPreferencesKey("stop_on_task_removed")
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         // Predefinita: Alta qualità. "Bilanciato" (fino alla 1.08) diventa Alta qualità.
@@ -75,7 +78,8 @@ class UserPreferencesRepository(private val context: Context) {
             eqOn = prefs[keyEqOn] ?: false,
             eqGains = com.hybris.app.player.AudioFx.gainsFrom(prefs[keyEqGains]),
             crossfadeS = (prefs[keyCrossfade] ?: 0).let { s -> if (s in com.hybris.app.player.AudioFx.CROSSFADE_STEPS) s else 0 },
-            speed = com.hybris.app.player.PlaybackSpeed.clamp(prefs[keySpeed] ?: 1f)
+            speed = com.hybris.app.player.PlaybackSpeed.clamp(prefs[keySpeed] ?: 1f),
+            stopOnTaskRemoved = prefs[keyStopOnTaskRemoved] ?: false
         )
     }
 
@@ -91,6 +95,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setResumeAfterInterruption(enabled: Boolean) {
         context.dataStore.edit { it[keyResumeAfterInterruption] = enabled }
+    }
+
+    suspend fun setStopOnTaskRemoved(enabled: Boolean) {
+        context.dataStore.edit { it[keyStopOnTaskRemoved] = enabled }
     }
 
     suspend fun setNormalize(enabled: Boolean) {

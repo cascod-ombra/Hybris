@@ -60,6 +60,7 @@ class MusicPlaybackService : MediaLibraryService() {
     /** La libreria per Android Auto (stessa sessione e stesso player dell'app). */
     private lateinit var carLibrary: CarLibrary
     private lateinit var player: ExoPlayer
+    @Volatile private var stopOnTaskRemoved = false
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var pauseTimeoutJob: Job? = null
@@ -221,6 +222,14 @@ class MusicPlaybackService : MediaLibraryService() {
                 .collect { s -> if (player.playbackParameters.speed != s) player.setPlaybackSpeed(s) }
         }
 
+        // "Ferma la musica se chiudi l'app": letto da onTaskRemoved.
+        serviceScope.launch {
+            app.prefsRepository.settingsFlow
+                .map { it.stopOnTaskRemoved }
+                .distinctUntilChanged()
+                .collect { stopOnTaskRemoved = it }
+        }
+
         // Qualità cambiata nelle impostazioni: vale subito, per il brano in ascolto e per la coda.
         serviceScope.launch {
             app.prefsRepository.settingsFlow
@@ -237,7 +246,20 @@ class MusicPlaybackService : MediaLibraryService() {
         )
 
         carLibrary = CarLibrary(app)
-        mediaSession = MediaLibrarySession.Builder(this, player, sessionCallback)
+        // Android Auto e la schermata di blocco mostrano i salti da ±10 s al posto di brano
+        // precedente/successivo se il player li offre: alla sessione si nascondono (l'app non li usa).
+        val sessionPlayer = object : androidx.media3.common.ForwardingPlayer(player) {
+            override fun getAvailableCommands(): Player.Commands =
+                super.getAvailableCommands().buildUpon()
+                    .remove(Player.COMMAND_SEEK_BACK)
+                    .remove(Player.COMMAND_SEEK_FORWARD)
+                    .build()
+
+            override fun isCommandAvailable(command: Int): Boolean =
+                command != Player.COMMAND_SEEK_BACK && command != Player.COMMAND_SEEK_FORWARD &&
+                    super.isCommandAvailable(command)
+        }
+        mediaSession = MediaLibrarySession.Builder(this, sessionPlayer, sessionCallback)
             .setSessionActivity(sessionActivity)
             .build()
     }
@@ -247,6 +269,19 @@ class MusicPlaybackService : MediaLibraryService() {
      * alla sessione: lo si ricostruisce da requestMetadata o dal mediaId.
      */
     private val sessionCallback = object : MediaLibrarySession.Callback {
+        /**
+         * Staccando il telefono dall'auto la musica non deve ripartire dall'altoparlante: si mette
+         * in pausa, dopo qualche secondo (una riconnessione breve non la interrompe).
+         */
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            if (!CarLibrary.isAndroidAuto(controller.packageName)) return
+            serviceScope.launch {
+                delay(CAR_DISCONNECT_GRACE_MS)
+                val stillConnected = session.connectedControllers.any { CarLibrary.isAndroidAuto(it.packageName) }
+                if (!stillConnected && player.isPlaying) player.pause()
+            }
+        }
+
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
@@ -860,8 +895,9 @@ class MusicPlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // App chiusa dai recenti mentre è in pausa: si chiude subito (processo ancora attivo).
-        if (!player.playWhenReady || player.mediaItemCount == 0) {
+        // App chiusa dai recenti: in pausa si chiude subito (processo ancora attivo); mentre suona
+        // continua, a meno che nelle impostazioni si sia scelto di fermarla.
+        if (stopOnTaskRemoved || !player.playWhenReady || player.mediaItemCount == 0) {
             keepForegroundWhilePaused = false
             savePosition()
             pauseAllPlayersAndStopSelf()
@@ -996,6 +1032,7 @@ class MusicPlaybackService : MediaLibraryService() {
 
     companion object {
         private const val PAUSE_TIMEOUT_MS = 5L * 60L * 1000L
+        private const val CAR_DISCONNECT_GRACE_MS = 3_000L
         private const val MAX_CONSECUTIVE_ERRORS = 3
         private const val MAX_RECOVERY_ATTEMPTS = 4
         private const val MIN_LOAD_RETRIES = 10
