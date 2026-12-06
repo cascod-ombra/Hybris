@@ -545,7 +545,7 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                     .ifBlank { byline.firstOrNull()?.str("text")?.trim().orEmpty() }
                     .ifBlank { "Artista sconosciuto" }
                 val duration = parseDuration(runsText(r.obj("lengthText"))) ?: 0L
-                makeTrack(id, title, artist, duration, null).copy(mainArtist = linked.firstOrNull())
+                makeTrack(id, title, withTitleFeats(title, artist), duration, null).copy(mainArtist = linked.firstOrNull())
             }
             .filter { it.id != videoId }
             .distinctBy { it.id }
@@ -739,7 +739,7 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
             if (pageTypeOf(nav) == VIDEO_EPISODE || subtitleRuns.any { pageTypeOf(it.obj("navigationEndpoint")) == PAGE_PODCAST_SHOW }) return null
             val parts = splitSubtitle(subtitleRuns)
             val artist = parts.artists.ifBlank { "Artista sconosciuto" }
-            return TopResult.Song(makeTrack(videoId, title, artist, parts.durationSec, thumb).copy(mainArtist = parts.mainArtist))
+            return TopResult.Song(makeTrack(videoId, title, withTitleFeats(title, artist), parts.durationSec, thumb).copy(mainArtist = parts.mainArtist))
         }
         val ref = browseRef(nav) ?: return null
         return when (pageTypeOf(nav)) {
@@ -797,7 +797,7 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                     isVideo = false, isEpisode = true
                 )
             }
-            return Parsed.Song(makeTrack(videoId, title, artist, duration, thumb).copy(plays = plays, mainArtist = main), isVideo)
+            return Parsed.Song(makeTrack(videoId, title, withTitleFeats(title, artist), duration, thumb).copy(plays = plays, mainArtist = main), isVideo)
         }
 
         val nav = r.obj("navigationEndpoint") ?: return null
@@ -907,6 +907,19 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
          * Il campo della riga che contiene gli artisti con link, intero: "A, B e C" anche se C non ha
          * una pagina. Se nessun campo li contiene tutti si ricade sui nomi con link.
          */
+        /**
+         * Aggiunge al campo artisti i feat scritti solo nel titolo ("KOPI LUWAK (con Kid Yugi e
+         * Marracash)" di TY1 → "TY1, Kid Yugi e Marracash"), così si leggono anche sotto il titolo.
+         * Quelli già presenti non si ripetono.
+         */
+        internal fun withTitleFeats(title: String, artist: String): String {
+            val have = com.hybris.app.ui.components.ArtistNames.parts(artist).map { com.hybris.app.ui.components.ArtistNames.normalize(it.name) }.toSet()
+            val extra = SongLinks.featuredNames(title).filter { com.hybris.app.ui.components.ArtistNames.normalize(it).let { n -> n.isNotEmpty() && n !in have } }
+            if (extra.isEmpty() || artist.isBlank() || artist == "Artista sconosciuto") return artist
+            val tail = if (extra.size == 1) extra[0] else extra.dropLast(1).joinToString(", ") + " e " + extra.last()
+            return "$artist, $tail"
+        }
+
         internal fun artistField(fields: List<String>, linked: List<String>): String =
             fields.firstOrNull { f -> linked.all { f.contains(it) } } ?: linked.joinToString(", ")
         private val durationRegex = Regex("^(\\d{1,2}:)?\\d{1,2}:\\d{2}$")

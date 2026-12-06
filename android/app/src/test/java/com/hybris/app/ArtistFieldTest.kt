@@ -27,6 +27,16 @@ class ArtistFieldTest {
         assertEquals(emptyList<String>(), f("Remix (Official Video)"))
     }
 
+    @Test fun titleFeatsAreAddedToTheArtistLine() {
+        val w = YouTubeMusicClient.Companion::withTitleFeats
+        assertEquals("TY1, Kid Yugi e Marracash", w("KOPI LUWAK (con Kid Yugi e Marracash)", "TY1"))
+        assertEquals("Real Talk, 18K", w("Smokin' Hot (feat. 18K) (con 18K)", "Real Talk"))
+        // Già presenti: nessuna ripetizione. Senza feat nel titolo o senza artista: invariato.
+        assertEquals("TY1, Kid Yugi e Marracash", w("KOPI LUWAK (con Kid Yugi e Marracash)", "TY1, Kid Yugi e Marracash"))
+        assertEquals("Intifaya, Rayan, 18K e Macello", w("Bosco Orizzontale", "Intifaya, Rayan, 18K e Macello"))
+        assertEquals("Artista sconosciuto", w("X (con Y)", "Artista sconosciuto"))
+    }
+
     @Test fun singleArtistAndFallback() {
         assertEquals("TY1", field(listOf("TY1", "JUNKIE MUSIK", "2:51"), listOf("TY1")))
         // Nessun campo li contiene tutti: i soli nomi con link.
