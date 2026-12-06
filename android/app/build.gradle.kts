@@ -22,8 +22,8 @@ android {
         applicationId = "com.hybris.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "1.31(beta)"
+        versionCode = 43
+        versionName = "1.32(beta)"
         // config.json remoto con i parametri InnerTube (vuoto = solo parametri integrati).
         val configUrl = (project.findProperty("hybris.configUrl") as String?).orEmpty()
         buildConfigField("String", "INNERTUBE_CONFIG_URL", "\"$configUrl\"")
