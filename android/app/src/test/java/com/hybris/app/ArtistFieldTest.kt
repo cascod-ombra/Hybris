@@ -46,3 +46,15 @@ class CarSettingsTest {
         org.junit.Assert.assertFalse(com.hybris.app.data.prefs.UserSettings().stopOnTaskRemoved)
     }
 }
+
+class TrackReorderTest {
+    private val ids = listOf("a", "b", "c", "d")
+
+    @org.junit.Test fun movesOneStepAndStopsAtTheEnds() {
+        org.junit.Assert.assertEquals(listOf("a", "c", "b", "d"), com.hybris.app.ui.movedIds(ids, "b", 1))
+        org.junit.Assert.assertEquals(listOf("b", "a", "c", "d"), com.hybris.app.ui.movedIds(ids, "b", -1))
+        org.junit.Assert.assertEquals(ids, com.hybris.app.ui.movedIds(ids, "a", -1))
+        org.junit.Assert.assertEquals(ids, com.hybris.app.ui.movedIds(ids, "d", 1))
+        org.junit.Assert.assertEquals(ids, com.hybris.app.ui.movedIds(ids, "zzz", 1))
+    }
+}

@@ -196,6 +196,16 @@ abstract class MusicDao {
         ids.forEachIndexed { i, id -> setPlaylistOrder(id, i.toLong()) }
     }
 
+    @Query("UPDATE playlist_tracks SET position = :position WHERE playlistId = :playlistId AND trackId = :trackId")
+    protected abstract suspend fun setTrackPosition(playlistId: Long, trackId: String, position: Int)
+
+    /** Nuovo ordine dei brani di una playlist: [ids] dal primo all'ultimo. updatedAt sale come per ogni modifica. */
+    @Transaction
+    open suspend fun reorderPlaylistTracks(playlistId: Long, ids: List<String>) {
+        ids.forEachIndexed { i, id -> setTrackPosition(playlistId, id, i) }
+        touchPlaylist(playlistId, System.currentTimeMillis())
+    }
+
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")
     protected abstract suspend fun clearPlaylistTracks(playlistId: Long)
 

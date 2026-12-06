@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Devices
+import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -176,6 +177,8 @@ fun TrackRow(
     selected: Boolean? = null,
     /** Non null = modalità modifica: tasto meno a sinistra che toglie subito il brano. */
     onRemove: (() -> Unit)? = null,
+    /** In modalità modifica: maniglia a destra per trascinare il brano (il gesto lo ascolta la lista). */
+    showHandle: Boolean = false,
     onClick: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
@@ -268,6 +271,12 @@ fun TrackRow(
         }
         if (isDownloading) {
             CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+        }
+        if (showHandle) {
+            Icon(
+                Icons.Outlined.DragHandle, contentDescription = tr("Trascina per spostare"),
+                tint = TextSecondary, modifier = Modifier.padding(start = 8.dp).size(28.dp)
+            )
         }
         if (!plain) return@Row
         IconButton(onClick = { actions.onToggleFavorite(track) }) {

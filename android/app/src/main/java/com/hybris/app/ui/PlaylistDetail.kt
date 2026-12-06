@@ -87,6 +87,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -203,12 +207,19 @@ internal fun PlaylistDetailScreen(
 
     val skipped = rememberSkipped(viewModel, playlistId)
     val listState = rememberLazyListState()
+    // Modifica: i brani si vedono nell'ordine manuale (quello salvato), senza filtri né ricerca,
+    // e si trascinano. L'ordine scelto per la visione normale torna uscendo dalla modifica.
+    val reorder = rememberTrackReorder(all, listState) { ids -> viewModel.reorderPlaylistTracks(playlistId, ids) }
     val showPlay = selection == null && !editMode && visible.isNotEmpty()
     // Voci prima dei brani: barra in alto, intestazione, controlli fissi, (pulsanti Riproduci).
     val lead = 3 + if (showPlay) 1 else 0
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current),
+            modifier = if (editMode && !tracks.isNullOrEmpty()) Modifier.then(reorder.gestures) else Modifier
+        ) {
             item(key = "top") {
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
@@ -321,6 +332,31 @@ internal fun PlaylistDetailScreen(
                 tracks == null -> Unit
                 all.isEmpty() -> item(key = "empty") {
                     EmptyState(tr("Playlist vuota"), tr("Tocca \"Aggiungi a questa playlist\" qui sopra."))
+                }
+                editMode -> itemsIndexed(reorder.items, key = { _, t -> t.id }) { _, track ->
+                    val dragging = track.id == reorder.draggingId
+                    Box(
+                        Modifier
+                            .zIndex(if (dragging) 1f else 0f)
+                            .graphicsLayer {
+                                translationY = if (dragging) reorder.dragOffset else 0f
+                                shadowElevation = if (dragging) 16f else 0f
+                                scaleX = if (dragging) 1.02f else 1f
+                                scaleY = if (dragging) 1.02f else 1f
+                            }
+                            .semantics {
+                                customActions = listOf(
+                                    CustomAccessibilityAction(tr("Sposta su")) { reorder.move(track.id, -1); true },
+                                    CustomAccessibilityAction(tr("Sposta giù")) { reorder.move(track.id, 1); true }
+                                )
+                            }
+                    ) {
+                        TrackRow(
+                            track, track.id == currentId, track.id in downloading, actions,
+                            onRemove = { viewModel.removeTracksFromPlaylist(playlistId, listOf(track)) },
+                            showHandle = true
+                        ) {}
+                    }
                 }
                 visible.isEmpty() -> item(key = "no_match") {
                     EmptyState(tr("Nessun brano trovato"), if (query.isNotBlank()) tr("Nessun titolo, artista o album contiene \"{0}\".", query) else tr("Cambia i filtri o tocca Azzera."))
@@ -587,7 +623,7 @@ private fun EditBar(onAdd: () -> Unit, onDone: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Pill(Icons.Outlined.AddCircleOutline, tr("Aggiungi brani"), primary = true, onClick = onAdd)
-        Text(tr("Tocca − per togliere"), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text(tr("Tocca − per togliere, trascina per spostare"), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = onDone) { Text(tr("Fine"), color = Color.White, fontWeight = FontWeight.Bold) }
     }
 }

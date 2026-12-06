@@ -1707,6 +1707,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Ordine scelto a mano dei brani di una playlist (dal primo all'ultimo). */
+    fun reorderPlaylistTracks(playlistId: Long, ids: List<String>) {
+        viewModelScope.launch { dao.reorderPlaylistTracks(playlistId, ids) }
+    }
+
     /** Ordine scelto a mano nella libreria (dalla prima all'ultima). */
     fun reorderPlaylists(ids: List<Long>) {
         viewModelScope.launch { dao.reorderPlaylists(ids) }
