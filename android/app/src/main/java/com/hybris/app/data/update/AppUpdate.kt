@@ -29,7 +29,7 @@ object AppUpdate {
     data class Info(
         /** Come la mostra l'app: "1.26(beta)". */
         val version: String,
-        val key: Pair<Int, Int>,
+        val key: Triple<Int, Int, Int>,
         val important: Boolean,
         /** Note della release senza la riga nascosta. */
         val notes: String,
@@ -40,18 +40,24 @@ object AppUpdate {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    /** "1.25(beta)", "1.25" o "android-1.25-beta" → (1, 25). Il minore è un numero: "1.100" → (1, 100). */
-    fun versionKey(s: String): Pair<Int, Int>? {
+    /**
+     * "1.25(beta)", "1.25" o "android-1.25-beta" → (1, 25, 0); "1.32.1(beta)" → (1, 32, 1).
+     * Minore e patch sono numeri: "1.100" → (1, 100, 0).
+     */
+    fun versionKey(s: String): Triple<Int, Int, Int>? {
         val t = s.removePrefix(TAG_PREFIX)
         val end = t.indexOfFirst { !(it.isDigit() || it == '.') }.let { if (it < 0) t.length else it }
         val parts = t.substring(0, end).split('.')
-        if (parts.size != 2) return null
+        if (parts.size !in 2..3) return null
         val maj = parts[0].toIntOrNull() ?: return null
         val min = parts[1].toIntOrNull() ?: return null
-        return maj to min
+        val patch = if (parts.size == 3) parts[2].toIntOrNull() ?: return null else 0
+        return Triple(maj, min, patch)
     }
 
-    private fun Pair<Int, Int>.newerThan(o: Pair<Int, Int>) = first > o.first || (first == o.first && second > o.second)
+    private fun Triple<Int, Int, Int>.newerThan(o: Triple<Int, Int, Int>) =
+        first != o.first && first > o.first ||
+            first == o.first && (second != o.second && second > o.second || second == o.second && third > o.third)
 
     /** Il marcatore nascosto dice "importante"? */
     fun isImportant(body: String): Boolean = body.lines().any {
@@ -77,7 +83,7 @@ object AppUpdate {
      * versioni illeggibili e, per l'APK, file senza SHA-256, di misura strana o non https.
      * @throws IllegalArgumentException se la risposta non è un elenco JSON.
      */
-    fun pick(body: String, current: Pair<Int, Int>): Info? {
+    fun pick(body: String, current: Triple<Int, Int, Int>): Info? {
         val list = runCatching { json.parseToJsonElement(body) }.getOrNull() as? JsonArray
             ?: throw IllegalArgumentException("risposta non valida")
         var best: Info? = null

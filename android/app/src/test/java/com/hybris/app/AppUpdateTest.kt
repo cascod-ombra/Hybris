@@ -19,9 +19,12 @@ class AppUpdateTest {
 
     @Test
     fun versionKeyReadsNamesAndTags() {
-        assertEquals(1 to 25, AppUpdate.versionKey("1.25(beta)"))
-        assertEquals(1 to 26, AppUpdate.versionKey("android-1.26-beta"))
-        assertEquals(1 to 100, AppUpdate.versionKey("1.100"))
+        assertEquals(Triple(1, 25, 0), AppUpdate.versionKey("1.25(beta)"))
+        assertEquals(Triple(1, 26, 0), AppUpdate.versionKey("android-1.26-beta"))
+        assertEquals(Triple(1, 100, 0), AppUpdate.versionKey("1.100"))
+        assertEquals(Triple(1, 32, 1), AppUpdate.versionKey("1.32.1(beta)"))
+        assertEquals(Triple(1, 32, 1), AppUpdate.versionKey("android-1.32.1-beta"))
+        assertNull(AppUpdate.versionKey("1.32.1.4"))
         assertNull(AppUpdate.versionKey("windows-0.05-alpha"))
         assertNull(AppUpdate.versionKey("beta"))
     }
@@ -35,19 +38,27 @@ class AppUpdateTest {
             release("android-1.26-beta", body = "## Novità\n**Testi** più precisi\n<!-- hybris-update: importante -->\n"),
             release("android-1.24-beta")
         ).joinToString(",") + "]"
-        val u = AppUpdate.pick(json, 1 to 25)!!
+        val u = AppUpdate.pick(json, Triple(1, 25, 0))!!
         assertEquals("1.26(beta)", u.version)
         assertTrue(u.important)
         assertEquals("Novità\nTesti più precisi", u.notes)
         assertEquals(sha, u.apk!!.sha256)
-        assertNull("già aggiornati", AppUpdate.pick(json, 1 to 26))
-        assertNull("versione più nuova di GitHub", AppUpdate.pick(json, 2 to 0))
+        assertNull("già aggiornati", AppUpdate.pick(json, Triple(1, 26, 0)))
+        assertNull("versione più nuova di GitHub", AppUpdate.pick(json, Triple(2, 0, 0)))
+    }
+
+    @Test
+    fun patchReleaseIsNewerThanItsMinor() {
+        val json = "[" + release("android-1.32-beta") + "," + release("android-1.32.1-beta") + "]"
+        assertEquals("1.32.1(beta)", AppUpdate.pick(json, AppUpdate.versionKey("1.32(beta)")!!)!!.version)
+        assertNull(AppUpdate.pick(json, AppUpdate.versionKey("1.32.1(beta)")!!))
+        assertEquals("1.32.1(beta)", AppUpdate.pick(json, AppUpdate.versionKey("1.31(beta)")!!)!!.version)
     }
 
     @Test
     fun minorIsANumberNotText() {
         val json = "[" + release("android-1.9-beta") + "," + release("android-1.10-beta") + "]"
-        assertEquals("1.10(beta)", AppUpdate.pick(json, 1 to 8)!!.version)
+        assertEquals("1.10(beta)", AppUpdate.pick(json, Triple(1, 8, 0))!!.version)
     }
 
     @Test
@@ -61,17 +72,17 @@ class AppUpdateTest {
             apk("Hybris.apk", url = "http://example.com/Hybris.apk"),
             apk("Hybris.zip")
         )) {
-            val u = AppUpdate.pick("[" + release("android-1.26-beta", assets = bad) + "]", 1 to 25)!!
+            val u = AppUpdate.pick("[" + release("android-1.26-beta", assets = bad) + "]", Triple(1, 25, 0))!!
             assertNull(bad, u.apk)
         }
-        val ok = AppUpdate.pick("[" + release("android-1.26-beta") + "]", 1 to 25)!!
+        val ok = AppUpdate.pick("[" + release("android-1.26-beta") + "]", Triple(1, 25, 0))!!
         assertFalse(ok.important)
         assertEquals(4641124L, ok.apk!!.size)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun notAListIsAnError() {
-        AppUpdate.pick("""{"message":"API rate limit exceeded"}""", 1 to 25)
+        AppUpdate.pick("""{"message":"API rate limit exceeded"}""", Triple(1, 25, 0))
     }
 
     /** Risposta vera di GitHub del 2026-12-01: dalla 1.26 si deve vedere la 1.27 con il suo APK. */
