@@ -140,7 +140,6 @@ class ReleasesRepository(
         val firstCheck = follow.checkedAt == 0L
         val page = known ?: music.artist(id)
         val stored = dao.releasesOf(id).map { it.toRelease() }
-        val storedKeys = stored.map { it.kind.name + ":" + it.id }.toSet()
         val currentYear = Calendar.getInstance().get(Calendar.YEAR)
 
         val own = fromPage(page, now)
@@ -161,10 +160,19 @@ class ReleasesRepository(
                 )
             }
 
+        // Feat scritti solo nel titolo ("(con Kid Yugi e Marracash)"): YouTube Music non li accredita
+        // all'artista, quindi non sono nella sua lista. Si cercano per nome e si tengono solo quelli
+        // con un album, da cui si legge l'anno: senza anno un vecchio brano riemerso dalla ricerca
+        // sembrerebbe una novità.
+        val titleFeatures = titleFeatures(page, credits.map { it.track.id }.toSet(), features.size, stored, now)
+
         // Dettagli solo per quello che serve e non è già salvato:
         // - anno dei featuring (sulla lista non c'è), letto dalla pagina del loro album;
         // - brani degli album recenti, per nascondere i singoli che ne fanno parte.
-        val needYear = features.filter { (ReleaseKind.FEATURE.name + ":" + it.id) !in storedKeys && it.albumId != null }
+        val allFeatures = features + titleFeatures.filter { t -> features.none { it.id == t.id } }
+        // Anche quelli salvati senza anno (oltre il limite del controllo precedente): si completano a poco a poco.
+        val storedWithYear = stored.filter { it.kind == ReleaseKind.FEATURE && it.year != null }.map { it.id }.toSet()
+        val needYear = allFeatures.filter { it.id !in storedWithYear && it.albumId != null }
             .take(MAX_DETAIL_LOOKUPS)
         val needTracks = own.filter {
             it.kind == ReleaseKind.ALBUM && (it.year ?: 0) >= currentYear - 1 &&
@@ -186,11 +194,18 @@ class ReleasesRepository(
         val fetched = own.map { r ->
             val a = albums[r.id]
             if (a != null) r.copy(trackTitles = a.tracks.map { Releases.normalizeTitle(it.title) }.toSet()) else r
-        } + features.map { f ->
+        } + allFeatures.map { f ->
             val a = f.albumId?.let { albums[it] }
             if (a != null) f.copy(year = Releases.yearOf(a.typeAndYear)) else f
         }
-        val merged = Releases.merge(stored, fetched, now, firstCheck)
+        // I feat già salvati e recenti restano anche se la ricerca non li restituisce più: senza,
+        // riapparirebbero come novità la volta dopo.
+        val fetchedKeys = fetched.map { it.kind.name + ":" + it.id }.toSet()
+        val carried = stored.filter {
+            it.kind == ReleaseKind.FEATURE && (it.kind.name + ":" + it.id) !in fetchedKeys &&
+                (it.year ?: 0) >= currentYear - 1
+        }
+        val merged = Releases.merge(stored, fetched + carried, now, firstCheck)
         dao.replaceReleases(id, merged.map(ReleaseEntity::of), now, page.name, page.imageUrl)
         // Giorno di uscita di quello che può comparire in Home o nella pagina artista.
         val shown = (Releases.homeCandidates(merged, now, currentYear) + Releases.artistCandidates(merged, now, currentYear))
@@ -201,7 +216,64 @@ class ReleasesRepository(
         if (fresh > 0) PlaybackDiagnostics.log("Uscite nuove di ${page.name}: $fresh")
     }
 
+    /** Brani in cui [page] è citato solo nel titolo; [startAt] è la posizione da cui numerarli. */
+    private suspend fun titleFeatures(
+        page: ArtistPage, creditedIds: Set<String>, startAt: Int, stored: List<Release>, now: Long
+    ): List<Release> {
+        // Il risultato della ricerca cambia da una richiesta all'altra (la stessa query a volte
+        // include un brano e a volte no): due formulazioni e si uniscono, per perderne meno.
+        val found = coroutineScope {
+            listOf("feat. ${page.name}", "${page.name} feat").map { q ->
+                async {
+                    runCatching {
+                        music.searchFiltered(q, com.hybris.app.data.ytmusic.SearchFilter.SONGS)
+                            .filterIsInstance<com.hybris.app.model.Track>()
+                    }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+                }
+            }.awaitAll().flatten()
+        }.distinctBy { it.id }
+        val picked = pickTitleFeatures(page.name, found, creditedIds)
+        val storedById = stored.filter { it.kind == ReleaseKind.FEATURE }.associateBy { it.id }
+        return coroutineScope {
+            val permits = Semaphore(3)
+            picked.take(MAX_DETAIL_LOOKUPS).mapIndexed { i, t ->
+                async {
+                    permits.withPermit {
+                        // Già salvato: si conserva l'album noto. Nuovo: l'album si legge dal brano.
+                        val albumId = storedById[t.id]?.albumId
+                            ?: runCatching { music.songLinks(t.id).album?.id }
+                                .onFailure { if (it is CancellationException) throw it }.getOrNull()
+                        albumId?.let {
+                            Release(
+                                artistId = page.id, artistName = page.name, id = t.id, kind = ReleaseKind.FEATURE,
+                                title = t.title, subtitle = t.artist, thumbUrl = t.lowResThumbUrl,
+                                year = null, firstSeenAt = now, baseline = false, position = startAt + i, track = t,
+                                albumId = it
+                            )
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
+    }
+
     companion object {
+        /**
+         * Tra i risultati di ricerca, i brani il cui titolo cita [name] come feat ("(con X)",
+         * "(feat. X)") e che l'artista non ha già in lista né come autore.
+         */
+        fun pickTitleFeatures(name: String, found: List<com.hybris.app.model.Track>, creditedIds: Set<String>): List<com.hybris.app.model.Track> {
+            val wanted = com.hybris.app.ui.components.ArtistNames.normalize(name)
+            if (wanted.isEmpty()) return emptyList()
+            return found.filter { t ->
+                t.id !in creditedIds &&
+                    com.hybris.app.data.ytmusic.SongLinks.featuredNames(t.title)
+                        .any { com.hybris.app.ui.components.ArtistNames.normalize(it) == wanted } &&
+                    com.hybris.app.ui.components.ArtistNames.parts(t.artist)
+                        .none { com.hybris.app.ui.components.ArtistNames.normalize(it.name) == wanted }
+            }.distinctBy { it.id }
+        }
+
         const val STALE_MS = 6L * 60 * 60 * 1000
         /** Pagine album lette al massimo per artista e controllo (soprattutto al primo "Segui"). */
         const val MAX_DETAIL_LOOKUPS = 25

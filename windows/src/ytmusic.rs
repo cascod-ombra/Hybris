@@ -329,6 +329,12 @@ struct SubtitleParts {
     main_artist: Option<String>,
 }
 
+/// Il campo della riga che contiene tutti gli artisti con link, intero: "A, B e C" anche se C non ha
+/// una pagina. Se nessun campo li contiene tutti si ricade sui nomi con link.
+fn artist_field(fields: &[&str], linked: &[&str]) -> String {
+    fields.iter().find(|f| linked.iter().all(|l| f.contains(l))).map(|f| f.to_string()).unwrap_or_else(|| linked.join(", "))
+}
+
 /// "Brano • The Chainsmokers e Coldplay • Memories • 4:03" → tipo, artisti, durata.
 fn split_subtitle(rs: &[Value]) -> SubtitleParts {
     let texts: Vec<&str> = rs.iter().map(|r| str_of(r, "text")).collect();
@@ -339,16 +345,8 @@ fn split_subtitle(rs: &[Value]) -> SubtitleParts {
         rs.iter().filter(|r| page_type(r.get("navigationEndpoint")) == Some(PAGE_ARTIST)).map(|r| str_of(r, "text").trim()).collect();
     let duration_sec = fields.iter().find_map(|f| parse_duration(f)).unwrap_or(0);
     let artists = if !linked.is_empty() {
-        // Conserva i separatori originali ("A e B", "A, B") tra il primo e l'ultimo artista.
-        let first = linked[0];
-        let last = linked[linked.len() - 1];
-        match joined.find(first) {
-            Some(start) => match joined[start..].find(last) {
-                Some(rel) => joined[start..start + rel + last.len()].to_string(),
-                None => linked.join(", "),
-            },
-            None => linked.join(", "),
-        }
+        // Il campo artisti per intero ("A, B e C"): gli artisti senza pagina (feat) non hanno link.
+        artist_field(&fields[usize::from(TYPE_LABELS.contains(&type_label.as_str())).min(fields.len())..], &linked)
     } else {
         let skip = usize::from(TYPE_LABELS.contains(&type_label.as_str()));
         fields
@@ -751,7 +749,9 @@ impl YtMusic<'_> {
             }
             let byline = runs(r.get("longBylineText"));
             let linked: Vec<&str> = byline.iter().filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST)).map(|x| str_of(x, "text").trim()).collect();
-            let mut artist = linked.join(", ");
+            let joined: String = byline.iter().map(|x| str_of(x, "text")).collect();
+            let fields: Vec<&str> = joined.split(" • ").map(str::trim).filter(|f| !f.is_empty()).collect();
+            let mut artist = if linked.is_empty() { String::new() } else { artist_field(&fields, &linked) };
             if artist.is_empty() {
                 artist = byline.first().map(|x| str_of(x, "text").trim().to_string()).unwrap_or_default();
             }
@@ -1199,6 +1199,26 @@ mod tests {
         // Senza link: il primo campo che non è tipo, durata o ascolti.
         let rs = vec![json!({"text": "Video • Canale lyrics • 1,2 Mln visualizzazioni • 3:10"})];
         assert_eq!(split_subtitle(&rs).artists, "Canale lyrics");
+    }
+
+    #[test]
+    fn subtitle_keeps_unlinked_artists_after_the_last_link() {
+        // Riga reale di "Bosco Orizzontale": Rayan e Macello non hanno una pagina artista.
+        let rs = vec![
+            json!({"text": "Brano"}), json!({"text": " • "}),
+            artist_run("Intifaya", "UC1"), json!({"text": ", Rayan, "}), artist_run("18K", "UC2"), json!({"text": " e Macello"}),
+            json!({"text": " • RIVOLUZIONANDO MIXTAPE • 3:33"}),
+        ];
+        let p = split_subtitle(&rs);
+        assert_eq!(p.artists, "Intifaya, Rayan, 18K e Macello");
+        assert_eq!(p.duration_sec, 213);
+        assert_eq!(p.main_artist.as_deref(), Some("Intifaya"));
+        // Un solo artista con link seguito da uno senza: "MONOPOLIO".
+        let rs = vec![
+            artist_run("TY1", "UC3"), json!({"text": ", "}), artist_run("Kid Yugi", "UC4"), json!({"text": " e Nerissima Serpe"}),
+            json!({"text": " • DJUNGLE UNCHAINED • 2:42"}),
+        ];
+        assert_eq!(split_subtitle(&rs).artists, "TY1, Kid Yugi e Nerissima Serpe");
     }
 
     #[test]

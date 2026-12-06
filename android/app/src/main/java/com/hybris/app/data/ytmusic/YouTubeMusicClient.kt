@@ -28,6 +28,16 @@ data class ArtistItem(val id: String, val name: String, val subtitle: String, va
 /** Dove porta un brano: i suoi artisti e il suo album (null per i video senza album). */
 data class SongLinks(val artists: List<ArtistItem>, val album: AlbumItem?) {
     companion object {
+        private val featGroup = Regex("""[(\[]\s*(?:con|feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]""", RegexOption.IGNORE_CASE)
+
+        /** Nomi nei feat del titolo: "KOPI LUWAK (con Kid Yugi e Marracash)" → Kid Yugi, Marracash. Al più 4. */
+        fun featuredNames(title: String): List<String> =
+            featGroup.findAll(title)
+                .flatMap { m -> com.hybris.app.ui.components.ArtistNames.parts(m.groupValues[1]).map { it.name.trim() } }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+                .take(4).toList()
+
         /**
          * Artisti di un videoclip corretti con quelli del brano corrispondente: prima quelli del
          * brano (canali giusti), poi quelli del video con un nome che il brano non ha.
@@ -530,7 +540,8 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                 val byline = r.obj("longBylineText")?.arr("runs").objects()
                 val linked = byline.filter { pageTypeOf(it.obj("navigationEndpoint")) == PAGE_ARTIST }
                     .map { it.str("text").trim() }
-                val artist = linked.joinToString(", ")
+                val fields = byline.joinToString("") { it.str("text") }.split(" • ").map { it.trim() }.filter { it.isNotEmpty() }
+                val artist = (if (linked.isEmpty()) "" else artistField(fields, linked))
                     .ifBlank { byline.firstOrNull()?.str("text")?.trim().orEmpty() }
                     .ifBlank { "Artista sconosciuto" }
                 val duration = parseDuration(runsText(r.obj("lengthText"))) ?: 0L
@@ -823,14 +834,9 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
             .map { it.str("text").trim() }
         val duration = fields.firstNotNullOfOrNull { parseDuration(it) } ?: 0L
         val artists = when {
-            linkedArtists.isNotEmpty() -> {
-                // Conserva i separatori originali ("A e B", "A, B") tra il primo e l'ultimo artista.
-                val joined = texts.joinToString("")
-                val start = joined.indexOf(linkedArtists.first())
-                val endName = linkedArtists.last()
-                val end = joined.indexOf(endName, start.coerceAtLeast(0)) + endName.length
-                if (start >= 0 && end > start) joined.substring(start, end) else linkedArtists.joinToString(", ")
-            }
+            linkedArtists.isNotEmpty() ->
+                // Il campo artisti per intero ("A, B e C"): gli artisti senza pagina (feat) non hanno link.
+                artistField(fields.drop(if (typeLabel in TYPE_LABELS) 1 else 0), linkedArtists)
             else -> fields.drop(if (typeLabel in TYPE_LABELS) 1 else 0)
                 .firstOrNull { parseDuration(it) == null && !it.contains("riproduzioni") && !it.contains("visualizzazioni") }
                 .orEmpty()
@@ -896,6 +902,13 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         /** Solo una rete di sicurezza contro token che non finiscono: 100 brani a pagina = 50.000 brani. */
         private const val MAX_PAGES = 500
         private val TYPE_LABELS = setOf("Brano", "Video", "Episodio", "Song")
+
+        /**
+         * Il campo della riga che contiene gli artisti con link, intero: "A, B e C" anche se C non ha
+         * una pagina. Se nessun campo li contiene tutti si ricade sui nomi con link.
+         */
+        internal fun artistField(fields: List<String>, linked: List<String>): String =
+            fields.firstOrNull { f -> linked.all { f.contains(it) } } ?: linked.joinToString(", ")
         private val durationRegex = Regex("^(\\d{1,2}:)?\\d{1,2}:\\d{2}$")
         private val sizeRegex = Regex("=w\\d+-h\\d+[^/]*$")
 

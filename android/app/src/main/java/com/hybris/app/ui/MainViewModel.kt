@@ -873,9 +873,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val artists = com.hybris.app.data.ytmusic.SongLinks.preferSong(video, song?.artists.orEmpty())
             .ifEmpty { artistsOf(track) }
         val album = links?.album ?: song?.album
-        val result = com.hybris.app.data.ytmusic.SongLinks(artists, album)
-        if (links != null) songLinksCache[track.id] = result
-        if (artists.isNotEmpty()) songArtistCache[track.id] = artists
+        // Feat scritti solo nel titolo ("(con X e Y)"): si aggiungono se esiste un artista con
+        // esattamente quel nome. Mai il "primo risultato": meglio un feat in meno che quello sbagliato.
+        var complete = true
+        val norm = com.hybris.app.ui.components.ArtistNames::normalize
+        val known = artists.map { norm(it.name) }.toSet()
+        val extras = com.hybris.app.data.ytmusic.SongLinks.featuredNames(track.title)
+            .filter { norm(it).isNotEmpty() && norm(it) !in known }
+            .mapNotNull { name ->
+                runCatching { app.youTubeMusic.searchFiltered(name, SearchFilter.ARTISTS).filterIsInstance<ArtistItem>() }
+                    .onFailure { if (it is CancellationException) throw it; complete = false }
+                    .getOrNull()?.firstOrNull { norm(it.name) == norm(name) }
+            }
+        val allArtists = (artists + extras).distinctBy { it.id }
+        val result = com.hybris.app.data.ytmusic.SongLinks(allArtists, album)
+        if (links != null && complete) songLinksCache[track.id] = result
+        if (artists.isNotEmpty() && complete) songArtistCache[track.id] = allArtists
         return result
     }
 

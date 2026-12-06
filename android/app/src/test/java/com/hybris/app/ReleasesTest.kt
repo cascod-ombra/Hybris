@@ -32,6 +32,20 @@ class ReleasesTest {
         albumId = albumId, trackTitles = tracks, releasedAt = Releases.parseDate(released)
     )
 
+    @Test fun titleFeaturesAreFoundByExactNameOnly() {
+        fun t(id: String, title: String, artist: String) = Track(id, title, artist, 180, "", "")
+        val found = listOf(
+            t("k", "KOPI LUWAK (con Kid Yugi e Marracash)", "TY1"),
+            t("own", "Brivido (con Marracash)", "Marracash"),
+            t("cred", "Altro (con Marracash)", "TY1"),
+            t("other", "Brano (con Marracasha)", "TY1"),
+            t("plain", "Marracash", "Qualcuno")
+        )
+        val got = ReleasesRepository.pickTitleFeatures("Marracash", found, setOf("cred")).map { it.id }
+        assertEquals(listOf("k"), got)
+        assertEquals(emptyList<String>(), ReleasesRepository.pickTitleFeatures("", found, emptySet()).map { it.id })
+    }
+
     @Test fun yearIsReadFromSubtitles() {
         assertEquals(2026, Releases.yearOf("Singolo • 2026"))
         assertEquals(2025, Releases.yearOf("2025"))
