@@ -3,7 +3,7 @@
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
 import { Theme, Icons, Bridge, Logo, ListNow } from "theme.slint";
-import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
+import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
@@ -797,10 +797,13 @@ component ArtistHeader inherits VerticalLayout {
         }
         VerticalLayout {
             alignment: center;
-            IconBtn {
-                icon: Icons.shuffle;
+            // ListShuffleButton di Android: lo shuffle di Apple Music a tratto, 28 dp, bianco e
+            // col colore del tema quando la lista suona in casuale.
+            GlyphBtn {
+                glyph: Icons.shuffle-glyph;
+                icon-size: 28px;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text-secondary;
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : #FFFFFF;
                 clicked => { root.act("shuffle", 0); }
             }
         }
@@ -905,10 +908,10 @@ component CollectionHeader inherits VerticalLayout {
         }
         VerticalLayout {
             alignment: center;
-            IconBtn {
-                icon: Icons.shuffle;
+            GlyphBtn {
+                glyph: Icons.shuffle-glyph;
                 icon-size: 28px;
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text-secondary;
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : #FFFFFF;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 clicked => { root.act("shuffle", 0); }
             }
@@ -1295,14 +1298,16 @@ export component BlockView inherits VerticalLayout {
     // Striscia compatta del Wrapped (WrappedBannerCard di Android 1.21): una riga sola.
     if root.block.kind == BlockKind.banner: Rectangle {
         height: 44px;
-        property <color> ink: root.block.flag ? #000000 : #FFFFFF;
+        // Colori dal tema, non dal blocco: con Adattivo sfumano insieme al resto dell'app invece
+        // di scattare a sfumatura finita.
+        property <color> ink: Theme.cta-ink;
         Rectangle {
             x: 16px;
             y: 8px;
             width: parent.width - 32px;
             height: 36px;
             border-radius: 12px;
-            background: @linear-gradient(90deg, root.block.color 0%, root.block.color2 100%);
+            background: @linear-gradient(90deg, Theme.cta1 0%, Theme.cta2 100%);
             accessible-role: button;
             accessible-label: root.block.title;
             accessible-action-default => { root.act("open", 0); }
@@ -1740,7 +1745,40 @@ export component BlockView inherits VerticalLayout {
             clicked => { root.act("next", 0); }
         }
     }
-    if root.block.kind == BlockKind.bar: Rectangle {
+    // Barra con molte azioni (selezione nella playlist, BulkBar di Android): il titolo sopra e i
+    // pulsanti che vanno a capo, tutti in vista.
+    if root.block.kind == BlockKind.bar && root.block.cards.length > 3: Rectangle {
+        height: bulk.preferred-height + 8px;
+        bulk := Rectangle {
+            x: 16px;
+            y: 4px;
+            width: parent.width - 32px;
+            height: self.preferred-height;
+            border-radius: 12px;
+            background: Theme.elevated;
+            VerticalLayout {
+                padding: 8px;
+                padding-left: 16px;
+                spacing: 2px;
+                Text {
+                    text: root.block.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                FlexboxLayout {
+                    spacing: 4px;
+                    for c[j] in root.block.cards: TextBtn {
+                        text: c.title;
+                        enabled: c.state == 0;
+                        clicked => { root.act("button", j); }
+                    }
+                }
+            }
+        }
+    }
+    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3: Rectangle {
         height: 64px;
         Rectangle {
             x: 16px;

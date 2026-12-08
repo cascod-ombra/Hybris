@@ -60,12 +60,14 @@ pub enum MenuAction {
 }
 
 pub enum Dialog {
-    NewPlaylist { tracks: Vec<Track> },
+    /// `move_from`: playlist da cui togliere i brani una volta creata (Crea e sposta).
+    NewPlaylist { tracks: Vec<Track>, move_from: Option<String> },
     Rename { uid: String },
     DeletePlaylist { uid: String, name: String },
     ResetStats,
     Import { cancel: Arc<AtomicBool>, busy: bool },
-    AddTo { tracks: Vec<Track> },
+    /// `move_from`: "Sposta in playlist" dalla selezione (i brani lasciano quella playlist).
+    AddTo { tracks: Vec<Track>, move_from: Option<String> },
     Tags { tracks: Vec<Track> },
     /// Artisti e album di un brano, con Segui e ⊕ (foto degli artisti, album in salvataggio).
     Links { track: Track, load: Load<SongLinks>, photos: HashMap<String, String>, saving: bool },
@@ -552,7 +554,7 @@ impl App {
             ("library-title", "icon") => match j {
                 0 => self.open_target(Target::Stats),
                 1 => self.open_import(),
-                _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new() }),
+                _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new(), move_from: None }),
             },
             ("personal-add", "button") => self.personal_add(j),
             ("personal-source", "button") => {
@@ -794,8 +796,8 @@ impl App {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::diag::data_dir()).spawn();
             }
             ("addto-new", _) => {
-                if let Some(Dialog::AddTo { tracks }) = self.dialog.take() {
-                    self.open_dialog(Dialog::NewPlaylist { tracks });
+                if let Some(Dialog::AddTo { tracks, move_from }) = self.dialog.take() {
+                    self.open_dialog(Dialog::NewPlaylist { tracks, move_from });
                 }
             }
             ("tags-dialog", "pill") => {
@@ -881,11 +883,36 @@ impl App {
                 self.render();
             }
             3 => self.open_dialog(Dialog::Rename { uid }),
+            4 => self.pick_playlist_cover(uid),
+            5 if crate::playlistcover::get(&uid).is_some() => {
+                crate::playlistcover::clear(&uid);
+                self.toast(tr("Copertina automatica"));
+                self.render();
+            }
             _ => {
                 let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
                 self.open_dialog(Dialog::DeletePlaylist { uid, name });
             }
         }
+    }
+
+    /// Copertina della playlist da un'immagine scelta dal PC (fuori dal thread dell'interfaccia).
+    fn pick_playlist_cover(&mut self, uid: String) {
+        let owner = crate::win::foreground();
+        std::thread::spawn(move || {
+            let filter = tr("Immagini\0*.jpg;*.jpeg;*.png;*.webp\0Tutti i file\0*.*\0\0");
+            let Some(path) = crate::win::open_files(owner, tr("Scegli un'immagine"), filter).into_iter().next() else { return };
+            let r = crate::playlistcover::set(&uid, &path);
+            if let Err(e) = &r {
+                crate::diag::log(format!("{}: {e}", tr("Copertina della playlist non salvata")));
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                with_app(move |app| {
+                    app.toast(if r.is_ok() { tr("Copertina cambiata") } else { tr("Immagine non usabile come copertina") });
+                    app.render();
+                })
+            });
+        });
     }
 
     /// Brani offline con i loro dati dalla libreria, dal più recente.
@@ -1032,6 +1059,8 @@ impl App {
         let lv = LocalView { uid: uid.clone(), searching: v.searching, query: v.query.clone(), filter: v.filter.clone(), tags_open: false, selection: None, edit: false, undo: None, meta: None, suggest: None, round: 0 };
         let (visible, _) = self.local_visible(&lv);
         let chosen: Vec<Track> = visible.iter().filter(|t| sel.contains(&t.id)).cloned().collect();
+        // Stesso ordine dei pulsanti della barra (build_local): come BulkBar di Android.
+        let here: Vec<Track> = chosen.iter().filter(|t| crate::personal::is_here(&t.id)).cloned().collect();
         match j {
             0 => {
                 let all: BTreeSet<String> = visible.iter().map(|t| t.id.clone()).collect();
@@ -1040,21 +1069,35 @@ impl App {
                 }
                 self.render();
             }
-            1 if !chosen.is_empty() => self.add_to_playlist(chosen),
-            2 if !chosen.is_empty() => self.edit_tags(chosen),
-            3 if !chosen.is_empty() => {
+            1 if !here.is_empty() => {
+                let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
+                self.play_tracks(&here, 0, &name, false, false);
+            }
+            2 if !here.is_empty() => {
+                self.player.send(Cmd::Enqueue(here, true));
+                self.toast(tr("Riprodotto dopo il brano in ascolto"));
+            }
+            3 if !here.is_empty() => {
+                self.player.send(Cmd::Enqueue(here, false));
+                self.toast(tr("Aggiunto alla coda"));
+            }
+            1..=3 if !chosen.is_empty() => self.toast(tr("Questo file è solo sull'altro dispositivo")),
+            4 if !chosen.is_empty() => self.add_to_playlist(chosen),
+            5 if !chosen.is_empty() => self.move_to_playlist(chosen, uid),
+            6 if !chosen.is_empty() => self.download_tracks(chosen),
+            7 if !chosen.is_empty() => {
                 let all_fav = chosen.iter().all(|t| self.lib.is_favorite(&t.id));
                 self.lib.set_favorites(&chosen, !all_fav);
                 self.toast(if all_fav { tr("Tolti dai preferiti") } else { tr("Aggiunti ai preferiti") });
                 self.update_track_flags();
                 self.render();
             }
-            4 if !chosen.is_empty() => self.download_tracks(chosen),
-            5 if !chosen.is_empty() => {
+            8 if !chosen.is_empty() => self.edit_tags(chosen),
+            9 if !chosen.is_empty() => {
                 let ids = chosen.iter().map(|t| t.id.clone()).collect();
                 self.remove_with_undo(&uid, ids);
             }
-            6 => {
+            10 => {
                 if let Some(v) = self.top_local() {
                     v.selection = None;
                 }
@@ -1354,7 +1397,26 @@ impl App {
         if tracks.is_empty() {
             return;
         }
-        self.open_dialog(Dialog::AddTo { tracks });
+        self.open_dialog(Dialog::AddTo { tracks, move_from: None });
+    }
+
+    /// "Sposta" della selezione (Android 1.30+): si sceglie la playlist, i brani lasciano questa
+    /// (con Annulla, come Rimuovi).
+    fn move_to_playlist(&mut self, tracks: Vec<Track>, from: String) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.open_dialog(Dialog::AddTo { tracks, move_from: Some(from) });
+    }
+
+    /// Dopo un "Sposta": via dalla playlist di partenza e messaggio come Android (moveTracks).
+    fn finish_move(&mut self, from: &str, tracks: &[Track], name: &str) {
+        let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        self.remove_with_undo(from, ids);
+        if let Some(v) = self.top_local() {
+            v.selection = None;
+        }
+        self.toast(if tracks.len() == 1 { tf!("Spostato in \"{0}\"", name) } else { tf!("{0} brani spostati in \"{1}\"", tracks.len(), name) });
     }
 
     // ------------------------------------------------------------------ ricerca
@@ -1652,14 +1714,15 @@ impl App {
                 tr("Annulla"),
             ),
             Dialog::Import { busy, .. } => (0, tr("Importa playlist").into(), tr("Incolla il link di una playlist pubblica YouTube o Spotify.").into(), !*busy, "https://…", if *busy { "" } else { tr("Importa") }, false, tr("Annulla")),
-            Dialog::AddTo { .. } => {
-                blocks.push(B { kind: K::Browse, title: tr("Nuova playlist").into(), icon: Ic::Add, ..Default::default() });
+            Dialog::AddTo { move_from, .. } => {
+                let moving = move_from.is_some();
+                blocks.push(B { kind: K::Browse, title: if moving { tr("Crea e sposta").into() } else { tr("Nuova playlist").into() }, icon: Ic::Add, ..Default::default() });
                 acts.push(Act::Key("addto-new"));
-                for p in self.lib.playlists() {
+                for p in self.lib.playlists().into_iter().filter(|p| move_from.as_deref() != Some(p.uid.as_str())) {
                     blocks.push(B { kind: K::Browse, title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() });
                     acts.push(Act::Open(Target::Local(p.uid.clone())));
                 }
-                (2, tr("Aggiungi a playlist").into(), String::new(), false, "", "", false, tr("Annulla"))
+                (2, if moving { tr("Sposta in playlist").into() } else { tr("Aggiungi a playlist").into() }, String::new(), false, "", "", false, tr("Annulla"))
             }
             Dialog::Tags { tracks } => {
                 let (title, body) = match tracks.as_slice() {
@@ -1798,11 +1861,16 @@ impl App {
 
     fn dialog_open_target(&mut self, target: Target) {
         match (&self.dialog, target) {
-            (Some(Dialog::AddTo { tracks }), Target::Local(uid)) => {
-                let tracks = tracks.clone();
+            (Some(Dialog::AddTo { tracks, move_from }), Target::Local(uid)) => {
+                let (tracks, move_from) = (tracks.clone(), move_from.clone());
                 let n = self.lib.add_to_playlist(&uid, &tracks);
                 let name = self.lib.playlist(&uid).map(|p| p.name.clone()).unwrap_or_default();
                 self.close_dialog();
+                if let Some(from) = move_from {
+                    self.finish_move(&from, &tracks, &name);
+                    self.render();
+                    return;
+                }
                 self.toast(if n == 0 { tf!("Già in \"{name}\""; name = name) } else { tf!("Aggiunto a \"{name}\""; name = name) });
                 self.render();
             }
@@ -1853,14 +1921,17 @@ impl App {
             Err(d) => d,
         };
         match d {
-            Dialog::NewPlaylist { tracks } => {
+            Dialog::NewPlaylist { tracks, move_from } => {
                 if text.is_empty() {
-                    self.dialog = Some(Dialog::NewPlaylist { tracks });
+                    self.dialog = Some(Dialog::NewPlaylist { tracks, move_from });
                     return;
                 }
                 let uid = self.lib.create_playlist(&text, "local", None, &tracks);
                 self.close_dialog();
-                if tracks.is_empty() {
+                if let Some(from) = move_from {
+                    self.finish_move(&from, &tracks, &text);
+                    self.render();
+                } else if tracks.is_empty() {
                     self.toast(tf!("Playlist \"{text}\" creata"; text = text));
                     self.open_target(Target::Local(uid));
                 } else {

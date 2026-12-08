@@ -66,7 +66,7 @@ pub fn icon(i: &Icons, ic: Ic) -> SharedString {
         Ic::None => SharedString::new(),
         Ic::Play => i.get_play(),
         Ic::Pause => i.get_pause(),
-        Ic::Shuffle => i.get_shuffle(),
+        Ic::Shuffle => i.get_shuffle_glyph(),
         Ic::Smart => i.get_auto_awesome(),
         Ic::Add => i.get_add(),
         Ic::Search => i.get_search(),
@@ -376,6 +376,10 @@ thread_local! {
     static IN_FLIGHT: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     /// Tentativi già fatti per le copertine non arrivate per un errore di rete.
     static RETRY: RefCell<HashMap<String, u32>> = RefCell::new(HashMap::new());
+    /// Copertine non trovate (né l'indirizzo né le sue riserve), con l'ora: non si chiedono di
+    /// continuo, ma passato [MISS_FOR] una riga ridisegnata la richiede (come Coil su Android,
+    /// che non ricorda gli errori). Prima restavano vuote fino al riavvio.
+    static MISSED: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
 }
 
@@ -404,6 +408,9 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
     if COVERS.with(|c| c.borrow().map.contains_key(&key)) {
         return true;
     }
+    if MISSED.with(|m| m.borrow().get(&key).is_some_and(|at| at.elapsed() < MISS_FOR)) {
+        return false;
+    }
     if IN_FLIGHT.with(|f| f.borrow_mut().insert(key)) {
         LOADER.with(|l| {
             if let Some(l) = l.borrow().as_ref() {
@@ -417,9 +424,13 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
 /// Altri tentativi per una copertina non arrivata per un errore di rete (dopo 8, 16, 24 s).
 const RETRIES: u32 = 3;
 
-/// Copertina scaricata (o mancante: immagine vuota, così non si richiede di continuo).
+/// Dopo quanto una copertina non trovata si può richiedere.
+const MISS_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Copertina scaricata, o mancante: allora non entra in cache (si ricorda solo in MISSED, a tempo).
 pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
     IN_FLIGHT.with(|f| f.borrow_mut().remove(&done.key));
+    let found = done.pixels.is_some();
     let (image, bytes) = match done.pixels {
         Some(px) => {
             let (w, h) = px.dimensions();
@@ -446,9 +457,13 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
                 request(&u, size, tint);
             });
         }
+    } else if found {
+        RETRY.with(|r| r.borrow_mut().remove(&done.key));
+        MISSED.with(|m| m.borrow_mut().remove(&done.key));
+        COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     } else {
         RETRY.with(|r| r.borrow_mut().remove(&done.key));
-        COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
+        MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), std::time::Instant::now()));
     }
     (url.to_string(), size, entry)
 }

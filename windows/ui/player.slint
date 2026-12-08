@@ -240,7 +240,7 @@ component LyricText inherits Rectangle {
         width: parent.width;
         text: root.text == "" ? "♪" : root.text;
         color: root.state == 0 ? #FFFFFF : root.state < 0 ? #FFFFFF.with-alpha(0.45) : Theme.text-secondary.with-alpha(0.75);
-        animate color { duration: 300ms; easing: ease-out; }
+        animate color { duration: Theme.fading ? 0ms : 300ms; easing: ease-out; }
         font-size: root.state == 0 ? 24px : 21px;
         font-weight: root.state == 0 ? 700 : 600;
         wrap: word-wrap;

@@ -68,7 +68,7 @@ pub fn add_row(t: &Track, added: bool) -> B {
         kind: K::Browse,
         title: t.title.clone(),
         subtitle: if t.duration.is_empty() { t.artists.clone() } else { format!("{} • {}", t.artists, t.duration) },
-        cover: t.thumbnail.clone(),
+        cover: t.low_thumb(),
         icon: if added { Ic::CheckCircle } else { Ic::AddCircle },
         favorite: added,
         extra: if added { tf!("Togli {}", t.title) } else { tf!("Aggiungi {}", t.title) },

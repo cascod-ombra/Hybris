@@ -759,6 +759,25 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     if let Some(dir) = std::env::var_os("HYBRIS_SHOTS") {
         shots(&ui, PathBuf::from(dir));
     }
+    // Prova della sfumatura Adattivo: suona i recenti, poi passa al brano dopo due
+    // volte (sempre in pausa), registra i fotogrammi (accent.rs) e si chiude.
+    if std::env::var_os("HYBRIS_ACCENT_REC").is_some() {
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 860.0));
+        slint::Timer::single_shot(Duration::from_secs(2), || {
+            with_app(|app| {
+                let recent = app.lib.recent(40);
+                app.play_tracks(&recent, 0, tr("Ascoltati di recente"), false, false);
+            })
+        });
+        slint::Timer::single_shot(Duration::from_millis(3000), || with_app(|app| app.player.send(Cmd::Toggle)));
+        for at in [8_000u64, 15_000] {
+            slint::Timer::single_shot(Duration::from_millis(at), || with_app(|app| app.player.send(Cmd::Next)));
+            slint::Timer::single_shot(Duration::from_millis(at + 600), || with_app(|app| app.player.send(Cmd::Toggle)));
+        }
+        slint::Timer::single_shot(Duration::from_secs(22), || {
+            let _ = slint::quit_event_loop();
+        });
+    }
     if std::env::var_os("HYBRIS_TOUR").is_some() {
         tour::start(&ui);
     }
@@ -772,7 +791,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -856,9 +875,17 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 // Pulsanti di una playlist: normali, poi Pausa e Casuale accesi mentre suona, poi in pausa.
                 Some("lista") => with_app(|app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
+                        // HYBRIS_SHOTS_COVER=<immagine>: prima la si mette come copertina della playlist.
+                        if let Some(img) = std::env::var_os("HYBRIS_SHOTS_COVER") {
+                            if let Err(e) = crate::playlistcover::set(&p.uid, std::path::Path::new(&img)) {
+                                diag::log(format!("shots: copertina: {e}"));
+                            }
+                        }
                         app.open_target(pages::Target::Local(p.uid));
                     }
                 }),
+                // Barra di selezione (tasto "Seleziona brani" della playlist aperta).
+                Some("lista-sel") => with_app(|app| app.back_action(1)),
                 Some("lista-attiva") => with_app(|app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
                         let list = app.lib.playlist_tracks(&p.uid);

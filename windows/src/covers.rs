@@ -183,6 +183,11 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
         let img = crate::personal::art_bytes(url).and_then(|b| prepare(&b, url));
         return (img, Src::Disk, 0);
     }
+    // Copertina di playlist scelta a mano: file nella cartella dell'app.
+    if url.starts_with(crate::playlistcover::SCHEME) {
+        let img = crate::playlistcover::bytes(url).and_then(|b| prepare(&b, url));
+        return (img, Src::Disk, 0);
+    }
     // Riquadri di Sfoglia tutto: si ritaglia una parte ingrandita, quindi si chiede più grande.
     let (duo, url) = match parse_duo(url) {
         Some((t, u)) => (Some(t), u),
@@ -192,14 +197,14 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
     // Fotogrammi dei video in grande: maxresdefault (1280x720, senza bande) al posto
     // di hq/sd (480x360 e 640x480); se il video non l'ha, quello di prima.
     let big = big_frame(url, want);
-    let mut bytes = 0;
-    let mut src = Src::Missing;
+    let bytes = std::cell::Cell::new(0usize);
+    let src = std::cell::Cell::new(Src::Missing);
     let disk = DISK.get();
-    let mut get = |u: &str, crop: &str| {
+    let get = |u: &str, crop: &str| {
         if let Some(d) = disk {
             if let Some(b) = d.get(u) {
                 if let Some(img) = prepare(&b, crop) {
-                    src = Src::Disk;
+                    src.set(Src::Disk);
                     return Some(img);
                 }
                 d.remove(u);
@@ -220,12 +225,12 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
         }
         match got {
             Fetched::Bytes(b) => {
-                bytes += b.len();
+                bytes.set(bytes.get() + b.len());
                 let img = prepare(&b, crop)?;
                 if let Some(d) = disk {
                     d.put(u, &b);
                 }
-                src = Src::Net;
+                src.set(Src::Net);
                 Some(img)
             }
             Fetched::NotFound => {
@@ -235,17 +240,28 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
                 None
             }
             Fetched::Failed => {
-                src = Src::Failed;
+                src.set(Src::Failed);
                 None
             }
         }
     };
-    let img = big.as_deref().and_then(|u| get(u, u)).or_else(|| get(&sized_url(url, want), url));
+    let mut img = big.as_deref().and_then(|u| get(u, u)).or_else(|| get(&sized_url(url, want), url));
+    // Indirizzo che non c'è o immagine rovinata: le riserve (la misura originale, gli altri
+    // fotogrammi dello stesso video), come fa Android con lowResThumbUrl. Non dopo un errore di
+    // rete: lì si riprova lo stesso indirizzo più tardi.
+    if img.is_none() && src.get() != Src::Failed {
+        for alt in fallbacks(url, want) {
+            img = get(&alt, &alt);
+            if img.is_some() || src.get() == Src::Failed {
+                break;
+            }
+        }
+    }
     let img = img.map(|img| match duo {
         Some(t) => duotone(&img, t),
         None => img,
     });
-    (img, src, bytes)
+    (img, src.get(), bytes.get())
 }
 
 enum Fetched {
@@ -278,6 +294,26 @@ pub fn big_frame(url: &str, px: u32) -> Option<String> {
     }
     let re = regex_lite::Regex::new(r"^(https://i\.ytimg\.com/vi(?:_webp)?/[^/]+/)(?:mq|hq|sd)default\.(?:jpg|webp)(?:\?.*)?$").expect("regex");
     re.captures(url).map(|c| format!("{}maxresdefault.jpg", &c[1]))
+}
+
+/// Indirizzi di riserva per una copertina non trovata: la misura originale se è stata cambiata,
+/// poi per i fotogrammi dei video quelli che YouTube ha sempre (hq, poi mq).
+pub fn fallbacks(url: &str, size: u32) -> Vec<String> {
+    let mut out = Vec::new();
+    let sized = sized_url(url, size);
+    if sized != url {
+        out.push(url.to_string());
+    }
+    let re = regex_lite::Regex::new(r"^https://i\.ytimg\.com/vi(?:_webp)?/([^/]+)/").expect("regex");
+    if let Some(c) = re.captures(url) {
+        for f in ["hqdefault", "mqdefault"] {
+            let alt = format!("https://i.ytimg.com/vi/{}/{f}.jpg", &c[1]);
+            if !url.starts_with(&alt) {
+                out.push(alt);
+            }
+        }
+    }
+    out
 }
 
 /// Le copertine di YouTube Music (googleusercontent) si chiedono già della misura giusta.
@@ -422,6 +458,21 @@ mod tests {
         assert_eq!(big_frame("https://lh3.googleusercontent.com/x=w544-h544", 1080), None);
         let yt = "https://i.ytimg.com/vi/x/hqdefault.jpg?sqp=1";
         assert_eq!(sized_url(yt, 544), yt);
+    }
+
+    #[test]
+    fn fallbacks_try_original_size_then_other_frames() {
+        assert_eq!(
+            fallbacks("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj", 544),
+            vec!["https://lh3.googleusercontent.com/abc=w120-h120-l90-rj".to_string()]
+        );
+        assert_eq!(
+            fallbacks("https://i.ytimg.com/vi/xyz/sddefault.jpg?sqp=1", 192),
+            vec!["https://i.ytimg.com/vi/xyz/hqdefault.jpg".to_string(), "https://i.ytimg.com/vi/xyz/mqdefault.jpg".to_string()]
+        );
+        // Già il fotogramma di riserva: niente giri a vuoto su se stesso.
+        assert_eq!(fallbacks("https://i.ytimg.com/vi/xyz/mqdefault.jpg", 56), vec!["https://i.ytimg.com/vi/xyz/hqdefault.jpg".to_string()]);
+        assert!(fallbacks("https://example.com/a.jpg", 56).is_empty());
     }
 
     #[test]

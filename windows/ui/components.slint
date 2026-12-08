@@ -246,7 +246,7 @@ export component Chip inherits Rectangle {
     min-width: lbl.preferred-width + (root.icon != "" ? 50px : 28px);
     border-radius: root.height / 2;
     background: root.selected ? root.tint : (ta.has-hover ? #FFFFFF26 : #FFFFFF1A);
-    animate background { duration: 180ms; }
+    animate background { duration: Theme.fading ? 0ms : 180ms; }
     property <color> ink: root.selected ? (root.tint == Theme.accent ? Theme.on-accent : #FFFFFF) : #FFFFFF;
     accessible-role: button;
     accessible-label: root.text;
@@ -324,7 +324,7 @@ export component Pill inherits Rectangle {
     background: root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.brighter(0.3) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.style == 1 ? 1px : 0px;
     border-color: root.active ? Theme.accent : Theme.outline;
-    animate border-color { duration: 200ms; }
+    animate border-color { duration: Theme.fading ? 0ms : 200ms; }
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -344,14 +344,21 @@ export component Pill inherits Rectangle {
                 width: 18px;
                 height: 18px;
                 commands: root.icon;
-                fill: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
-                animate fill { duration: 200ms; }
+                // Lo shuffle di Apple Music (ShuffleGlyph di Android) è a tratto, gli altri pieni.
+                property <bool> stroked: root.icon == Icons.shuffle-glyph;
+                property <color> ink: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
+                animate ink { duration: Theme.fading ? 0ms : 200ms; }
+                fill: self.stroked ? transparent : self.ink;
+                stroke: self.stroked ? self.ink : transparent;
+                stroke-width: self.stroked ? 2px * 18 / 24 : 0px;
+                stroke-line-cap: round;
+                stroke-line-join: round;
             }
         }
         lbl := Text {
             text: root.text;
             color: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
-            animate color { duration: 200ms; }
+            animate color { duration: Theme.fading ? 0ms : 200ms; }
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;

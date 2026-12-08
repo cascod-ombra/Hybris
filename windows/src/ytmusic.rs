@@ -197,6 +197,9 @@ pub struct PlaylistPage {
 pub struct SongLinks {
     pub artists: Vec<ArtistItem>,
     pub album: Option<AlbumItem>,
+    /// Una ricerca dei feat del titolo non è riuscita: mancano forse degli artisti, da non
+    /// tenere come risposta definitiva.
+    pub incomplete: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -213,6 +216,8 @@ pub struct CreditedSong {
     pub artist_ids: Vec<String>,
     pub album_id: Option<String>,
     pub album_title: Option<String>,
+    /// Campo artisti come lo dà YouTube Music, senza i feat aggiunti dal titolo.
+    pub credited_artists: String,
 }
 
 #[derive(Debug)]
@@ -335,6 +340,87 @@ fn artist_field(fields: &[&str], linked: &[&str]) -> String {
     fields.iter().find(|f| linked.iter().all(|l| f.contains(l))).map(|f| f.to_string()).unwrap_or_else(|| linked.join(", "))
 }
 
+/// Separatori tra i nomi in un campo artisti (come ArtistNames.parts su Android).
+static NAME_SEPARATOR: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+    regex_lite::Regex::new(r"(?i)\s*(?:,|&|\+|/|\s(?:e|x|and|con|with|feat\.?|ft\.?|featuring)\s)\s*").expect("regex")
+});
+/// Gruppo di feat nel titolo: "(con X e Y)", "[feat. X]", "(ft X)", "(featuring X)".
+static FEAT_GROUP: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
+    regex_lite::Regex::new(r"(?i)[(\[]\s*(?:con|feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]").expect("regex")
+});
+
+/// Nome confrontabile: minuscolo, solo lettere e cifre ("Kid Yugi" → "kidyugi").
+pub fn normalize_name(s: &str) -> String {
+    s.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// I nomi di un campo artisti: "TY1, Kid Yugi e Marracash" → TY1, Kid Yugi, Marracash.
+pub fn artist_name_parts(text: &str) -> Vec<String> {
+    NAME_SEPARATOR.split(text).map(str::trim).filter(|p| !normalize_name(p).is_empty()).map(String::from).collect()
+}
+
+/// Nomi nei feat del titolo: "KOPI LUWAK (con Kid Yugi e Marracash)" → Kid Yugi, Marracash. Al più 4.
+pub fn featured_names(title: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in FEAT_GROUP.captures_iter(title) {
+        for name in artist_name_parts(c.get(1).map_or("", |m| m.as_str())) {
+            if !out.iter().any(|o| o.to_lowercase() == name.to_lowercase()) {
+                out.push(name);
+            }
+        }
+    }
+    out.truncate(4);
+    out
+}
+
+/// Aggiunge al campo artisti i feat scritti solo nel titolo ("KOPI LUWAK (con Kid Yugi e
+/// Marracash)" di TY1 → "TY1, Kid Yugi e Marracash"), così si leggono anche sotto il titolo.
+/// Quelli già presenti non si ripetono.
+pub fn with_title_feats(title: &str, artist: &str) -> String {
+    let have: std::collections::HashSet<String> = artist_name_parts(artist).iter().map(|p| normalize_name(p)).collect();
+    let extra: Vec<String> = featured_names(title)
+        .into_iter()
+        .filter(|n| {
+            let k = normalize_name(n);
+            !k.is_empty() && !have.contains(&k)
+        })
+        .collect();
+    if extra.is_empty() || artist.trim().is_empty() || artist == "Artista sconosciuto" {
+        return artist.to_string();
+    }
+    let tail = match extra.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} e {}", rest.join(", "), last),
+        None => return artist.to_string(),
+    };
+    format!("{artist}, {tail}")
+}
+
+/// Artisti dei feat scritti solo nel titolo, cercati per nome: si aggiunge solo un artista con
+/// esattamente quel nome, mai il "primo risultato" (meglio un feat in meno che quello sbagliato).
+/// Restituisce false se una ricerca non è riuscita.
+fn add_title_feat_artists(artists: &mut Vec<ArtistItem>, title: &str, search: impl Fn(&str) -> R<Vec<ArtistItem>>) -> bool {
+    let mut complete = true;
+    let known: std::collections::HashSet<String> = artists.iter().map(|a| normalize_name(&a.name)).collect();
+    for name in featured_names(title) {
+        let wanted = normalize_name(&name);
+        if wanted.is_empty() || known.contains(&wanted) {
+            continue;
+        }
+        match search(&name) {
+            Ok(found) => {
+                if let Some(a) = found.into_iter().find(|a| normalize_name(&a.name) == wanted) {
+                    if !artists.iter().any(|x| x.id == a.id) {
+                        artists.push(a);
+                    }
+                }
+            }
+            Err(_) => complete = false,
+        }
+    }
+    complete
+}
+
 /// "Brano • The Chainsmokers e Coldplay • Memories • 4:03" → tipo, artisti, durata.
 fn split_subtitle(rs: &[Value]) -> SubtitleParts {
     let texts: Vec<&str> = rs.iter().map(|r| str_of(r, "text")).collect();
@@ -424,7 +510,7 @@ fn parse_list_item(r: &Value, default_artist: Option<&str>, default_thumb: &str)
             return Some(Parsed::Episode(t));
         }
         let main = parts.main_artist.clone().or_else(|| if parts.artists.is_empty() { default_artist.map(str::to_string) } else { None });
-        let mut t = make_track(vid, title, &artist, duration, &thumb);
+        let mut t = make_track(vid, title, &with_title_feats(title, &artist), duration, &thumb);
         t.plays = plays;
         t.main_artist = main.unwrap_or_default();
         return Some(Parsed::Song(t, is_video));
@@ -474,7 +560,7 @@ fn parse_top_card(card: &Value) -> Option<TopResult> {
         }
         let parts = split_subtitle(sub_runs);
         let artist = if parts.artists.is_empty() { "Artista sconosciuto".to_string() } else { parts.artists };
-        let mut t = make_track(vid, title, &artist, parts.duration_sec, &thumb);
+        let mut t = make_track(vid, title, &with_title_feats(title, &artist), parts.duration_sec, &thumb);
         t.main_artist = parts.main_artist.unwrap_or_default();
         return Some(TopResult::Song(t));
     }
@@ -760,7 +846,7 @@ impl YtMusic<'_> {
             }
             let dur = parse_duration(&runs_text(r.get("lengthText"))).unwrap_or(0);
             let thumb = best_thumb(r.get("thumbnail"), 226);
-            let mut t = make_track(id, &title, &artist, dur, &thumb);
+            let mut t = make_track(id, &title, &with_title_feats(&title, &artist), dur, &thumb);
             t.main_artist = linked.first().map(|s| s.to_string()).unwrap_or_default();
             out.push(t);
         }
@@ -804,7 +890,7 @@ impl YtMusic<'_> {
             .iter()
             .find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM))
             .and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|rf| AlbumItem { id: rf.browse_id, title: str_of(x, "text").trim().into(), ..Default::default() }));
-        Ok(SongLinks { artists, album })
+        Ok(SongLinks { artists, album, incomplete: false })
     }
 
     /// Come [song_links], ma pronto da mostrare: foto degli artisti, copertina dell'album e,
@@ -838,6 +924,12 @@ impl YtMusic<'_> {
                 }
             }
         }
+        // Feat scritti solo nel titolo ("(con X e Y)"): si aggiungono se esiste un artista con
+        // esattamente quel nome. Se una ricerca fallisce la risposta non è definitiva.
+        let complete = add_title_feat_artists(&mut l.artists, &track.title, |name| {
+            Ok(self.search_filtered(name, SearchFilter::Artists)?.into_iter().filter_map(|f| if let Filtered::Artist(a) = f { Some(a) } else { None }).collect())
+        });
+        l.incomplete = !complete;
         for a in l.artists.iter_mut().filter(|a| a.thumb.is_empty()) {
             if let Ok(page) = self.artist(&a.id) {
                 a.thumb = page.image;
@@ -894,27 +986,38 @@ impl YtMusic<'_> {
         if let Some(c) = v.get("contents") {
             walk(c, &mut rows);
         }
-        let out: Vec<CreditedSong> = rows
-            .into_iter()
-            .filter_map(|r| {
-                let Some(Parsed::Song(track, _)) = parse_list_item(r, None, "") else { return None };
-                let cols = flex_columns(r);
-                let artist_ids = runs(cols.get(1).copied().flatten())
-                    .iter()
-                    .filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST))
-                    .filter_map(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id))
-                    .collect();
-                let album_run = cols.iter().skip(2).flat_map(|c| runs(*c).iter()).find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM));
-                Some(CreditedSong {
-                    track,
-                    artist_ids,
-                    album_id: album_run.and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id)),
-                    album_title: album_run.map(|x| str_of(x, "text").to_string()).filter(|s| !s.is_empty()),
-                })
-            })
-            .collect();
+        let out: Vec<CreditedSong> = rows.into_iter().filter_map(|r| credited_song(r, 2)).collect();
         Ok(dedup_by(out, |c| c.track.id.clone()))
     }
+
+    /// Brani di una ricerca (filtro "Brani") con gli artisti accreditati e l'album: per trovare i
+    /// feat scritti solo nel titolo, che YouTube Music non accredita all'artista citato.
+    pub fn search_song_credits(&self, query: &str) -> R<Vec<CreditedSong>> {
+        let v = self.it.music("search", json!({"query": query, "params": SearchFilter::Songs.params()}))?;
+        let out: Vec<CreditedSong> = collect_list_items(search_sections(&v)).into_iter().filter_map(|r| credited_song(r, 1)).collect();
+        Ok(dedup_by(out, |c| c.track.id.clone()))
+    }
+}
+
+/// Riga di un brano con i canali degli artisti accreditati; l'album si cerca dalla colonna
+/// `album_from` in poi (2 in "tutti i brani" dell'artista, 1 nei risultati di ricerca).
+fn credited_song(r: &Value, album_from: usize) -> Option<CreditedSong> {
+    let Some(Parsed::Song(track, _)) = parse_list_item(r, None, "") else { return None };
+    let cols = flex_columns(r);
+    let second = runs(cols.get(1).copied().flatten());
+    let artist_ids = second
+        .iter()
+        .filter(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ARTIST))
+        .filter_map(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id))
+        .collect();
+    let album_run = cols.iter().skip(album_from).flat_map(|c| runs(*c).iter()).find(|x| page_type(x.get("navigationEndpoint")) == Some(PAGE_ALBUM));
+    Some(CreditedSong {
+        track,
+        artist_ids,
+        album_id: album_run.and_then(|x| browse_ref(x.get("navigationEndpoint")).map(|b| b.browse_id)),
+        album_title: album_run.map(|x| str_of(x, "text").to_string()).filter(|s| !s.is_empty()),
+        credited_artists: split_subtitle(second).artists,
+    })
 }
 
 fn declared_count(s: &str) -> Option<u64> {
@@ -1219,6 +1322,82 @@ mod tests {
             json!({"text": " • DJUNGLE UNCHAINED • 2:42"}),
         ];
         assert_eq!(split_subtitle(&rs).artists, "TY1, Kid Yugi e Nerissima Serpe");
+    }
+
+    #[test]
+    fn featured_names_come_from_the_title() {
+        assert_eq!(featured_names("KOPI LUWAK (con Kid Yugi e Marracash)"), ["Kid Yugi", "Marracash"]);
+        assert_eq!(featured_names("SQUALI (feat. VillaBanks & Touché) (con VillaBanks e Touché)"), ["VillaBanks", "Touché"]);
+        assert_eq!(featured_names("FANTASMI ( feat. Geolier & Marracash)"), ["Geolier", "Marracash"]);
+        assert_eq!(featured_names("Brano [ft A, B / C + D x E] (featuring F)"), ["A", "B", "C", "D"], "al più 4");
+        assert!(featured_names("Bosco Orizzontale").is_empty());
+        assert!(featured_names("Remix (Official Video)").is_empty());
+        assert!(featured_names("Canzone (contro tutti)").is_empty(), "\"con\" deve essere una parola intera");
+        assert!(featured_names("").is_empty());
+        assert_eq!(artist_name_parts("Intifaya, Rayan, 18K e Macello"), ["Intifaya", "Rayan", "18K", "Macello"]);
+        assert_eq!(artist_name_parts("A feat. B with C"), ["A", "B", "C"]);
+        assert!(artist_name_parts(" , & ").is_empty());
+        assert_eq!(normalize_name("Touché!"), "touché");
+    }
+
+    #[test]
+    fn title_feats_are_added_to_the_artist_line() {
+        assert_eq!(with_title_feats("KOPI LUWAK (con Kid Yugi e Marracash)", "TY1"), "TY1, Kid Yugi e Marracash");
+        assert_eq!(with_title_feats("Smokin' Hot (feat. 18K) (con 18K)", "Real Talk"), "Real Talk, 18K");
+        // Già presenti: nessuna ripetizione. Senza feat nel titolo o senza artista: invariato.
+        assert_eq!(with_title_feats("KOPI LUWAK (con Kid Yugi e Marracash)", "TY1, Kid Yugi e Marracash"), "TY1, Kid Yugi e Marracash");
+        assert_eq!(with_title_feats("KOPI LUWAK (con Kid Yugi e Marracash)", "TY1 & KID YUGI"), "TY1 & KID YUGI, Marracash");
+        assert_eq!(with_title_feats("Bosco Orizzontale", "Intifaya, Rayan, 18K e Macello"), "Intifaya, Rayan, 18K e Macello");
+        assert_eq!(with_title_feats("X (con Y)", "Artista sconosciuto"), "Artista sconosciuto");
+        assert_eq!(with_title_feats("X (con Y)", ""), "");
+        assert_eq!(with_title_feats("X (con A, B e C)", "Z"), "Z, A, B e C");
+    }
+
+    #[test]
+    fn title_feats_reach_parsed_rows_but_not_the_credited_field() {
+        let album_run = json!({"text": "KOPI LUWAK", "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREkopi", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ALBUM}}}}});
+        let row = song_item("kkkkkkkkkkk", "KOPI LUWAK (con Kid Yugi e Marracash)", vec![artist_run("TY1", "UCty1"), json!({"text": " • "}), album_run, json!({"text": " • 2:51"})]);
+        let r = &row["musicResponsiveListItemRenderer"];
+        let c = credited_song(r, 1).expect("brano");
+        assert_eq!(c.track.artists, "TY1, Kid Yugi e Marracash");
+        assert_eq!(c.track.main_artist, "TY1");
+        assert_eq!(c.credited_artists, "TY1");
+        assert_eq!(c.artist_ids, ["UCty1"]);
+        assert_eq!(c.album_id.as_deref(), Some("MPREkopi"));
+        // Risultato principale della ricerca: stessa regola.
+        let card = json!({
+            "title": {"runs": [{"text": "KOPI LUWAK (con Kid Yugi e Marracash)", "navigationEndpoint": {"watchEndpoint": {"videoId": "kkkkkkkkkkk"}}}]},
+            "subtitle": {"runs": [{"text": "Brano"}, {"text": " • "}, artist_run("TY1", "UCty1"), {"text": " • 2:51"}]}
+        });
+        assert!(matches!(parse_top_card(&card), Some(TopResult::Song(t)) if t.artists == "TY1, Kid Yugi e Marracash"));
+    }
+
+    #[test]
+    fn title_feat_artists_need_the_exact_name() {
+        let a = |id: &str, name: &str| ArtistItem { id: id.into(), name: name.into(), ..Default::default() };
+        let calls = std::cell::RefCell::new(Vec::<String>::new());
+        let search = |q: &str| -> R<Vec<ArtistItem>> {
+            calls.borrow_mut().push(q.to_string());
+            match q {
+                "Kid Yugi" => Ok(vec![a("UCother", "Kid Yugi Fan"), a("UCkid", "KID YUGI")]),
+                "Marracash" => Ok(vec![a("UCwrong", "Marracasha")]),
+                _ => Err(YtError::Missing("rete")),
+            }
+        };
+        let mut artists = vec![a("UCty1", "TY1")];
+        assert!(add_title_feat_artists(&mut artists, "KOPI LUWAK (con Kid Yugi e Marracash)", search));
+        assert_eq!(artists.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["UCty1", "UCkid"], "mai il primo risultato");
+        // Già tra gli artisti del brano: nessuna ricerca.
+        calls.borrow_mut().clear();
+        assert!(add_title_feat_artists(&mut artists, "X (con Kid Yugi)", search));
+        assert!(calls.borrow().is_empty());
+        assert_eq!(artists.len(), 2);
+        // Ricerca fallita: risposta incompleta, il resto resta.
+        assert!(!add_title_feat_artists(&mut artists, "Y (feat. Ignoto & Kid Yugi)", search));
+        assert_eq!(artists.len(), 2);
+        let mut none = Vec::new();
+        assert!(add_title_feat_artists(&mut none, "Senza feat", search));
+        assert!(none.is_empty());
     }
 
     #[test]

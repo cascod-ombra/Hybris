@@ -83,7 +83,7 @@ impl AccentAnim {
         }
         if let Some(s) = self.started {
             let p = (now.duration_since(s).as_secs_f32() / (TINT_MS as f32 / 1000.0)).min(1.0);
-            self.shown = self.from.lerp(self.to, fast_out_slow_in(p));
+            self.shown = self.from.lerp_oklab(self.to, fast_out_slow_in(p));
             out.accent_changed = true;
             if p >= 1.0 {
                 self.shown = self.to;
@@ -146,6 +146,7 @@ impl App {
 
     fn accent_frame(&mut self) {
         let step = self.accent.borrow_mut().step(Instant::now());
+        rec_frame(&self.ui, self.accent.borrow().shown, step.accent_changed);
         if let Some(t) = step.fired {
             let np = self.ui.global::<crate::gui::NowPlaying>();
             match t.tint {
@@ -162,12 +163,11 @@ impl App {
             }
         }
         if step.accent_changed && theme::is_adaptive(self.theme_key()) {
-            // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più).
+            // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più). Niente
+            // render() a fine sfumatura: i blocchi prendono i colori dal tema (anche il banner del
+            // Wrapped), così sfumano tutti insieme e alla fine non scatta niente.
+            self.ui.global::<super::Theme>().set_fading(!step.finished);
             apply_palette(&self.ui, &self.palette(), step.finished);
-            // I blocchi con colori calcolati in Rust (banner Wrapped, statistiche) si rifanno alla fine.
-            if step.finished {
-                self.render();
-            }
         }
         if !step.busy {
             self.accent.borrow().timer.stop();
@@ -181,6 +181,45 @@ impl App {
             theme::derived(a, theme::on_accent(a))
         } else {
             theme::palette(self.theme_key())
+        }
+    }
+}
+
+/// Prova: HYBRIS_ACCENT_REC=cartella → tempo e colore di ogni fotogramma della
+/// sfumatura in `frames.txt` e un'istantanea della finestra ogni 100 ms circa.
+fn rec_frame(ui: &super::AppWindow, shown: Rgb, changed: bool) {
+    use std::cell::Cell;
+    use std::io::Write;
+    thread_local! {
+        static T0: Cell<Option<Instant>> = const { Cell::new(None) };
+        static LAST_SHOT: Cell<Option<Instant>> = const { Cell::new(None) };
+        static N: Cell<u32> = const { Cell::new(0) };
+    }
+    let Some(dir) = std::env::var_os("HYBRIS_ACCENT_REC").map(std::path::PathBuf::from) else { return };
+    if !changed {
+        return;
+    }
+    let now = Instant::now();
+    let t0 = T0.with(|c| match c.get() {
+        Some(t) => t,
+        None => {
+            let _ = std::fs::create_dir_all(&dir);
+            c.set(Some(now));
+            now
+        }
+    });
+    let ms = now.duration_since(t0).as_millis();
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("frames.txt")) {
+        let _ = writeln!(f, "{ms} {} {} {}", shown.0, shown.1, shown.2);
+    }
+    let due = std::env::var_os("HYBRIS_ACCENT_REC_NOSHOT").is_none() && LAST_SHOT.with(|c| c.get().is_none_or(|l| now.duration_since(l).as_millis() >= 100));
+    if due {
+        LAST_SHOT.with(|c| c.set(Some(now)));
+        let n = N.with(|c| { c.set(c.get() + 1); c.get() });
+        if let Ok(buf) = ui.window().take_snapshot() {
+            if let Some(img) = image::RgbaImage::from_raw(buf.width(), buf.height(), buf.as_bytes().to_vec()) {
+                let _ = img.save(dir.join(format!("f{n:03}-{ms}.png")));
+            }
         }
     }
 }

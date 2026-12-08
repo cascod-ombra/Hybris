@@ -422,7 +422,9 @@ pub fn track_block(t: &Track, current: bool, favorite: bool, tags: &BTreeSet<Str
         kind: K::Track,
         title: t.title.clone(),
         subtitle,
-        cover: t.thumbnail.clone(),
+        // Con la riserva del fotogramma del video se il brano non ha copertina (lowResThumbUrl di
+        // Android): prima nella coda restava solo la nota.
+        cover: t.low_thumb(),
         current,
         favorite,
         tags: tags::line(tags),
@@ -656,7 +658,7 @@ impl App {
                 B {
                     kind: K::Cards,
                     value: 148.0,
-                    cards: recent.iter().map(|t| C { title: t.title.clone(), subtitle: t.artists.clone(), cover: t.thumbnail.clone(), selected: t.id == self.current_id(), ..Default::default() }).collect(),
+                    cards: recent.iter().map(|t| C { title: t.title.clone(), subtitle: t.artists.clone(), cover: t.low_thumb(), selected: t.id == self.current_id(), ..Default::default() }).collect(),
                     ..Default::default()
                 },
                 Act::Cards(Rc::new((0..recent.len()).map(|i| Act::Track(TrackAct { list: recent.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false })).collect())),
@@ -852,7 +854,7 @@ impl App {
         for i in &s.items {
             let (b, a) = match i {
                 Filtered::Song(t) => (
-                    B { kind: K::Browse, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.thumbnail.clone(), ..Default::default() },
+                    B { kind: K::Browse, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.low_thumb(), ..Default::default() },
                     Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: format!("Ricerca: {}", t.title).into(), origin: Origin::Plain, filtered: false }),
                 ),
                 Filtered::Artist(x) => (
@@ -911,7 +913,7 @@ impl App {
                         let mut list = vec![t.clone()];
                         list.extend(r.results.iter().filter(|x| x.id != t.id).cloned());
                         (
-                            B { kind: K::Top, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.thumbnail.clone(), flag: true, current: t.id == self.current_id(), ..Default::default() },
+                            B { kind: K::Top, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.low_thumb(), flag: true, current: t.id == self.current_id(), ..Default::default() },
                             Act::Track(TrackAct { list: Rc::new(list), index: 0, source: source.as_str().into(), origin: Origin::Plain, filtered: false }),
                         )
                     }
@@ -1335,8 +1337,13 @@ impl App {
             icon_card(tr("Seleziona brani"), Ic::Checklist, v.selection.is_some()),
             icon_card(tr("Modifica ordine"), Ic::Edit, v.edit),
             icon_card(tr("Rinomina"), Ic::Tag, false),
-            icon_card(tr("Elimina playlist"), Ic::Delete, false),
         ];
+        // Copertina scelta a mano (Android: "Cambia copertina" sulla copertina grande).
+        out.back_actions.push(icon_card(tr("Cambia copertina"), Ic::Palette, false));
+        if crate::playlistcover::get(&v.uid).is_some() {
+            out.back_actions.push(icon_card(tr("Usa la copertina del primo brano"), Ic::Close, false));
+        }
+        out.back_actions.push(icon_card(tr("Elimina playlist"), Ic::Delete, false));
         // Barre fisse: ricerca, selezione, modifica, annulla.
         if v.searching {
             out.fix(B::new(K::Space), Act::None);
@@ -1348,11 +1355,27 @@ impl App {
                 B {
                     kind: K::Bar,
                     title: if sel.is_empty() { tr("Seleziona i brani").into() } else if sel.len() == 1 { tr("1 selezionato").into() } else { format!("{} selezionati", sel.len()) },
-                    cards: [tr("Tutti"), tr("Aggiungi a playlist"), tr("Tag…"), tr("Preferiti"), tr("Scarica"), tr("Rimuovi"), tr("Fine")]
+                    // Azioni della BulkBar di Android 1.30+, nello stesso ordine (selection_act).
+                    cards: {
+                        let all_fav = !sel.is_empty() && sel.iter().all(|id| self.lib.is_favorite(id));
+                        [
+                            tr("Tutti"),
+                            tr("Riproduci"),
+                            tr("Riproduci dopo"),
+                            tr("In coda"),
+                            tr("Aggiungi a playlist"),
+                            tr("Sposta"),
+                            tr("Scarica"),
+                            if all_fav { tr("Togli dai preferiti") } else { tr("Preferiti") },
+                            tr("Tag…"),
+                            tr("Rimuovi"),
+                            tr("Fine"),
+                        ]
                         .iter()
                         .enumerate()
-                        .map(|(i, t)| C { title: (*t).into(), state: if i == 0 || i == 6 || !sel.is_empty() { 0 } else { 1 }, ..Default::default() })
-                        .collect(),
+                        .map(|(i, t)| C { title: (*t).into(), state: if i == 0 || i == 10 || !sel.is_empty() { 0 } else { 1 }, ..Default::default() })
+                        .collect()
+                    },
                     ..Default::default()
                 },
                 Act::Key("selection-bar"),

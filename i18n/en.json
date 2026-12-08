@@ -437,6 +437,7 @@
   "File": "File",
   "File aggiunto": "File added",
   "File audio\u0000*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wav;*.aiff;*.aif;*.webm;*.mka\u0000Tutti i file\u0000*.*\u0000\u0000": "Audio files\u0000*.mp3;*.flac;*.m4a;*.aac;*.ogg;*.oga;*.opus;*.wav;*.aiff;*.aif;*.webm;*.mka\u0000All files\u0000*.*\u0000\u0000",
+  "Immagini\u0000*.jpg;*.jpeg;*.png;*.webp\u0000Tutti i file\u0000*.*\u0000\u0000": "Images\u0000*.jpg;*.jpeg;*.png;*.webp\u0000All files\u0000*.*\u0000\u0000",
   "File di backup": "Backup file",
   "File locale": "Local file",
   "File personale": "Personal file",

@@ -19,6 +19,9 @@ export global Theme {
     in-out property <color> story2: #0B815A;
     // Tema Adattivo: il logo nelle schede della versione resta cromatico (Android 1.24).
     in-out property <bool> adaptive: false;
+    // Vero mentre il tema Adattivo sfuma verso il colore della nuova copertina: le piccole
+    // animazioni dei colori si spengono, sennò rincorrono il tema e restano indietro.
+    in-out property <bool> fading: false;
     out property <color> text: #FFFFFF;
     out property <color> hover: #FFFFFF14;
     out property <color> exclude: #E5484D;

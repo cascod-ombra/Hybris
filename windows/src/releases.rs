@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::queue::Track;
 use crate::timeutil::{Date, now_ms};
-use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, YtMusic};
+use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, CreditedSong, YtMusic, artist_name_parts, featured_names, normalize_name};
 use crate::i18n::tr;
 
 pub const NEW_WINDOW_MS: i64 = 60 * 24 * 60 * 60 * 1000;
@@ -301,12 +301,12 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
         Some(p) => p.clone(),
         None => yt.artist(id).map_err(|e| e.to_string())?,
     };
-    let stored_keys: HashSet<String> = stored.iter().map(|r| r.key()).collect();
     let mut own = of_items(&page, &page.albums, Kind::Album, now);
     own.extend(of_items(&page, &page.singles, Kind::Single, now));
     let own_ids: HashSet<String> = own.iter().map(|r| r.id.clone()).collect();
     let credits = page.all_songs.as_ref().and_then(|rf| yt.artist_credits(rf).ok()).unwrap_or_default();
-    let features: Vec<Release> = credits
+    let credited_ids: HashSet<String> = credits.iter().map(|c| c.track.id.clone()).collect();
+    let mut features: Vec<Release> = credits
         .into_iter()
         .filter(|c| c.artist_ids.iter().any(|a| a == id) && c.artist_ids.first().map(String::as_str) != Some(id) && !c.album_id.as_ref().is_some_and(|a| own_ids.contains(a)))
         .enumerate()
@@ -328,8 +328,25 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
             released_at: None,
         })
         .collect();
-    let need_year: Vec<String> =
-        features.iter().filter(|f| !stored_keys.contains(&f.key())).filter_map(|f| f.album_id.clone()).take(MAX_DETAIL_LOOKUPS).collect();
+    // Feat scritti solo nel titolo ("(con Kid Yugi e Marracash)"): YouTube Music non li accredita
+    // all'artista, quindi non sono nella sua lista. Si cercano per nome e si tengono solo quelli
+    // con un album, da cui si legge l'anno: senza anno un vecchio brano riemerso dalla ricerca
+    // sembrerebbe una novità.
+    let title_feats: Vec<Release> = title_features(yt, &page, &credited_ids, features.len(), stored, now)
+        .into_iter()
+        .filter(|t| !features.iter().any(|f| f.id == t.id))
+        .collect();
+    let title_ids: HashSet<String> = title_feats.iter().map(|t| t.id.clone()).collect();
+    features.extend(title_feats);
+    // Anno dei featuring da leggere: anche quelli salvati senza anno (oltre il limite del
+    // controllo precedente), che si completano a poco a poco.
+    let stored_with_year: HashSet<String> = stored.iter().filter(|r| r.kind == Kind::Feature && r.year.is_some()).map(|r| r.id.clone()).collect();
+    let need_year: Vec<String> = features
+        .iter()
+        .filter(|f| !stored_with_year.contains(&f.id))
+        .filter_map(|f| f.album_id.clone())
+        .take(MAX_DETAIL_LOOKUPS)
+        .collect();
     let need_tracks: Vec<String> = own
         .iter()
         .filter(|r| r.kind == Kind::Album && r.year.unwrap_or(0) >= year - 1 && !stored.iter().any(|s| s.kind == Kind::Album && s.id == r.id && !s.track_titles.is_empty()))
@@ -352,12 +369,25 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
             r
         })
         .collect();
-    fetched.extend(features.into_iter().map(|mut f| {
-        if let Some(a) = f.album_id.as_ref().and_then(|a| albums.get(a)) {
-            f.year = year_of(&a.type_and_year);
-        }
-        f
-    }));
+    fetched.extend(
+        features
+            .into_iter()
+            .map(|mut f| {
+                if let Some(a) = f.album_id.as_ref().and_then(|a| albums.get(a)) {
+                    f.year = year_of(&a.type_and_year);
+                }
+                f
+            })
+            // Feat del titolo ancora senza anno (pagina dell'album non letta): per ora fuori, si
+            // riprova al prossimo controllo.
+            .filter(|f| !title_ids.contains(&f.id) || f.year.is_some() || stored_with_year.contains(&f.id)),
+    );
+    // I feat già salvati e recenti restano anche se la ricerca non li restituisce più: senza,
+    // riapparirebbero come novità la volta dopo.
+    let fetched_keys: HashSet<String> = fetched.iter().map(Release::key).collect();
+    let carried: Vec<Release> =
+        stored.iter().filter(|r| r.kind == Kind::Feature && !fetched_keys.contains(&r.key()) && r.year.unwrap_or(0) >= year - 1).cloned().collect();
+    fetched.extend(carried);
     let mut merged = merge(stored, fetched, now, first_check);
     // Giorno di uscita di quello che può comparire in Home o nella pagina artista.
     let mut shown = home_candidates(&merged, now, year);
@@ -383,6 +413,74 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
         }
     }
     Ok((page, merged))
+}
+
+/// Tra i risultati di ricerca, i brani il cui titolo cita `name` come feat ("(con X)",
+/// "(feat. X)") e che l'artista non ha già in lista né come autore. L'autore si guarda sul campo
+/// artisti di YouTube Music, non su quello con i feat del titolo aggiunti.
+pub fn pick_title_features<'a>(name: &str, artist_id: &str, found: &'a [CreditedSong], credited_ids: &HashSet<String>) -> Vec<&'a CreditedSong> {
+    let wanted = normalize_name(name);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    found
+        .iter()
+        .filter(|c| {
+            !credited_ids.contains(&c.track.id)
+                && !c.artist_ids.iter().any(|a| a == artist_id)
+                && featured_names(&c.track.title).iter().any(|n| normalize_name(n) == wanted)
+                && !artist_name_parts(&c.credited_artists).iter().any(|n| normalize_name(n) == wanted)
+        })
+        .filter(|c| seen.insert(c.track.id.clone()))
+        .collect()
+}
+
+/// Brani in cui `page` è citato solo nel titolo; `start_at` è la posizione da cui numerarli.
+fn title_features(yt: &YtMusic, page: &ArtistPage, credited_ids: &HashSet<String>, start_at: usize, stored: &[Release], now: i64) -> Vec<Release> {
+    // Il risultato della ricerca cambia da una richiesta all'altra (la stessa query a volte
+    // include un brano e a volte no): due formulazioni e si uniscono, per perderne meno.
+    let queries = [format!("feat. {}", page.name), format!("{} feat", page.name)];
+    let found: Vec<CreditedSong> = std::thread::scope(|s| {
+        let hs: Vec<_> = queries.iter().map(|q| s.spawn(move || yt.search_song_credits(q).unwrap_or_default())).collect();
+        hs.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    let picked: Vec<&CreditedSong> = pick_title_features(&page.name, &page.id, &found, credited_ids).into_iter().take(MAX_DETAIL_LOOKUPS).collect();
+    // Già salvato: si conserva l'album noto. Nuovo: quello della riga di ricerca, altrimenti si
+    // legge dal brano.
+    let stored_album: HashMap<&str, &str> =
+        stored.iter().filter(|r| r.kind == Kind::Feature).filter_map(|r| r.album_id.as_deref().map(|a| (r.id.as_str(), a))).collect();
+    let ask: Vec<String> = picked
+        .iter()
+        .filter(|c| !stored_album.contains_key(c.track.id.as_str()) && c.album_id.is_none())
+        .map(|c| c.track.id.clone())
+        .collect();
+    let asked: HashMap<String, String> = fetch_parallel(&ask, 3, |vid| yt.song_links(vid).ok().and_then(|l| l.album).map(|a| a.id));
+    picked
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let id = &c.track.id;
+            let album_id = stored_album.get(id.as_str()).map(|a| a.to_string()).or_else(|| c.album_id.clone()).or_else(|| asked.get(id).cloned())?;
+            Some(Release {
+                artist_id: page.id.clone(),
+                artist_name: page.name.clone(),
+                id: id.clone(),
+                kind: Kind::Feature,
+                title: c.track.title.clone(),
+                subtitle: c.track.artists.clone(),
+                thumb: c.track.thumbnail.clone(),
+                year: None,
+                first_seen_at: now,
+                baseline: false,
+                position: start_at + i,
+                duration: c.track.duration.clone(),
+                album_id: Some(album_id),
+                track_titles: HashSet::new(),
+                released_at: None,
+            })
+        })
+        .collect()
 }
 
 /// Esegue `f` su ogni elemento, `width` alla volta; tiene solo i risultati riusciti.
@@ -453,5 +551,37 @@ mod tests {
         // Pagina artista senza niente di recente: l'ultima uscita in assoluto.
         let only_old = vec![rel("a", Kind::Album, Some(2019), 0, true), rel("b", Kind::Album, Some(2021), 0, true)];
         assert_eq!(for_artist(&only_old, now, 2026)[0].id, "b");
+    }
+
+    fn found(id: &str, title: &str, credited: &str, ids: &[&str]) -> CreditedSong {
+        CreditedSong {
+            // Come arriva dalla ricerca: i feat del titolo già aggiunti al campo artisti.
+            track: Track { id: id.into(), title: title.into(), artists: crate::ytmusic::with_title_feats(title, credited), ..Default::default() },
+            artist_ids: ids.iter().map(|s| s.to_string()).collect(),
+            album_id: Some(format!("MPRE{id}")),
+            album_title: None,
+            credited_artists: credited.into(),
+        }
+    }
+
+    #[test]
+    fn title_features_are_found_by_exact_name_only() {
+        let all = vec![
+            found("k", "KOPI LUWAK (con Kid Yugi e Marracash)", "TY1", &["UCty1"]),
+            found("own", "Brivido (con Marracash)", "Marracash", &["UCmarra"]),
+            found("cred", "Altro (con Marracash)", "TY1", &["UCty1"]),
+            found("other", "Brano (con Marracasha)", "TY1", &["UCty1"]),
+            found("plain", "Marracash", "Qualcuno", &["UCq"]),
+            // Accreditato con il canale ma scritto diversamente nel campo artisti.
+            found("chan", "Ancora (feat. Marracash)", "TY1 & MARRA", &["UCty1", "UCmarra"]),
+            found("k", "KOPI LUWAK (con Kid Yugi e Marracash)", "TY1", &["UCty1"]),
+        ];
+        let credited: HashSet<String> = ["cred".to_string()].into();
+        // "k" ha già "Marracash" nel campo mostrato (feat aggiunti): conta quello di YouTube Music.
+        assert!(all[0].track.artists.contains("Marracash"));
+        let got: Vec<&str> = pick_title_features("Marracash", "UCmarra", &all, &credited).into_iter().map(|c| c.track.id.as_str()).collect();
+        assert_eq!(got, ["k"]);
+        assert!(pick_title_features("", "UCmarra", &all, &HashSet::new()).is_empty());
+        assert!(pick_title_features("Nessuno", "UCx", &all, &HashSet::new()).is_empty());
     }
 }

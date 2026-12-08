@@ -343,9 +343,23 @@ impl Library {
                 name: p.name.clone(),
                 source: p.source.clone(),
                 count: p.track_ids.len(),
-                thumb: p.track_ids.first().and_then(|id| self.index.get(id)).map(|&i| self.data.tracks[i].low_thumb.clone()).unwrap_or_default(),
+                thumb: crate::playlistcover::get(&p.uid).unwrap_or_else(|| self.cover_of(&p.track_ids)),
             })
             .collect()
+    }
+
+    /// Copertina di una playlist: quella del primo brano che ne ha una (un tuo file senza
+    /// copertina in testa non lascia più la scheda vuota); se nessuno ce l'ha, il fotogramma del
+    /// primo brano di YouTube.
+    fn cover_of(&self, ids: &[String]) -> String {
+        let tracks = ids.iter().filter_map(|id| self.index.get(id).map(|&i| &self.data.tracks[i]));
+        if let Some(t) = tracks.clone().find(|t| !t.low_thumb.is_empty() || !t.high_thumb.is_empty()) {
+            return if t.low_thumb.is_empty() { t.high_thumb.clone() } else { t.low_thumb.clone() };
+        }
+        ids.iter()
+            .find(|id| !crate::personal::is_personal(id))
+            .map(|id| format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg"))
+            .unwrap_or_default()
     }
 
     pub fn playlist(&self, uid: &str) -> Option<&BPlaylist> {
@@ -404,6 +418,7 @@ impl Library {
         self.data.skipped.remove(uid);
         self.data.sorts.remove(uid);
         self.save();
+        crate::playlistcover::clear(uid);
     }
 
     /// Aggiunge in fondo i brani che mancano; restituisce quanti sono entrati davvero.

@@ -32,7 +32,7 @@ pub struct Asset {
 pub struct Update {
     /// Come la mostra l'app: "0.06(alpha)".
     pub version: String,
-    pub key: (u32, u32),
+    pub key: (u32, u32, u32),
     pub important: bool,
     /// Note della release senza la riga nascosta.
     pub notes: String,
@@ -41,12 +41,21 @@ pub struct Update {
     pub exe: Option<Asset>,
 }
 
-/// "0.05(alpha)", "0.05" o "windows-0.05-alpha" → (0, 5). Il minore è un numero: "0.10" → (0, 10).
-pub fn version_key(s: &str) -> Option<(u32, u32)> {
+/// "0.05(alpha)", "0.05" o "windows-0.05-alpha" → (0, 5, 0). Il minore è un numero: "0.10" →
+/// (0, 10, 0). Anche a tre numeri come Android 1.32.1: "0.12.1" → (0, 12, 1) (prima "12.1" non
+/// si leggeva e la release veniva saltata senza dirlo).
+pub fn version_key(s: &str) -> Option<(u32, u32, u32)> {
     let s = s.strip_prefix(TAG_PREFIX).unwrap_or(s);
     let end = s.find(|c: char| !(c.is_ascii_digit() || c == '.')).unwrap_or(s.len());
-    let (maj, min) = s[..end].split_once('.')?;
-    Some((maj.parse().ok()?, min.parse().ok()?))
+    let parts: Vec<&str> = s[..end].split('.').collect();
+    if !(2..=3).contains(&parts.len()) {
+        return None;
+    }
+    let patch = match parts.get(2) {
+        Some(p) => p.parse().ok()?,
+        None => 0,
+    };
+    Some((parts[0].parse().ok()?, parts[1].parse().ok()?, patch))
 }
 
 /// Il marcatore nascosto dice "importante"?
@@ -79,7 +88,7 @@ pub fn plain_notes(body: &str) -> String {
 
 /// La release Windows più nuova di `current` (None se non ce n'è). Ignora bozze, tag di
 /// Android, versioni illeggibili e, per l'EXE, file senza SHA-256 o di misura strana.
-pub fn pick(json: &str, current: (u32, u32)) -> Result<Option<Update>, String> {
+pub fn pick(json: &str, current: (u32, u32, u32)) -> Result<Option<Update>, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| tf!("risposta non valida: {e}"; e = e))?;
     let list = v.as_array().ok_or(tr("risposta non valida: non è un elenco"))?;
     let mut best: Option<Update> = None;
@@ -297,11 +306,18 @@ mod tests {
 
     #[test]
     fn version_keys() {
-        assert_eq!(version_key("0.05(alpha)"), Some((0, 5)));
-        assert_eq!(version_key("windows-0.06-alpha"), Some((0, 6)));
-        assert_eq!(version_key("0.10(alpha)"), Some((0, 10)));
+        assert_eq!(version_key("0.05(alpha)"), Some((0, 5, 0)));
+        assert_eq!(version_key("windows-0.06-alpha"), Some((0, 6, 0)));
+        assert_eq!(version_key("0.10(alpha)"), Some((0, 10, 0)));
         assert!(version_key("0.10(alpha)") > version_key("0.09(alpha)"), "numeri, non testo");
-        assert_eq!(version_key("1.2"), Some((1, 2)));
+        assert_eq!(version_key("1.2"), Some((1, 2, 0)));
+        // Tre numeri, come Android 1.32.1.
+        assert_eq!(version_key("windows-0.12.1-alpha"), Some((0, 12, 1)));
+        assert_eq!(version_key("0.12.1(alpha)"), Some((0, 12, 1)));
+        assert!(version_key("0.12.1(alpha)") > version_key("0.12(alpha)"));
+        assert!(version_key("0.13(alpha)") > version_key("0.12.9(alpha)"));
+        assert_eq!(version_key("0.12.1.4"), None);
+        assert_eq!(version_key("0.12."), None);
         assert_eq!(version_key("alpha"), None);
         assert_eq!(version_key("windows-x.y-alpha"), None);
     }
@@ -316,15 +332,15 @@ mod tests {
             rel("windows-0.05-alpha", "", &exe("Hybris-0.05.alpha.exe", 10, &format!("sha256:{SHA}")), false),
             rel("windows-zz-alpha", "", "", false),
         );
-        let u = pick(&json, (0, 5)).unwrap().unwrap();
+        let u = pick(&json, (0, 5, 0)).unwrap().unwrap();
         assert_eq!(u.version, "0.06(alpha)");
-        assert_eq!(u.key, (0, 6));
+        assert_eq!(u.key, (0, 6, 0));
         assert!(u.important);
         assert_eq!(u.notes, "Hybris per Windows 0.06(alpha)\n\n- Novità: cache");
         let a = u.exe.unwrap();
         assert_eq!((a.name.as_str(), a.size, a.sha256.as_str()), ("Hybris-0.06.alpha.exe", 24_000_000, SHA));
-        assert_eq!(pick(&json, (0, 6)).unwrap(), None, "già aggiornata");
-        assert_eq!(pick(&json, (0, 9)).unwrap(), None, "mai tornare indietro");
+        assert_eq!(pick(&json, (0, 6, 0)).unwrap(), None, "già aggiornata");
+        assert_eq!(pick(&json, (0, 9, 0)).unwrap(), None, "mai tornare indietro");
     }
 
     #[test]
@@ -337,13 +353,13 @@ mod tests {
             exe("Hybris-0.06.exe", 10, "sha256:1234"),
         ] {
             let json = format!("[{}]", rel("windows-0.06-alpha", "note", &assets, false));
-            let u = pick(&json, (0, 5)).unwrap().unwrap();
+            let u = pick(&json, (0, 5, 0)).unwrap().unwrap();
             assert_eq!(u.exe, None, "{assets}");
             assert!(!u.important);
         }
-        assert!(pick("non json", (0, 5)).is_err());
-        assert!(pick("{}", (0, 5)).is_err());
-        assert_eq!(pick("[]", (0, 5)).unwrap(), None);
+        assert!(pick("non json", (0, 5, 0)).is_err());
+        assert!(pick("{}", (0, 5, 0)).is_err());
+        assert_eq!(pick("[]", (0, 5, 0)).unwrap(), None);
     }
 
     #[test]

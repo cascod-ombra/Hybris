@@ -14,6 +14,45 @@ impl Rgb {
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
         Rgb(m(self.0, o.0), m(self.1, o.1), m(self.2, o.2))
     }
+
+    /// Come `animateColorAsState` di Compose: la sfumatura passa per lo spazio Oklab, così a metà
+    /// strada tra due tinte lontane il colore resta luminoso invece di sporcarsi di grigio.
+    pub fn lerp_oklab(self, o: Rgb, t: f32) -> Rgb {
+        let (a, b) = (self.oklab(), o.oklab());
+        let mix = |x: f32, y: f32| x + (y - x) * t;
+        Rgb::from_oklab([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])])
+    }
+
+    fn oklab(self) -> [f32; 3] {
+        let lin = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        let (r, g, b) = (lin(self.0), lin(self.1), lin(self.2));
+        let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b).cbrt();
+        let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b).cbrt();
+        let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b).cbrt();
+        [
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+        ]
+    }
+
+    fn from_oklab(c: [f32; 3]) -> Rgb {
+        let l = (c[0] + 0.3963377774 * c[1] + 0.2158037573 * c[2]).powi(3);
+        let m = (c[0] - 0.1055613458 * c[1] - 0.0638541728 * c[2]).powi(3);
+        let s = (c[0] - 0.0894841775 * c[1] - 1.2914855480 * c[2]).powi(3);
+        let r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+        let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+        let b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
+        let enc = |x: f32| {
+            let x = x.clamp(0.0, 1.0);
+            let v = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
+            (v * 255.0).round().clamp(0.0, 255.0) as u8
+        };
+        Rgb(enc(r), enc(g), enc(b))
+    }
 }
 
 const BLACK: Rgb = Rgb(0, 0, 0);

@@ -48,6 +48,9 @@ pub struct LinksCard {
     pub photos: HashMap<String, String>,
     /// Album in salvataggio (si scaricano i brani prima di crearlo nella libreria).
     pub saving: bool,
+    /// Risposta non definitiva (errore o ricerca dei feat del titolo fallita): si richiede la
+    /// prossima volta che le schede si aprono, invece di tenerla per il brano.
+    pub retry: bool,
 }
 
 impl App {
@@ -77,7 +80,7 @@ impl App {
         let total = qv.items.len().saturating_sub(start);
         let list: Rc<Vec<Track>> = Rc::new(qv.items.iter().skip(start).take(UP_NEXT).map(|q| q.track.clone()).collect());
         let src: Rc<str> = qv.source.as_str().into();
-        let blocks: Vec<B> = list.iter().map(|t| B { kind: K::Browse, title: t.title.clone(), subtitle: t.artists.clone(), cover: t.thumbnail.clone(), ..Default::default() }).collect();
+        let blocks: Vec<B> = list.iter().map(|t| B { kind: K::Browse, title: t.title.clone(), subtitle: t.artists.clone(), cover: t.low_thumb(), ..Default::default() }).collect();
         let acts: Vec<Act> = (0..list.len()).map(|i| Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Queue(start + i), filtered: false })).collect();
         self.np().set_up_next_count(total as i32);
         let ui = self.ui.clone_strong();
@@ -90,10 +93,12 @@ impl App {
             return;
         }
         let Some(t) = self.now.current_track().cloned() else { return };
-        if self.links.as_ref().is_some_and(|l| l.track_id == t.id) {
+        // Stesso brano: si tiene la risposta se è definitiva (o se un album è in salvataggio), si
+        // aspetta quella in arrivo; una risposta non definitiva si richiede.
+        if self.links.as_ref().is_some_and(|l| l.track_id == t.id && (l.links.is_none() || !l.retry || l.saving)) {
             return;
         }
-        self.links = Some(LinksCard { track_id: t.id.clone(), thumb: t.thumbnail.clone(), links: None, photos: HashMap::new(), saving: false });
+        self.links = Some(LinksCard { track_id: t.id.clone(), thumb: t.thumbnail.clone(), links: None, photos: HashMap::new(), saving: false, retry: false });
         self.links_list.clear();
         self.np().set_links_state(0);
         let id = t.id.clone();
@@ -105,6 +110,7 @@ impl App {
             },
             move |app, r| {
                 let Some(card) = app.links.as_mut().filter(|c| c.track_id == id) else { return };
+                card.retry = r.as_ref().map_or(true, |l| l.incomplete);
                 card.links = Some(match r {
                     Ok(l) => l,
                     Err(e) => {

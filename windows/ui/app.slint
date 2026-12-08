@@ -21,7 +21,7 @@ component GlassTab inherits Rectangle {
     in property <bool> selected;
     callback clicked;
     property <color> ink: root.selected ? Theme.accent : #FFFFFF;
-    animate ink { duration: 250ms; }
+    animate ink { duration: Theme.fading ? 0ms : 250ms; }
     border-radius: self.height / 2;
     background: root.selected ? #00000061 : (ta.has-hover ? #FFFFFF0F : transparent);
     animate background { duration: 250ms; }
