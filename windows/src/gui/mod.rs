@@ -780,8 +780,19 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         tour::start(&ui);
     }
     // Partito da solo con il PC: finestra ridotta a icona, il player si usa dalla barra delle applicazioni.
+    // set_minimized prima del ciclo degli eventi viene ignorato (la finestra di sistema non c'è ancora):
+    // si ripete dentro il ciclo, un paio di volte, e si smette se la finestra è già a icona.
     if crate::startup::started_by_autostart() && ui.show().is_ok() {
-        ui.window().set_minimized(true);
+        for ms in [300u64, 1200, 3000] {
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+                if let Some(ui) = weak.upgrade() {
+                    if !ui.window().is_minimized() {
+                        ui.window().set_minimized(true);
+                    }
+                }
+            });
+        }
     }
     // Collegamento sul desktop al primo avvio (una volta sola, fuori dal thread dell'interfaccia).
     std::thread::spawn(|| crate::startup::ensure_desktop_shortcut(&crate::diag::data_dir()));
