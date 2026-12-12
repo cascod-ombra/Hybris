@@ -30,22 +30,6 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Ritorno dal login Microsoft per il backup OneDrive (redirect com.hybris.app://onedrive-auth). -->
-        <activity
-            android:name=".OneDriveAuthActivity"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:noHistory="true"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar">
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="com.hybris.app" android:host="onedrive-auth" />
-            </intent-filter>
-        </activity>
-
         <!-- Icona "Smeraldo", la predefinita. Si chiama come la vecchia activity: l'icona sulla home resta valida dopo l'aggiornamento. -->
         <activity-alias
             android:name=".MainActivity"

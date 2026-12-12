@@ -14,7 +14,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * AutoEQ (Hybris Pro): correzione delle cuffie dai profili del progetto AutoEq
+ * AutoEQ: correzione delle cuffie dai profili del progetto AutoEq
  * (github.com/jaakkopasanen/AutoEq, licenza MIT). L'elenco e il profilo scelto si scaricano
  * quando servono, niente dentro l'APK. Il profilo (GraphicEQ) diventa le nostre 10 bande.
  * Uguale su Windows (windows/src/autoeq.rs).

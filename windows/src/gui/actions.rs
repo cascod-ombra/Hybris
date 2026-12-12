@@ -80,14 +80,11 @@ pub enum Dialog {
     AddTracks(super::suggest::AddTracks),
     /// Nuova versione di Hybris (updates.rs).
     Update,
-    /// Backup OneDrive (cloud.rs): codice di licenza, collegamento, conferme.
-    CloudCode { busy: bool },
-    CloudLink { waiting: bool },
+    /// Backup in una cartella (cloud.rs): conferme.
     CloudUnlink,
-    CloudDeactivate,
-    /// Primo collegamento su un dispositivo nuovo: ripristinare la copia più recente di un altro?
+    /// Prima scelta della cartella su un dispositivo nuovo: ripristinare la copia più recente di un altro?
     CloudFirstRestore { path: String, label: String },
-    /// AutoEQ (Hybris Pro): ricerca delle cuffie (sound.rs).
+    /// AutoEQ: ricerca delle cuffie (sound.rs).
     AutoEq(super::sound::AutoEqDialog),
     /// Chromecast: TV aggiunta con l'indirizzo IP (cast.rs).
     CastAddress,
@@ -712,6 +709,17 @@ impl App {
                 }
                 self.render();
             }
+            ("autostart-on", _) | ("autostart-off", _) => {
+                let on = k == "autostart-on";
+                match crate::startup::set_autostart(on) {
+                    Ok(()) => self.toast(if on { tr("Hybris partirà con il PC") } else { tr("Hybris non partirà più con il PC") }),
+                    Err(e) => {
+                        crate::diag::log(format!("Avvio con il PC: {e}"));
+                        self.toast(tr("Non riesco a cambiare l'avvio con il PC"));
+                    }
+                }
+                self.render();
+            }
             ("norm-on", _) | ("norm-off", _) => {
                 self.settings.normalize = k == "norm-on";
                 self.apply_fx();
@@ -722,7 +730,6 @@ impl App {
                 self.apply_fx();
                 self.toast(if self.settings.eq_on { tr("Equalizzatore acceso") } else { tr("Equalizzatore spento") });
             }
-            ("eq-preset", "chip") if j != 0 && !self.cloud.unlocked() => self.toast(super::sound::pro_only()),
             ("autoeq", "button") => self.open_autoeq(),
             ("autoeq-pick", _) => self.autoeq_pick(j),
             ("eq-preset", "chip") => {
@@ -763,10 +770,6 @@ impl App {
             }
             ("theme", "color") => {
                 if let Some((key, name, _, _)) = theme::app_choices().get(j).map(|&i| theme::THEMES[i]) {
-                    if theme::is_premium(key) && !self.cloud.unlocked() {
-                        self.toast(tr("Colore per chi sostiene Hybris: si sblocca con la licenza del backup OneDrive"));
-                        return;
-                    }
                     self.settings.theme = key.to_string();
                     self.save_settings();
                     self.apply_theme_now();
@@ -781,8 +784,7 @@ impl App {
                     self.import_backup();
                 }
             }
-            ("cloud-lic", "button") | ("cloud-recheck", "button") | ("cloud-link", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
-            ("pro-go", "button") => self.pro_key(j),
+            ("cloud-pick", "button") | ("cloud-drive", "button") | ("cloud-unlink", "button") | ("cloud-auto-on", _) | ("cloud-auto-off", _) | ("cloud-copy", _) | ("cloud-part", _) | ("cloud-restore-go", "button") => self.cloud_key(k, j),
             ("kofi", _) => {
                 let _ = std::process::Command::new("explorer.exe").arg(crate::KOFI_URL).spawn();
             }
@@ -1787,7 +1789,7 @@ impl App {
                 let (title, body, confirm, cancel) = self.update_dialog_parts();
                 (0, title, body, false, "", confirm, false, cancel)
             }
-            Dialog::CloudCode { .. } | Dialog::CloudLink { .. } | Dialog::CloudUnlink | Dialog::CloudDeactivate | Dialog::CloudFirstRestore { .. } => {
+            Dialog::CloudUnlink | Dialog::CloudFirstRestore { .. } => {
                 let (title, body, input, placeholder, confirm, danger, cancel) = self.cloud_dialog_parts(d).unwrap_or_default();
                 (0, title, body, input, placeholder, confirm, danger, cancel)
             }
@@ -1820,7 +1822,7 @@ impl App {
         ds.set_danger(danger);
         ds.set_cancel(cancel.into());
         let enabled = match d {
-            Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { .. } | Dialog::CloudCode { .. } => !ds.get_text().trim().is_empty(),
+            Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { .. } => !ds.get_text().trim().is_empty(),
             _ => true,
         };
         ds.set_confirm_enabled(enabled);
@@ -1894,7 +1896,7 @@ impl App {
         }
         let ds = self.ui.global::<DialogState>();
         ds.set_error(SharedString::new());
-        if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. } | Dialog::CloudCode { busy: false })) {
+        if matches!(self.dialog, Some(Dialog::NewPlaylist { .. } | Dialog::Rename { .. } | Dialog::Import { busy: false, .. })) {
             ds.set_confirm_enabled(!text.trim().is_empty());
         }
     }

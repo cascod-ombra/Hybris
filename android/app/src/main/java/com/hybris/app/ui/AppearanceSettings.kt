@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,10 +60,8 @@ internal fun AppearanceSettingsSection() {
         color = TextSecondary, fontSize = 12.sp
     )
     Spacer(Modifier.height(12.dp))
-    val unlocked = HybrisThemeState.premiumUnlocked
     ChoiceGrid(HybrisThemeChoice.appChoices, selected = HybrisThemeState.effective, onPick = {
-        if (it.premium && !unlocked) android.widget.Toast.makeText(context, PREMIUM_LOCKED, android.widget.Toast.LENGTH_LONG).show()
-        else Appearance.setAppTheme(context, it)
+        Appearance.setAppTheme(context, it)
     }) { choice, isSel ->
         // Solo il colore: un cerchio pieno, con la spunta su quello scelto.
         Box(
@@ -83,15 +80,7 @@ internal fun AppearanceSettingsSection() {
             contentAlignment = Alignment.Center
         ) {
             if (isSel) Icon(Icons.Filled.Check, contentDescription = null, tint = choice.onBase, modifier = Modifier.size(24.dp))
-            else if (choice.premium && !unlocked) Icon(Icons.Filled.Lock, contentDescription = tr("Riservato"), tint = choice.onBase.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
         }
-    }
-    if (HybrisThemeChoice.appChoices.any { it.premium }) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            if (unlocked) tr("Colori riservati sbloccati (Hybris Pro).") else tr("Colori col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro)."),
-            color = TextSecondary, fontSize = 12.sp
-        )
     }
     Spacer(Modifier.height(20.dp))
     Text(tr("Icona"), color = Color.White, fontWeight = FontWeight.Bold)
@@ -126,13 +115,12 @@ internal fun AppearanceSettingsSection() {
     WidgetStyleSection()
 }
 
-/** Stile del widget "In ascolto": Adattivo gratis, gli altri con Hybris Pro. */
+/** Stile del widget "In ascolto". */
 @Composable
 private fun WidgetStyleSection() {
     val context = LocalContext.current
-    val unlocked = HybrisThemeState.premiumUnlocked
     var style by remember { mutableStateOf(com.hybris.app.widget.WidgetStyle.saved(context)) }
-    val shown = com.hybris.app.widget.WidgetStyle.effective(style, unlocked)
+    val shown = style
     Text(tr("Stile del widget"), color = Color.White, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(4.dp))
     Text(
@@ -143,24 +131,20 @@ private fun WidgetStyleSection() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         com.hybris.app.widget.WidgetStyle.entries.forEach { s ->
             val sel = s == shown
-            val locked = s.premium && !unlocked
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                     .selectable(selected = sel, role = Role.RadioButton, onClick = {
-                        if (locked) android.widget.Toast.makeText(context, tr("Stile riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro"), android.widget.Toast.LENGTH_LONG).show()
-                        else {
-                            com.hybris.app.widget.WidgetStyle.save(context, s)
-                            style = s
-                            val app = context.applicationContext
-                            kotlinx.coroutines.MainScope().launch {
-                                runCatching { com.hybris.app.widget.HybrisWidget().updateAll(app) }
-                            }
+                        com.hybris.app.widget.WidgetStyle.save(context, s)
+                        style = s
+                        val app = context.applicationContext
+                        kotlinx.coroutines.MainScope().launch {
+                            runCatching { com.hybris.app.widget.HybrisWidget().updateAll(app) }
                         }
                     })
                     .padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                WidgetStylePreview(s, sel, locked)
+                WidgetStylePreview(s, sel)
                 Spacer(Modifier.height(6.dp))
                 Text(
                     s.label, fontSize = 12.sp,
@@ -170,16 +154,11 @@ private fun WidgetStyleSection() {
             }
         }
     }
-    Spacer(Modifier.height(4.dp))
-    Text(
-        if (unlocked) tr("Stili riservati sbloccati (Hybris Pro).") else tr("Stili col lucchetto: con Hybris Pro (Impostazioni › Hybris Pro)."),
-        color = TextSecondary, fontSize = 12.sp
-    )
 }
 
 /** Anteprima in piccolo: fondo dello stile, un quadrato al posto della copertina e il Play. */
 @Composable
-private fun WidgetStylePreview(style: com.hybris.app.widget.WidgetStyle, selected: Boolean, locked: Boolean) {
+private fun WidgetStylePreview(style: com.hybris.app.widget.WidgetStyle, selected: Boolean) {
     val cover = Color(0xFF7A4BD6)
     val bg: Modifier = when (style) {
         com.hybris.app.widget.WidgetStyle.ADATTIVO -> Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF8355DA), Color(0xFF432976))))
@@ -197,7 +176,6 @@ private fun WidgetStylePreview(style: com.hybris.app.widget.WidgetStyle, selecte
             Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape)
                 .background(if (style == com.hybris.app.widget.WidgetStyle.NOTTE) com.hybris.app.ui.theme.Accent else Color.White)
         )
-        if (locked) Icon(Icons.Filled.Lock, contentDescription = tr("Riservato"), tint = Color.White.copy(alpha = 0.8f), modifier = Modifier.align(Alignment.BottomEnd).size(16.dp))
     }
 }
 
@@ -214,9 +192,6 @@ private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
 
 /** Fondo delle icone adattive (ic_launcher_background), uguale per tutte. */
 private val IconBackground = Color(0xFF121212)
-
-/** Tocco su un colore riservato senza licenza. */
-private val PREMIUM_LOCKED: String get() = tr("Colore riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro")
 
 /** Griglia a tre colonne: anteprima e nome sotto; il nome della scelta attiva è in grassetto. */
 @Composable

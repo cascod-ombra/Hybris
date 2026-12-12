@@ -40,7 +40,7 @@ pub struct Settings {
     /// Equalizzatore acceso e guadagni delle 10 bande in dB (dsp::BANDS).
     pub eq_on: bool,
     pub eq_gains: Vec<f32>,
-    /// AutoEQ (Hybris Pro): cuffie scelte e bande del loro profilo, per mostrarne il nome
+    /// AutoEQ: cuffie scelte e bande del loro profilo, per mostrarne il nome
     /// finché i cursori restano quelli.
     #[serde(default)]
     pub autoeq_name: String,

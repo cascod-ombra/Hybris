@@ -1,6 +1,6 @@
-//! File del backup su OneDrive: lo stesso formato del backup manuale ("hybris-backup", versione 1,
+//! File del backup in una cartella: lo stesso formato del backup manuale ("hybris-backup", versione 1,
 //! che Windows e Android leggono già), più `kind: "onedrive"`, un oggetto `device` e uno
-//! `settings` che i lettori vecchi ignorano. Formato completo in docs/onedrive-backup.md, uguale a
+//! `settings` che i lettori vecchi ignorano. Formato completo in docs/folder-backup.md, uguale a
 //! CloudFile.kt di Android.
 //!
 //! Dentro: le playlist (nome, origine, date, ordine dei brani), i brani che stanno in una playlist
@@ -74,7 +74,7 @@ pub fn file_name(platform: &str, device_id: &str) -> String {
 
 /// È un file di backup di Hybris (di qualsiasi dispositivo)?
 pub fn is_backup_name(name: &str) -> bool {
-    name.starts_with(PREFIX) && name.ends_with(".json") && super::onedrive::safe_name(name)
+    name.starts_with(PREFIX) && name.ends_with(".json") && super::folder::safe_name(name)
 }
 
 /// "2026-11-30".
@@ -106,7 +106,7 @@ pub struct VersionName {
 }
 
 pub fn parse_version(name: &str) -> Option<VersionName> {
-    if !super::onedrive::safe_name(name) {
+    if !super::folder::safe_name(name) {
         return None;
     }
     let core = name.strip_prefix(PREFIX)?.strip_suffix(".json")?;

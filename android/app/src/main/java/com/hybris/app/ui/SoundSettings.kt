@@ -53,7 +53,6 @@ import com.hybris.app.i18n.tr
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -74,8 +73,6 @@ import kotlinx.coroutines.launch
 internal fun SoundPage(viewModel: MainViewModel) {
     val s by viewModel.settings.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val unlocked = HybrisThemeState.premiumUnlocked
-    val proOnly = { android.widget.Toast.makeText(context, tr("Riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro"), android.widget.Toast.LENGTH_LONG).show() }
 
     SwitchRow(
         tr("Normalizzazione del volume"),
@@ -92,10 +89,9 @@ internal fun SoundPage(viewModel: MainViewModel) {
     val preset = AudioFx.presetOf(s.eqGains)
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         AudioFx.PRESETS.forEachIndexed { i, p ->
-            // Un preset accende l'equalizzatore (Piatto lo lascia com'è). Gli altri sono di Hybris Pro.
-            val locked = i != 0 && !unlocked
-            Chip(p.name, preset == i, locked) {
-                if (locked) proOnly() else viewModel.setEqGains(p.gains, on = if (i == 0) null else true)
+            // Un preset accende l'equalizzatore (Piatto lo lascia com'è).
+            Chip(p.name, preset == i) {
+                viewModel.setEqGains(p.gains, on = if (i == 0) null else true)
             }
         }
         if (preset == null) Chip(tr("Personalizzato"), true) {}
@@ -104,13 +100,8 @@ internal fun SoundPage(viewModel: MainViewModel) {
     EqBands(s.eqGains, s.eqOn) { band, db ->
         viewModel.setEqGains(s.eqGains.toMutableList().also { it[band] = db }, on = true)
     }
-    Spacer(Modifier.height(4.dp))
-    Text(
-        if (unlocked) tr("Preset sbloccati (Hybris Pro). I cursori restano liberi per tutti.") else tr("Preset col lucchetto: con Hybris Pro. I cursori restano liberi per tutti."),
-        color = TextSecondary, fontSize = 12.sp
-    )
     Gap()
-    AutoEqSection(s.eqGains, unlocked, proOnly) { name, gains ->
+    AutoEqSection(s.eqGains) { name, gains ->
         viewModel.setEqGains(gains, on = true)
         AutoEq.saveApplied(context, name, gains)
     }
@@ -152,7 +143,7 @@ private fun SwitchRow(title: String, hint: String, checked: Boolean, onChange: (
 }
 
 @Composable
-private fun Chip(text: String, selected: Boolean, locked: Boolean = false, onClick: () -> Unit) {
+private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
             .clip(RoundedCornerShape(50))
@@ -161,17 +152,13 @@ private fun Chip(text: String, selected: Boolean, locked: Boolean = false, onCli
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (locked) {
-            Icon(Icons.Outlined.Lock, contentDescription = tr("Hybris Pro"), tint = TextSecondary, modifier = Modifier.size(14.dp))
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(text, color = if (selected) OnAccent else if (locked) TextSecondary else Color.White, fontSize = 14.sp)
+        Text(text, color = if (selected) OnAccent else Color.White, fontSize = 14.sp)
     }
 }
 
-/** AutoEQ (Hybris Pro): l'equalizzatore corregge le tue cuffie con un profilo misurato. */
+/** AutoEQ: l'equalizzatore corregge le tue cuffie con un profilo misurato. */
 @Composable
-private fun AutoEqSection(gains: List<Float>, unlocked: Boolean, proOnly: () -> Unit, onApply: (String, List<Float>) -> Unit) {
+private fun AutoEqSection(gains: List<Float>, onApply: (String, List<Float>) -> Unit) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     val applied = remember(gains) { AutoEq.applied(context, gains) }
@@ -186,13 +173,9 @@ private fun AutoEqSection(gains: List<Float>, unlocked: Boolean, proOnly: () -> 
     }
     Spacer(Modifier.height(8.dp))
     Button(
-        onClick = { if (unlocked) open = true else proOnly() },
-        colors = ButtonDefaults.buttonColors(containerColor = if (unlocked) Accent else ElevatedSurface, contentColor = if (unlocked) Color.Black else Color.White)
+        onClick = { open = true },
+        colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)
     ) {
-        if (!unlocked) {
-            Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-        }
         Text(tr("Scegli le tue cuffie"))
     }
     if (open) AutoEqDialog(onDismiss = { open = false }) { name, g ->

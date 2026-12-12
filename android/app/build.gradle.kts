@@ -30,22 +30,6 @@ android {
         // Chiave pubblica (EC P-256, X.509 base64) che deve aver firmato config.json.
         val configKey = (project.findProperty("hybris.configPublicKey") as String?).orEmpty()
         buildConfigField("String", "INNERTUBE_CONFIG_KEY", "\"$configKey\"")
-        // Backup OneDrive (solo build ufficiale): identificativi dell'app Microsoft e del prodotto
-        // Lemon Squeezy. Non sono segreti, ma restano fuori dal codice: -P, variabili d'ambiente o
-        // local.properties. Vuoti = funzione "non configurata". Vedi docs/onedrive-backup.md.
-        fun cloudId(prop: String, env: String): String =
-            ((project.findProperty(prop) as String?) ?: System.getenv(env) ?: local.getProperty(prop)).orEmpty()
-                .filter { it.isLetterOrDigit() || it in "-:/._?=&" }
-        buildConfigField("String", "CLOUD_MS_CLIENT_ID", "\"${cloudId("hybris.msClientId", "HYBRIS_MS_CLIENT_ID")}\"")
-        buildConfigField("String", "CLOUD_LS_STORE_ID", "\"${cloudId("hybris.lsStoreId", "HYBRIS_LS_STORE_ID")}\"")
-        buildConfigField("String", "CLOUD_LS_PRODUCT_ID", "\"${cloudId("hybris.lsProductId", "HYBRIS_LS_PRODUCT_ID")}\"")
-        buildConfigField("String", "CLOUD_LS_VARIANT_ID", "\"${cloudId("hybris.lsVariantId", "HYBRIS_LS_VARIANT_ID")}\"")
-        buildConfigField("String", "CLOUD_BUY_URL", "\"${cloudId("hybris.lsBuyUrl", "HYBRIS_LS_BUY_URL")}\"")
-        // Versione personale (quella mandata su Telegram): -Phybris.ownerPro=true, mai in
-        // local.properties, così l'APK pubblico non lo diventa per sbaglio. Segna il telefono
-        // come Pro una volta per sempre: resta Pro anche aggiornando dall'app con l'APK pubblico.
-        val ownerPro = (project.findProperty("hybris.ownerPro") as String?) == "true"
-        buildConfigField("boolean", "OWNER_PRO", "$ownerPro")
     }
 
     signingConfigs {

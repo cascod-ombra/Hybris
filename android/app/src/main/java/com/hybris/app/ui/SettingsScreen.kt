@@ -30,7 +30,6 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Palette
@@ -86,7 +85,7 @@ import com.hybris.app.i18n.I18n
 /**
  * Pagine delle impostazioni: in alto l'elenco delle categorie, ognuna apre la sua pagina.
  * Le pagine con [hub] stanno dentro quella categoria (Audio › Qualità e Suono, Backup › manuale e
- * OneDrive): l'elenco mostra solo le categorie, la categoria mostra le sue pagine.
+ * backup in una cartella): l'elenco mostra solo le categorie, la categoria mostra le sue pagine.
  */
 internal enum class SettingsPage(
     private val titleIt: String,
@@ -101,14 +100,13 @@ internal enum class SettingsPage(
     PLAYBACK("Riproduzione", "Interruzioni e schermo spento", Icons.Outlined.PlayCircle, "Ascolto"),
     STORAGE("Dati e spazio", "Cache audio, brani offline, copertine", Icons.Outlined.Storage, "Libreria e dati"),
     STATS("Statistiche e privacy", "Ascolti, Wrapped, shuffle intelligente", Icons.Outlined.Insights, "Libreria e dati"),
-    BACKUP("Backup", "Manuale in un file o automatico su OneDrive", Icons.Outlined.Backup, "Libreria e dati"),
+    BACKUP("Backup", "Manuale in un file o automatico in una cartella", Icons.Outlined.Backup, "Libreria e dati"),
     BACKUP_FILE("Backup manuale", "Esporta e importa la libreria in un file, gratis", Icons.Outlined.SaveAlt, "Libreria e dati", hub = "BACKUP"),
-    CLOUD("Backup OneDrive", "Automatico sul tuo OneDrive, con Hybris Pro", Icons.Outlined.CloudUpload, "Libreria e dati", hub = "BACKUP"),
+    CLOUD("Backup in una cartella", "Automatico, nella cartella che scegli (anche sincronizzata col cloud)", Icons.Outlined.CloudUpload, "Libreria e dati", hub = "BACKUP"),
     APPEARANCE("Aspetto", "Tema dell'app e icona", Icons.Outlined.Palette, "Personalizza"),
     LANGUAGE("Lingua", "Lingua dell'app", Icons.Outlined.Language, "Personalizza"),
     COUNTRY("Paese", "Tendenze in Home", Icons.Outlined.Flag, "Personalizza"),
     CONNECT("Connect", "Comanda il PC e sincronizza la libreria in Wi-Fi", Icons.Outlined.Devices, "Dispositivi"),
-    PRO("Hybris Pro", "Cosa sblocca, quanto costa e come si attiva", Icons.Outlined.WorkspacePremium, "Hybris"),
     ABOUT("Info e diagnostica", "Versione, sorgente audio, segnalazioni", Icons.Outlined.Info, "Hybris");
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
@@ -163,8 +161,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, initialPage: SettingsPage?
                     SettingsPage.COUNTRY -> CountrySettingsSection()
                     SettingsPage.STATS -> StatsPage(viewModel)
                     SettingsPage.BACKUP_FILE -> BackupSettingsSection(viewModel)
-                    SettingsPage.CLOUD -> CloudSettingsSection(onPro = { pageName = SettingsPage.PRO.name })
-                    SettingsPage.PRO -> ProSettingsSection(onCloud = { pageName = SettingsPage.CLOUD.name })
+                    SettingsPage.CLOUD -> CloudSettingsSection()
                     SettingsPage.CONNECT -> ConnectPanel(showTitle = false)
                     SettingsPage.ABOUT -> AboutPage(viewModel)
                 }

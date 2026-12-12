@@ -4,8 +4,8 @@ import android.content.Context
 import com.hybris.app.i18n.tr
 
 /**
- * Stili del widget "In ascolto". Adattivo è gratis; gli altri sono di Hybris Pro. Senza licenza
- * uno stile Pro scelto prima torna Adattivo (come i colori riservati dell'app).
+ * Stili del widget "In ascolto", tutti per tutti. `premium` resta solo come marcatura di quelli
+ * che prima erano riservati.
  */
 enum class WidgetStyle(val key: String, private val labelIt: String, val premium: Boolean) {
     /** Sfumatura dal colore della copertina, come i widget di Apple Music. */

@@ -178,7 +178,7 @@ pub enum Act {
     /// Azione con nome: la gestisce `actions::key` sapendo quale pagina è aperta.
     Key(&'static str),
     /// Come `Key`, con il numero della riga al posto dell'elemento interno (righe di scelta
-    /// costruite da un elenco, es. le copie di OneDrive).
+    /// costruite da un elenco, es. le copie del backup).
     KeyN(&'static str, usize),
     Story(Period, i32),
     /// Voce della ricerca: aperta va tra le ricerche recenti, la X ("icon") la toglie.
@@ -1617,7 +1617,7 @@ impl App {
                 &[
                     (tr("Dati e spazio"), tr("Cache audio, brani offline, copertine"), Ic::StorageOutline, SettingsPage::Storage),
                     (tr("Statistiche e privacy"), tr("Ascolti, Wrapped, stato su Discord"), Ic::InsightsOutline, SettingsPage::Privacy),
-                    (tr("Backup"), tr("Manuale in un file o automatico su OneDrive"), Ic::BackupOutline, SettingsPage::BackupHub),
+                    (tr("Backup"), tr("Manuale in un file o automatico in una cartella"), Ic::BackupOutline, SettingsPage::BackupHub),
                 ],
             ),
             (
@@ -1626,13 +1626,13 @@ impl App {
                     (tr("Aspetto"), tr("Tema dell'app"), Ic::PaletteOutline, SettingsPage::Appearance),
                     (tr("Lingua"), tr("Lingua dell'app"), Ic::Language, SettingsPage::Language),
                     (tr("Paese"), tr("Tendenze in Home"), Ic::FlagOutline, SettingsPage::Country),
+                    (tr("Avvio"), tr("Parte da sola quando accendi il PC"), Ic::Smart, SettingsPage::Startup),
                 ],
             ),
             (tr("Dispositivi"), &[("Connect", tr("Telefono come telecomando, libreria sincronizzata in Wi-Fi"), Ic::Devices, SettingsPage::Connect)]),
             (
                 "Hybris",
                 &[
-                    ("Hybris Pro", tr("Cosa sblocca, quanto costa e come si attiva"), Ic::Smart, SettingsPage::Pro),
                     (tr("Info e diagnostica"), tr("Versione, sorgente audio, segnalazioni"), Ic::InfoOutline, SettingsPage::Info),
                 ],
             ),
@@ -1659,7 +1659,7 @@ impl App {
             ],
             SettingsPage::BackupHub => &[
                 (tr("Backup manuale"), tr("Esporta e importa la libreria in un file, gratis"), Ic::Upload, SettingsPage::Backup),
-                (tr("Backup OneDrive"), tr("Automatico sul tuo OneDrive, con Hybris Pro"), Ic::BackupOutline, SettingsPage::Cloud),
+                (tr("Backup in una cartella"), tr("Automatico, nella cartella che scegli (anche sincronizzata col cloud)"), Ic::BackupOutline, SettingsPage::Cloud),
             ],
             _ => &[],
         };
@@ -1672,7 +1672,6 @@ impl App {
         }
         match page {
             SettingsPage::AudioHub | SettingsPage::BackupHub => {}
-            SettingsPage::Pro => self.pro_page(&mut out),
             SettingsPage::Quality => {
                 out.back_title = tr("Qualità audio").into();
                 out.section(tr("Qualità in streaming"));
@@ -1694,12 +1693,10 @@ impl App {
                 out.push(B { kind: K::Radio, title: tr("Spento").into(), flag: !s.eq_on, ..Default::default() }, Act::Key("eq-off"));
                 let gains = crate::dsp::gains_from(&s.eq_gains);
                 let preset = crate::dsp::preset_of(&gains);
-                // Preset oltre Piatto: Hybris Pro (state 2 = col lucchetto, più tenue).
-                let unlocked = self.cloud.unlocked();
                 let mut chips: Vec<C> = crate::dsp::PRESETS
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| C { state: if i != 0 && !unlocked { 2 } else { 0 }, ..chip(tr(p.1), preset == Some(i)) })
+                    .map(|(i, p)| chip(tr(p.1), preset == Some(i)))
                     .collect();
                 if preset.is_none() {
                     chips.push(chip(tr("Personalizzato"), true));
@@ -1720,13 +1717,12 @@ impl App {
                     },
                     Act::Key("eq-band"),
                 );
-                out.text("", if unlocked { tr("Preset sbloccati (Hybris Pro). I cursori restano liberi per tutti.") } else { tr("Preset col lucchetto: con Hybris Pro. I cursori restano liberi per tutti.") });
                 out.section(tr("AutoEQ"));
                 out.text("", tr("Corregge il suono delle tue cuffie con un profilo misurato in laboratorio (progetto AutoEq, oltre 6000 modelli). Il profilo si scarica quando lo scegli e va nei cursori qui sopra."));
                 if let Some(name) = self.autoeq_applied() {
                     out.push(B { kind: K::Info, title: tf!("In uso: {}", name), ..Default::default() }, Act::None);
                 }
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::GraphicEq, if unlocked { 1 } else { 0 })], ..Default::default() }, Act::Key("autoeq"));
+                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::GraphicEq, 1)], ..Default::default() }, Act::Key("autoeq"));
                 out.section(tr("Crossfade"));
                 out.text("", tr("Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu."));
                 let steps: Vec<C> = crate::dsp::CROSSFADE_STEPS.iter().map(|&x| chip(&if x == 0 { tr("Spento").to_string() } else { format!("{x} s") }, x == s.crossfade_s)).collect();
@@ -1768,7 +1764,6 @@ impl App {
                 out.back_title = tr("Aspetto").into();
                 out.section(tr("Colore dell'app"));
                 out.text("", tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Cremisi se non suona niente)."));
-                let unlocked = self.cloud.unlocked();
                 let cur = theme::index_of(self.theme_key());
                 out.push(
                     B {
@@ -1778,8 +1773,8 @@ impl App {
                             .into_iter()
                             .map(|i| {
                                 let (key, name, base, on) = theme::THEMES[i];
-                                // state: 1 = Adattivo (cerchio a sfumatura), 2 = riservato e bloccato.
-                                let state = if theme::is_adaptive(key) { 1 } else if theme::is_premium(key) && !unlocked { 2 } else { 0 };
+                                // state: 1 = Adattivo (cerchio a sfumatura).
+                                let state = if theme::is_adaptive(key) { 1 } else { 0 };
                                 C { title: tr(name).into(), color: Some(base), color2: Some(on), selected: i == cur, state, ..Default::default() }
                             })
                             .collect(),
@@ -1787,19 +1782,19 @@ impl App {
                     },
                     Act::Key("theme"),
                 );
-                out.text(
-                    "",
-                    if unlocked {
-                        tr("Corallo, Lavanda e Cremisi: grazie per sostenere Hybris con Hybris Pro.")
-                    } else {
-                        tr("Corallo, Lavanda e Cremisi sono per chi sostiene Hybris: si sbloccano con Hybris Pro (Impostazioni › Hybris Pro).")
-                    },
-                );
                 out.section(tr("Grafica"));
                 out.text("", tr("Leggera disegna con il processore; Scheda video usa la grafica del PC. Vale dal prossimo avvio."));
                 let gpu = self.settings.gpu();
                 out.push(B { kind: K::Radio, title: tr("Leggera (consigliata)").into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
                 out.push(B { kind: K::Radio, title: tr("Scheda video").into(), flag: gpu, ..Default::default() }, Act::Key("render-gpu"));
+            }
+            SettingsPage::Startup => {
+                out.back_title = tr("Avvio").into();
+                out.section(tr("Con il PC"));
+                out.text("", tr("Se acceso, Hybris parte da solo quando accedi a Windows, già ridotto a icona: non copre quello che stai facendo. Il collegamento sul desktop si crea al primo avvio."));
+                let on = crate::startup::autostart_enabled();
+                out.push(B { kind: K::Radio, title: tr("Avvia Hybris con il PC").into(), flag: on, ..Default::default() }, Act::Key("autostart-on"));
+                out.push(B { kind: K::Radio, title: tr("Non avviare con il PC").into(), flag: !on, ..Default::default() }, Act::Key("autostart-off"));
             }
             SettingsPage::Privacy => {
                 out.back_title = tr("Statistiche e privacy").into();

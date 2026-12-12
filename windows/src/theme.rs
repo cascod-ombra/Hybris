@@ -88,14 +88,14 @@ pub const THEMES: [(&str, &str, Rgb, Rgb); 10] = [
     ("indigo", "Indaco", Rgb::hex(0x6366F1), WHITE),
     ("cyan", "Ciano", Rgb::hex(0x06B6D4), BLACK),
     ("amber", "Ambra", Rgb::hex(0xF59E0B), BLACK),
-    // Colori per chi sostiene Hybris (licenza del backup OneDrive), uguali su Android.
+    // Colori in fondo alla lista (prima riservati al Pro, ora per tutti), uguali su Android.
     ("corallo", "Corallo", Rgb::hex(0xFF7A59), BLACK),
     ("lavanda", "Lavanda", Rgb::hex(0xA78BFA), BLACK),
     // Cremisi al posto di Ghiaccio dalla 0.08: "ghiaccio" salvato passa a Cremisi ([canon]).
     ("cremisi", "Cremisi", Rgb::hex(0xEE2A4A), BLACK),
 ];
 
-/// Colori riservati a chi ha la licenza del backup OneDrive. Adattivo e gli altri restano liberi.
+/// Colori in fondo alla lista (prima riservati al Pro).
 pub const PREMIUM: [&str; 3] = ["corallo", "lavanda", "cremisi"];
 
 /// Chiave salvata da una versione vecchia → chiave di oggi (Ghiaccio è diventato Cremisi).
@@ -107,10 +107,9 @@ pub fn is_premium(key: &str) -> bool {
     PREMIUM.contains(&canon(key))
 }
 
-/// Tema da mostrare: un colore riservato senza licenza diventa Adattivo (la scelta salvata resta,
-/// così torna quando la licenza si riattiva).
-pub fn effective(key: &str, unlocked: bool) -> &str {
-    if is_premium(key) && !unlocked { "adattivo" } else { canon(key) }
+/// Tema da mostrare: nessun colore è più riservato, resta solo la chiave vecchia → nuova.
+pub fn effective(key: &str) -> &str {
+    canon(key)
 }
 
 /// Chiave → indice in [THEMES]; Smeraldo se manca o non è valida.
@@ -303,26 +302,24 @@ mod tests {
     }
 
     #[test]
-    fn premium_colours_need_the_licence() {
+    fn extra_colours_are_for_everyone() {
         for k in PREMIUM {
             assert_eq!(THEMES[index_of(k)].0, k, "{k} è nella lista dei temi");
             assert!(app_choices().contains(&index_of(k)), "{k} si vede nella scelta");
-            assert_eq!(effective(k, false), "adattivo");
-            assert_eq!(effective(k, true), k);
+            assert_eq!(effective(k), k, "nessun colore è bloccato");
             let p = palette(k);
             assert!(contrast(p.accent, BASE_DARK) >= 4.5, "{k} leggibile sul fondo");
             assert_eq!(p.on_accent, on_accent(p.accent), "{k}: testo sopra il colore pieno leggibile");
         }
-        // Ghiaccio è diventato Cremisi (0.08): chi l'aveva scelto vede Cremisi, sempre riservato.
+        // Ghiaccio è diventato Cremisi (0.08): chi l'aveva scelto vede Cremisi.
         assert_eq!(THEMES[index_of("ghiaccio")].0, "cremisi");
         assert!(is_premium("ghiaccio"));
-        assert_eq!(effective("ghiaccio", false), "adattivo");
-        assert_eq!(effective("ghiaccio", true), "cremisi");
+        assert_eq!(effective("ghiaccio"), "cremisi");
         for free in ["adattivo", "verde", "emerald", "indigo", "cyan", "amber"] {
             assert!(!is_premium(free));
-            assert_eq!(effective(free, false), free);
+            assert_eq!(effective(free), free);
         }
-        // I colori riservati vengono dopo quelli liberi.
+        // I colori extra vengono dopo quelli base.
         let c = app_choices();
         assert!(c.iter().position(|&i| is_premium(THEMES[i].0)).unwrap() > c.iter().position(|&i| THEMES[i].0 == "amber").unwrap());
     }

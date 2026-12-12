@@ -1,4 +1,4 @@
-//! AutoEQ (Hybris Pro): correzione delle cuffie dai profili del progetto AutoEq
+//! AutoEQ: correzione delle cuffie dai profili del progetto AutoEq
 //! (github.com/jaakkopasanen/AutoEq, licenza MIT). L'elenco e il profilo scelto si scaricano
 //! quando servono. Il profilo (GraphicEQ) diventa le nostre 10 bande. Uguale su Android
 //! (data/autoeq/AutoEq.kt).

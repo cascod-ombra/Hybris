@@ -122,15 +122,15 @@ pub(crate) enum SettingsPage {
     Language,
     Country,
     Privacy,
+    /// Avvio di Hybris con il PC.
+    Startup,
     Storage,
-    /// Categoria Backup: manuale (file) e OneDrive.
+    /// Categoria Backup: manuale (file) e in una cartella.
     BackupHub,
     Backup,
     Connect,
     Cloud,
-    /// Hybris Pro: cosa sblocca, quanto costa, come si attiva.
-    Pro,
-    /// Ripristino selettivo da OneDrive (quale copia, cosa).
+    /// Ripristino selettivo dalla cartella del backup (quale copia, cosa).
     CloudRestore,
     Info,
 }
@@ -244,7 +244,7 @@ pub(crate) struct App {
     pub connect: connect::ConnectView,
     /// Chromecast: dispositivo che suona la coda del PC (cast.rs).
     pub cast: cast::CastView,
-    /// Backup OneDrive (cloud.rs).
+    /// Backup in una cartella (cloud.rs).
     pub cloud: cloud::CloudView,
     /// Filtro della Home: 0 Tutto, 1 Playlist, 2 Brani.
     pub home_filter: u8,
@@ -650,8 +650,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let accent = accent::AccentAnim::new(settings.last_accent);
     let cloud_view = cloud::CloudView::new();
     {
-        // Un colore riservato senza licenza si mostra come Adattivo (cloud.rs).
-        let key = theme::effective(&settings.theme, cloud_view.unlocked());
+        let key = theme::effective(&settings.theme);
         let adaptive = theme::is_adaptive(key);
         let p = if adaptive { theme::derived(accent.shown, theme::on_accent(accent.shown)) } else { theme::palette(key) };
         ui.global::<Theme>().set_adaptive(adaptive);
@@ -735,7 +734,6 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         app.render();
         app.home_loads();
         app.start_update_checks();
-        app.cloud_startup();
     });
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
     crate::win::media_keys(|k| {
@@ -781,6 +779,12 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     if std::env::var_os("HYBRIS_TOUR").is_some() {
         tour::start(&ui);
     }
+    // Partito da solo con il PC: finestra ridotta a icona, il player si usa dalla barra delle applicazioni.
+    if crate::startup::started_by_autostart() && ui.show().is_ok() {
+        ui.window().set_minimized(true);
+    }
+    // Collegamento sul desktop al primo avvio (una volta sola, fuori dal thread dell'interfaccia).
+    std::thread::spawn(|| crate::startup::ensure_desktop_shortcut(&crate::diag::data_dir()));
     let res = ui.run();
     with_app(|app| app.shutdown());
     res
@@ -791,7 +795,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-codice", 2), ("onedrive-errore", 8), ("onedrive-collega", 2), ("onedrive-attivo", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -902,16 +906,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 // Tasto "Verifica aggiornamenti": nella build di prova c'è già l'ultima versione o niente rete.
                 Some("info-verifica") => with_app(|app| app.check_update(true)),
                 Some("onedrive") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Cloud))),
-                Some("onedrive-codice") => with_app(|app| app.open_dialog(actions::Dialog::CloudCode { busy: false })),
-                // Codice inventato confermato davvero: la risposta di Lemon Squeezy torna nella finestra.
-                Some("onedrive-errore") => with_app(|app| {
-                    app.ui.global::<DialogState>().set_text("HYBRIS-PROVA-0000-NON-VALIDO".into());
-                    app.dialog_confirmed();
-                }),
-                Some("onedrive-collega") => with_app(|app| {
-                    app.close_dialog();
-                    app.open_dialog(actions::Dialog::CloudLink { waiting: false });
-                }),
+                Some("avvio") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Startup))),
                 Some("onedrive-attivo") => with_app(|app| {
                     app.close_dialog();
                     app.cloud_shots_state();

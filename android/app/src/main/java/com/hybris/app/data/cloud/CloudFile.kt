@@ -10,13 +10,13 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 
-/** Cosa si può scegliere di ripristinare da una copia su OneDrive. */
+/** Cosa si può scegliere di ripristinare da una copia del backup. */
 enum class Part { PLAYLISTS, FAVORITES, HISTORY, SETTINGS }
 
 /**
- * File del backup su OneDrive, identico a cloud/file.rs di Windows (docs/onedrive-backup.md): il
+ * File del backup in cartella, identico a cloud/file.rs di Windows (docs/folder-backup.md): il
  * formato del backup manuale ("hybris-backup" v1) con playlist (e ordine dei brani), preferiti e
- * ascolti, più `kind: "onedrive"`, `device` e `settings`, che i lettori del backup manuale ignorano.
+ * ascolti, più `kind: "onedrive"` (nome rimasto dalla prima versione, che usava OneDrive: serve ai file già scritti), `device` e `settings`, che i lettori del backup manuale ignorano.
  * Un file per dispositivo e una copia al giorno in versions/.
  */
 object CloudFile {
@@ -80,7 +80,7 @@ object CloudFile {
             .map { it.second }
     }
 
-    fun isBackupName(name: String) = name.startsWith(PREFIX) && name.endsWith(".json") && OneDrive.safeName(name)
+    fun isBackupName(name: String) = name.startsWith(PREFIX) && name.endsWith(".json") && Backup.safeName(name)
 
     /**
      * Playlist, preferiti (con i brani che servono, ultimo ascolto compreso) e gli ultimi

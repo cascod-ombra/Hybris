@@ -216,14 +216,12 @@ class MusicApp : Application(), ImageLoaderFactory {
         )
     }
 
-    /** Backup OneDrive (licenza Lemon Squeezy, file nella cartella dell'app su OneDrive). */
+    /** Backup in una cartella a scelta (Storage Access Framework): nessun account, nessun server. */
     val cloud: com.hybris.app.data.cloud.CloudManager by lazy {
         com.hybris.app.data.cloud.CloudManager(
             scope = appScope,
-            ids = com.hybris.app.data.cloud.CloudIds.build(),
-            store = com.hybris.app.data.cloud.CloudStore(File(filesDir, "cloud/state.json"), com.hybris.app.data.connect.KeystoreTokenCipher("hybris_cloud_v1"))
-                .also { if (BuildConfig.OWNER_PRO) it.markOwner() },
-            http = com.hybris.app.data.cloud.OkCloudHttp(okHttpClient),
+            store = com.hybris.app.data.cloud.CloudStore(File(filesDir, "cloud/state.json")),
+            open = { com.hybris.app.data.cloud.FolderTarget(this, android.net.Uri.parse(it)) },
             snapshot = { backup.snapshot() },
             decode = { com.hybris.app.data.backup.BackupRepository.decodeBytes(it) },
             importSnapshot = { backup.importSnapshot(it) },
@@ -249,12 +247,6 @@ class MusicApp : Application(), ImageLoaderFactory {
                     ?.takeIf { it != prefsRepository.getCurrentQuality() }
                     ?.let { prefsRepository.setAudioQuality(it); changed = true }
                 changed
-            },
-            onLicensed = { on ->
-                // Colori riservati: sbloccati con la licenza (anche da ricontrollare). Stato Compose: dal thread principale.
-                val main = android.os.Looper.getMainLooper()
-                if (android.os.Looper.myLooper() == main) com.hybris.app.ui.theme.HybrisThemeState.premiumUnlocked = on
-                else android.os.Handler(main).post { com.hybris.app.ui.theme.HybrisThemeState.premiumUnlocked = on }
             }
         )
     }

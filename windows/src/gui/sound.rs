@@ -1,4 +1,4 @@
-//! Impostazioni › Suono, parte Pro: preset dell'equalizzatore e AutoEQ (SoundSettings.kt di
+//! Impostazioni › Suono: preset dell'equalizzatore e AutoEQ (SoundSettings.kt di
 //! Android). AutoEQ si sceglie in una finestra con ricerca che filtra l'elenco delle cuffie
 //! mentre scrivi; il profilo scelto va nei cursori dell'equalizzatore.
 
@@ -22,10 +22,6 @@ pub struct AutoEqDialog {
     pub busy: Option<String>,
 }
 
-pub fn pro_only() -> &'static str {
-    tr("Riservato a Hybris Pro: trovi cosa dà in Impostazioni › Hybris Pro")
-}
-
 impl App {
     /// Nome delle cuffie se le bande sono ancora quelle del profilo applicato.
     pub(crate) fn autoeq_applied(&self) -> Option<&str> {
@@ -35,10 +31,6 @@ impl App {
     }
 
     pub(crate) fn open_autoeq(&mut self) {
-        if !self.cloud.unlocked() {
-            self.toast(pro_only());
-            return;
-        }
         self.open_dialog(Dialog::AutoEq(AutoEqDialog { entries: None, error: None, busy: None }));
         spawn(&self.net, |n| autoeq::index(&n.http), |app, r| {
             let Some(Dialog::AutoEq(d)) = &mut app.dialog else { return };

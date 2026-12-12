@@ -50,7 +50,7 @@ class BackupRepository(private val context: Context, private val db: AppDatabase
 
     fun decode(bytes: ByteArray): BackupSnapshot = decodeBytes(bytes)
 
-    /** Importa un backup già letto (OneDrive): aggiunge quello che manca, come [importFrom]. */
+    /** Importa un backup già letto (dalla cartella del backup): aggiunge quello che manca, come [importFrom]. */
     suspend fun importSnapshot(backup: BackupSnapshot): ImportPlan = mutex.withLock {
         withContext(Dispatchers.IO) {
             val plan = BackupImport.plan(snapshot(), backup)
@@ -62,7 +62,7 @@ class BackupRepository(private val context: Context, private val db: AppDatabase
     companion object {
         private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; explicitNulls = false }
 
-        /** Legge un file di backup (anche quelli di OneDrive, che hanno campi in più: ignorati). */
+        /** Legge un file di backup (anche quelli della cartella del backup, che hanno campi in più: ignorati). */
         fun decodeBytes(bytes: ByteArray): BackupSnapshot {
             val s = try {
                 json.decodeFromString(BackupSnapshot.serializer(), bytes.toString(Charsets.UTF_8).trimStart('\uFEFF'))

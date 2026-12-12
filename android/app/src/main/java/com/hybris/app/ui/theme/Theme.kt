@@ -19,7 +19,7 @@ import com.hybris.app.i18n.tr
 /**
  * Temi disponibili, sia per l'app sia per l'icona: [key] è il valore salvato (uguale su Windows),
  * [base] il colore di partenza, [onBase] il colore di testo e icone sopra il colore pieno.
- * [premium] = colore per chi ha la licenza del backup OneDrive: solo per l'app, senza icona.
+ * [premium] = colore che prima era riservato al Pro, ora per tutti: solo per l'app, senza icona.
  */
 enum class HybrisThemeChoice(val key: String, private val labelIt: String, val base: Color, val onBase: Color, val premium: Boolean = false) {
     /** Segue la copertina del brano in riproduzione (grigio chiaro se è grigia); senza brano è Verde. */
@@ -50,7 +50,7 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, val b
         /** Icone tra cui scegliere: Verde e Oro tolte (1.21 dalla scelta, 1.26 il disegno: gli alias spenti mostrano la Cromatica); i colori [premium] non hanno icona. */
         val iconChoices: List<HybrisThemeChoice> get() = entries.filter { it != VERDE && it != ORO && !it.premium }
 
-        /** Tema da un file di OneDrive: solo le chiavi dei colori sceglibili, il resto si ignora. */
+        /** Tema da un file di backup: solo le chiavi dei colori sceglibili, il resto si ignora. */
         fun fromRestoreKey(key: String?): HybrisThemeChoice? = appChoices.firstOrNull { it.key == canon(key) }
 
         /** Tema mostrato: un colore [premium] senza licenza diventa Adattivo (la scelta salvata resta). */
@@ -168,10 +168,10 @@ object HybrisThemeState {
     /** Tema scelto e salvato. Per i colori si usa [effective]. */
     var choice by mutableStateOf(HybrisThemeChoice.EMERALD)
 
-    /** Colori [HybrisThemeChoice.premium] sbloccati: licenza del backup OneDrive attiva o da ricontrollare. */
-    var premiumUnlocked by mutableStateOf(false)
+    /** Hybris non ha più un livello a pagamento: i colori e gli stili che erano "riservati" sono per tutti. */
+    var premiumUnlocked by mutableStateOf(true)
 
-    /** Tema mostrato: come [choice], ma Adattivo se è un colore riservato senza licenza. */
+    /** Tema mostrato: come [choice], ma Adattivo se il colore fosse riservato e bloccato (oggi mai). */
     val effective: HybrisThemeChoice get() = HybrisThemeChoice.effective(choice, premiumUnlocked)
 
     /**

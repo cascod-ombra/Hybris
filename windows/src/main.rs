@@ -40,6 +40,7 @@ mod releases;
 mod settings;
 mod smart;
 mod songswap;
+mod startup;
 mod store;
 mod sort;
 mod stats;
@@ -400,7 +401,8 @@ fn main() {
             };
             cli_queue(http, repo, secs, &mode, rest);
         }
-        None => {
+        // Senza argomenti, o partito da solo con il PC (startup.rs): si apre la finestra.
+        None | Some(startup::AUTOSTART_ARG) => {
             if let Err(e) = gui::run(http, repo) {
                 diag::log(format!("Finestra non avviata: {e}"));
             }

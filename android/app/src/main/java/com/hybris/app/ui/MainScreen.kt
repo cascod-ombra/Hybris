@@ -282,7 +282,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     }
     // Aggiornamento dell'app: si apre da solo solo per le versioni importanti (data/update).
     AppUpdateDialog()
-    // Primo collegamento a OneDrive su questo telefono: proposta di ripristino (ovunque si sia).
+    // Prima scelta della cartella del backup su questo telefono: proposta di ripristino (ovunque si sia).
     CloudFirstRestoreDialog()
 
     BackHandler(enabled = openPlaylistId != null) { openPlaylistId = null }
