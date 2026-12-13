@@ -22,11 +22,13 @@ pub enum LyricsResult {
     NotFound,
 }
 
-/// Un testo non trovato si richiede di nuovo dopo 6 ore: magari nel frattempo è stato caricato
-/// (Android 1.24), così arriva senza aggiornare l'app.
-pub const RETRY_NOT_FOUND_MS: i64 = 6 * 60 * 60 * 1000;
-/// Un testo trovato solo senza tempi si ricontrolla dopo un giorno, per quello sincronizzato.
-pub const RECHECK_PLAIN_MS: i64 = 24 * 60 * 60 * 1000;
+/// Un testo non trovato si richiede di nuovo dopo 1 ora: magari nel frattempo è stato caricato,
+/// così arriva senza aggiornare l'app.
+pub const RETRY_NOT_FOUND_MS: i64 = 60 * 60 * 1000;
+/// Un testo solo senza tempi, o strumentale, si ricontrolla dopo 6 ore, per quello sincronizzato.
+pub const RECHECK_PLAIN_MS: i64 = 6 * 60 * 60 * 1000;
+/// Stesso brano per titolo e durata: entro un secondo (sincronizzato, anche con altro artista).
+pub const SAME_SONG_DIFF_SEC: f64 = 1.0;
 /// 28/11/2026 15:00: da qui la ricerca toglie "(con X)", prova il primo artista e ignora gli
 /// accenti; un "non trovato" salvato prima si riprova subito (come Android 1.22).
 pub const MATCHING_REVISED_AT: i64 = 1_795_874_400_000;
@@ -126,9 +128,35 @@ fn normalize(s: &str) -> String {
     crate::sort::fold(&s.to_lowercase()).chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
+/// Separatori tra più artisti: "A e B", "A & B", "A x B", "A con B", "A, B", "A/B".
+const ARTIST_JOIN: &str = r"(?i)\s+(?:e|&|x|con|feat\.?|ft\.)\s+|,\s*|\s*/\s*";
+
+/// Nomi interi di un artista (intero e ciascuno dei separati), normalizzati per il confronto.
+fn artist_names(s: &str) -> std::collections::HashSet<String> {
+    let join = regex_lite::Regex::new(ARTIST_JOIN).expect("regex");
+    let mut names: std::collections::HashSet<String> = join.split(s).map(normalize).filter(|n| !n.is_empty()).collect();
+    let whole = normalize(s);
+    if !whole.is_empty() {
+        names.insert(whole);
+    }
+    names
+}
+
+/// Stesso artista per nome intero: "Khodi" non è "Khodiana", mentre "Rkomi, Khodi" contiene
+/// Khodi come ospite.
+pub fn same_artist(candidate: &str, wanted: &str) -> bool {
+    !artist_names(candidate).is_disjoint(&artist_names(wanted))
+}
+
+/// Il primo artista del risultato è quello cercato (non un ospite).
+fn lead_matches(candidate: &str, wanted: &str) -> bool {
+    let lead = normalize(&lead_artist(candidate));
+    !lead.is_empty() && artist_names(wanted).contains(&lead)
+}
+
 /// Solo il primo artista: YouTube Music scrive "Elmatadormc7 e Nuova Scena", LRCLIB "Elmatadormc7".
 pub fn lead_artist(artist: &str) -> String {
-    let join = regex_lite::Regex::new(r"(?i)\s+(?:e|&|x|con|feat\.?|ft\.)\s+|,\s*").expect("regex");
+    let join = regex_lite::Regex::new(ARTIST_JOIN).expect("regex");
     let first = join.split(artist).next().unwrap_or("").trim().to_string();
     if first.is_empty() { artist.trim().to_string() } else { first }
 }
@@ -136,17 +164,13 @@ pub fn lead_artist(artist: &str) -> String {
 /// Testo di un'altra versione dello stesso brano (durata oltre la tolleranza): meglio leggerlo
 /// senza tempi che non avere niente. Stesso artista, la durata più vicina.
 pub fn pick_other_version(results: &[Candidate], artist: &str, duration_sec: i64) -> Option<Candidate> {
-    let wanted = normalize(artist);
-    if wanted.is_empty() {
+    if artist_names(artist).is_empty() {
         return None;
     }
     let dist = |c: &Candidate| if duration_sec > 0 && c.duration_sec > 0.0 { (c.duration_sec - duration_sec as f64).abs() } else { f64::MAX };
     results
         .iter()
-        .filter(|c| {
-            let a = normalize(&c.artist);
-            !a.is_empty() && (a.contains(&wanted) || wanted.contains(&a)) && (c.has_synced() || c.has_plain())
-        })
+        .filter(|c| same_artist(&c.artist, artist) && (c.has_synced() || c.has_plain()))
         .min_by(|a, b| dist(a).total_cmp(&dist(b)))
         .cloned()
 }
@@ -170,22 +194,37 @@ impl Candidate {
     }
 }
 
-/// Stesso artista, durata vicina (se nota), testo sincronizzato prima del semplice.
+/// Stesso artista, durata vicina (se nota). Prima il primo artista (non l'ospite), poi il testo
+/// sincronizzato, poi la durata più vicina.
 pub fn pick(results: &[Candidate], artist: &str, duration_sec: i64) -> Option<Candidate> {
-    let wanted = normalize(artist);
+    let any_artist = artist_names(artist).is_empty();
     results
         .iter()
         .filter(|c| {
-            let a = normalize(&c.artist);
-            let artist_ok = wanted.is_empty() || (!a.is_empty() && (a.contains(&wanted) || wanted.contains(&a)));
+            let artist_ok = any_artist || same_artist(&c.artist, artist);
             let duration_ok = duration_sec <= 0 || (c.duration_sec - duration_sec as f64).abs() <= MAX_DURATION_DIFF_SEC;
             artist_ok && duration_ok && (c.instrumental || c.has_synced() || c.has_plain())
         })
         .min_by(|a, b| {
+            let lead = |c: &Candidate| if lead_matches(&c.artist, artist) { 0 } else { 1 };
             let rank = |c: &Candidate| if c.has_synced() { 0 } else if c.has_plain() { 1 } else { 2 };
             let dist = |c: &Candidate| if duration_sec > 0 { (c.duration_sec - duration_sec as f64).abs() } else { 0.0 };
-            rank(a).cmp(&rank(b)).then(dist(a).total_cmp(&dist(b)))
+            lead(a).cmp(&lead(b)).then(rank(a).cmp(&rank(b))).then(dist(a).total_cmp(&dist(b)))
         })
+        .cloned()
+}
+
+/// Stesso brano per titolo (come titolo intero o senza parentesi) e durata entro un secondo, con
+/// testo sincronizzato: serve quando l'artista salvato in Hybris è scritto in un altro modo.
+pub fn pick_same_song(results: &[Candidate], titles: &[&str], duration_sec: i64) -> Option<Candidate> {
+    if duration_sec <= 0 {
+        return None;
+    }
+    let wanted: std::collections::HashSet<String> = titles.iter().map(|t| normalize(t)).filter(|t| !t.is_empty()).collect();
+    results
+        .iter()
+        .filter(|c| wanted.contains(&normalize(&c.title)) && c.has_synced() && (c.duration_sec - duration_sec as f64).abs() <= SAME_SONG_DIFF_SEC)
+        .min_by(|a, b| (a.duration_sec - duration_sec as f64).abs().total_cmp(&(b.duration_sec - duration_sec as f64).abs()))
         .cloned()
 }
 
@@ -224,8 +263,9 @@ pub fn cached_is_usable(e: &BLyrics, playing_sec: i64, duration_known: bool, now
 /// Testo solo senza tempi, salvato da più di un giorno: si ricontrolla, così quando qualcuno
 /// carica su LRCLIB quello sincronizzato arriva senza aggiornare l'app. Senza rete resta quello.
 pub fn needs_plain_recheck(e: &BLyrics, now: i64) -> bool {
-    let plain_only = e.synced.as_deref().is_none_or(|s| s.trim().is_empty()) && !e.instrumental && e.plain.as_deref().is_some_and(|p| !p.trim().is_empty());
-    plain_only && now - e.fetched_at >= RECHECK_PLAIN_MS
+    // Anche lo strumentale: può essere un errore di versione o di omonimo.
+    let weak_only = e.synced.as_deref().is_none_or(|s| s.trim().is_empty()) && (e.instrumental || e.plain.as_deref().is_some_and(|p| !p.trim().is_empty()));
+    weak_only && now - e.fetched_at >= RECHECK_PLAIN_MS
 }
 
 /// Se la rete non risponde, il testo salvato si può ancora mostrare (ricontrollo o altra versione).
@@ -343,6 +383,13 @@ pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i6
     if found.is_none() {
         found = try_search(&format!("{bare} {lead}"), None, &mut seen)?;
     }
+    if found.is_none() && duration_sec > 0 {
+        // Artista salvato in altro modo: titolo e durata al secondo bastano (solo sincronizzato).
+        if asked.insert(format!("{title}|<titolo>")) {
+            seen.extend(search_free(http, &title)?);
+        }
+        found = pick_same_song(&seen, &[title.as_str(), bare.as_str()], duration_sec);
+    }
     // Nessuna versione con la durata giusta: il testo di un'altra versione, senza tempi.
     let other = if found.is_none() { pick_other_version(&seen, &artist, duration_sec) } else { None };
     let synced = found.as_ref().and_then(|c| c.synced.clone()).filter(|s| !s.trim().is_empty());
@@ -364,6 +411,10 @@ pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i6
         if c.synced.is_some() && entry.synced.is_none() && entry.plain.is_none() && !entry.instrumental {
             // Il testo salvato era di un'altra versione e quella giusta non c'è: resta leggibile, senza tempi.
             entry.plain = c.plain.clone().or_else(|| c.synced.as_deref().map(|s| parse_lrc(s).into_iter().map(|l| l.text).collect::<Vec<_>>().join("\n")));
+        }
+        if c.instrumental && entry.synced.is_none() && entry.plain.is_none() {
+            // Strumentale salvato e nessun testo nuovo: resta strumentale.
+            entry.instrumental = true;
         }
         if entry.synced.is_none() && entry.plain.is_none() && !entry.instrumental && c.plain.as_deref().is_some_and(|p| !p.trim().is_empty()) {
             // Ricontrollo di un testo senza tempi che non ha trovato nulla: si tiene quello di prima.
@@ -473,6 +524,38 @@ mod tests {
         let list = vec![c("Altro", 200.0), c("Ultra Naté", 260.0), c("Ultra Nate", 230.0)];
         assert_eq!(pick(&list, "Ultra Nate", 200), None);
         assert_eq!(pick_other_version(&list, "Ultra Nate", 200).map(|c| c.duration_sec), Some(230.0));
+    }
+
+    #[test]
+    fn same_name_is_not_a_substring_and_guests_count() {
+        assert!(!same_artist("Khodiana", "Khodi"));
+        assert!(same_artist("Rkomi, Khodi", "Khodi"));
+        assert!(same_artist("Massimo Pericolo/Crookers", "Massimo Pericolo"));
+        assert!(same_artist("Elmatadormc7", "Elmatadormc7 e Nuova Scena"));
+        assert!(same_artist("Ultra Naté", "Ultra Nate"));
+    }
+
+    #[test]
+    fn lead_artist_beats_guest_with_synced_text() {
+        let list = vec![c("Rkomi, Khodi", 153.0, true, false), c("Khodi", 153.0, false, true)];
+        assert_eq!(pick(&list, "Khodi", 153).unwrap().artist, "Khodi");
+    }
+
+    #[test]
+    fn same_song_by_title_and_second_matches_any_artist() {
+        let zanza = |a: &str, d: f64, synced: bool| Candidate { title: "Zanza".into(), artist: a.into(), duration_sec: d, synced: synced.then(|| "[00:01]x".into()), plain: None, instrumental: false };
+        let list = vec![zanza("Carlinhos Brown", 269.0, true), zanza("Pepito Rella", 171.0, true), zanza("Pepito Rella", 171.0, false)];
+        assert_eq!(pick_same_song(&list, &["Zanza"], 171).unwrap().artist, "Pepito Rella");
+        assert!(pick_same_song(&list, &["Zanza"], 180).is_none());
+        assert!(pick_same_song(&list, &["Zanza"], 0).is_none());
+    }
+
+    #[test]
+    fn instrumental_is_rechecked_like_plain() {
+        let t0 = MATCHING_REVISED_AT;
+        let e = BLyrics { track_id: "a".into(), synced: None, plain: None, instrumental: true, fetched_at: t0, duration_sec: 0.0, offset_ms: 0 };
+        assert!(!cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS));
+        assert!(cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS - 1));
     }
 
     #[test]

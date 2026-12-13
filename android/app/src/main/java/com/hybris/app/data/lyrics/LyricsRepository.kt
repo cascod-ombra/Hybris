@@ -56,9 +56,10 @@ class LyricsRepository(
         val notFoundValid = now - (cached?.fetchedAt ?: 0L) < RETRY_NOT_FOUND_MS && (cached?.fetchedAt ?: 0L) >= MATCHING_REVISED_AT
         // Testo solo non sincronizzato (o di un'altra versione): dopo un po' si ricontrolla, così
         // quando qualcuno carica su LRCLIB quello sincronizzato arriva senza aggiornare l'app.
-        val plainOnly = cached != null && cached.synced.isNullOrBlank() && !cached.instrumental &&
-            !cached.plain.isNullOrBlank()
-        val recheckPlain = plainOnly && now - cached!!.fetchedAt >= RECHECK_PLAIN_MS
+        // Anche lo "strumentale" si ricontrolla: può essere un errore di versione o di omonimo.
+        val weakOnly = cached != null && cached.synced.isNullOrBlank() &&
+            (cached.instrumental || !cached.plain.isNullOrBlank())
+        val recheckPlain = weakOnly && now - cached!!.fetchedAt >= RECHECK_PLAIN_MS
         if (cached != null && !stale && !recheckPlain && (cached.found || notFoundValid)) {
             return@withContext cached.toResult(durationSec)
         }
@@ -102,6 +103,11 @@ class LyricsRepository(
             ?: searchOnce(title, lead)
             ?: (if (bare != title) searchOnce(bare, lead) else null)
             ?: searchOnce("$bare $lead", null)
+            // Artista salvato in altro modo: titolo e durata al secondo bastano (solo sincronizzato).
+            ?: if (durationSec > 0) {
+                if (asked.add("$title|<titolo>")) seen += searchFree(title)
+                LyricsMatch.pickSameSong(seen, listOf(title, bare), durationSec)
+            } else null
         // Nessuna versione con la durata giusta: il testo di un'altra versione, senza tempi.
         val other = if (found == null) LyricsMatch.pickOtherVersion(seen, artist, durationSec) else null
 
@@ -120,6 +126,10 @@ class LyricsRepository(
         if (cached != null && cached.synced != null && entity.synced == null && entity.plain == null && !entity.instrumental) {
             // Il testo salvato era di un'altra versione e quella giusta non c'è: resta leggibile, senza tempi.
             entity = entity.copy(plain = cached.plain ?: Lrc.parse(cached.synced).joinToString("\n") { it.text })
+        }
+        if (cached != null && cached.instrumental && entity.synced == null && entity.plain == null && !entity.instrumental) {
+            // Strumentale salvato e nessun testo nuovo: resta strumentale.
+            entity = entity.copy(instrumental = true)
         }
         if (cached != null && entity.synced == null && entity.plain == null && !entity.instrumental && !cached.plain.isNullOrBlank()) {
             // Ricontrollo di un testo senza tempi che non ha trovato nulla: si tiene quello di prima.
@@ -207,10 +217,10 @@ class LyricsRepository(
 
     companion object {
         private const val BASE = "https://lrclib.net/"
-        /** Un testo non trovato si richiede di nuovo dopo 6 ore: magari nel frattempo è stato caricato. */
-        internal const val RETRY_NOT_FOUND_MS = 6L * 60 * 60 * 1000
-        /** Un testo trovato solo senza tempi si ricontrolla dopo un giorno, per la versione sincronizzata. */
-        internal const val RECHECK_PLAIN_MS = 24L * 60 * 60 * 1000
+        /** Un testo non trovato si richiede di nuovo dopo 1 ora: magari nel frattempo è stato caricato. */
+        internal const val RETRY_NOT_FOUND_MS = 60L * 60 * 1000
+        /** Un testo solo senza tempi, o strumentale, si ricontrolla dopo 6 ore, per la versione sincronizzata. */
+        internal const val RECHECK_PLAIN_MS = 6L * 60 * 60 * 1000
         /** 28/11/2026 15:00: da qui la ricerca toglie "(con X)", prova il primo artista e ignora gli accenti. */
         private const val MATCHING_REVISED_AT = 1_795_874_400_000L
     }

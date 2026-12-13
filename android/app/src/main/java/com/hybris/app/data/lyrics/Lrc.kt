@@ -62,7 +62,7 @@ object LyricsMatch {
     private val bracket = Regex("""\s*[(\[][^)\]]*[)\]]""")
     private val italianFeat = Regex("""^\s*[(\[]\s*con\s""")
     /** Separatori tra più artisti: "A e B", "A & B", "A x B", "A con B", "A, B". */
-    private val artistJoin = Regex("""\s+(e|&|x|con|feat\.?|ft\.)\s+|,\s*""", RegexOption.IGNORE_CASE)
+    private val artistJoin = Regex("""\s+(e|&|x|con|feat\.?|ft\.)\s+|,\s*|\s*/\s*""", RegexOption.IGNORE_CASE)
 
     /** Toglie solo le parentesi "rumore": (Official Video), [Lyrics], (feat. X), " - Topic"... */
     fun cleanTitle(title: String): String {
@@ -87,6 +87,26 @@ object LyricsMatch {
     /** Solo il primo artista: YouTube Music scrive "Elmatadormc7 e Nuova Scena", LRCLIB "Elmatadormc7". */
     fun leadArtist(artist: String): String = artist.split(artistJoin).first().trim().ifEmpty { artist.trim() }
 
+    /** Nomi interi di un artista (intero e ciascuno dei separati), normalizzati per il confronto. */
+    private fun artistNames(artist: String): Set<String> {
+        val names = artist.split(artistJoin).map { normalize(it) }.filter { it.isNotEmpty() }.toMutableSet()
+        normalize(artist).takeIf { it.isNotEmpty() }?.let { names += it }
+        return names
+    }
+
+    /**
+     * Stesso artista per nome intero: "Khodi" non è "Khodiana", mentre "Rkomi, Khodi" contiene
+     * Khodi come ospite. Il confronto per sottostringa accettava anche i nomi che iniziano allo stesso modo.
+     */
+    fun sameArtist(candidateArtist: String, wanted: String): Boolean =
+        artistNames(candidateArtist).intersect(artistNames(wanted)).isNotEmpty()
+
+    /** Il primo artista del risultato è quello cercato (non un ospite). */
+    fun leadMatches(candidateArtist: String, wanted: String): Boolean {
+        val lead = normalize(leadArtist(candidateArtist))
+        return lead.isNotEmpty() && lead in artistNames(wanted)
+    }
+
     data class Candidate(
         val title: String,
         val artist: String,
@@ -98,6 +118,9 @@ object LyricsMatch {
 
     /** Durata massima di scarto: oltre, è un'altra versione (live, remix) e il tempo non torna. */
     const val MAX_DURATION_DIFF_SEC = 3.0
+
+    /** Stesso brano per titolo e durata: entro un secondo. */
+    const val SAME_SONG_DIFF_SEC = 1.0
 
     /**
      * Un testo sincronizzato salvato va ricontrollato con la durata vera del brano se la sua versione
@@ -113,15 +136,15 @@ object LyricsMatch {
      * prima del testo semplice. Null se nessuno è affidabile.
      */
     fun pick(results: List<Candidate>, artist: String, durationSec: Long): Candidate? {
-        val wantedArtist = normalize(artist)
         val usable = results.filter { c ->
-            val a = normalize(c.artist)
-            val artistOk = wantedArtist.isEmpty() || (a.isNotEmpty() && (a.contains(wantedArtist) || wantedArtist.contains(a)))
+            val artistOk = artistNames(artist).isEmpty() || sameArtist(c.artist, artist)
             val durationOk = durationSec <= 0 || abs(c.durationSec - durationSec) <= MAX_DURATION_DIFF_SEC
             artistOk && durationOk && (c.instrumental || !c.synced.isNullOrBlank() || !c.plain.isNullOrBlank())
         }
+        // Prima il primo artista (non l'ospite), poi il testo sincronizzato, poi la durata più vicina.
         return usable.minWithOrNull(
-            compareBy<Candidate>({ if (!it.synced.isNullOrBlank()) 0 else if (!it.plain.isNullOrBlank()) 1 else 2 })
+            compareBy<Candidate>({ if (leadMatches(it.artist, artist)) 0 else 1 })
+                .thenBy { if (!it.synced.isNullOrBlank()) 0 else if (!it.plain.isNullOrBlank()) 1 else 2 }
                 .thenBy { if (durationSec > 0) abs(it.durationSec - durationSec) else 0.0 }
         )
     }
@@ -131,13 +154,23 @@ object LyricsMatch {
      * leggerlo senza tempi che non avere niente. Lo stesso artista, la durata più vicina.
      */
     fun pickOtherVersion(results: List<Candidate>, artist: String, durationSec: Long): Candidate? {
-        val wantedArtist = normalize(artist)
-        if (wantedArtist.isEmpty()) return null
+        if (artistNames(artist).isEmpty()) return null
         return results.filter { c ->
-            val a = normalize(c.artist)
-            a.isNotEmpty() && (a.contains(wantedArtist) || wantedArtist.contains(a)) &&
-                (!c.synced.isNullOrBlank() || !c.plain.isNullOrBlank())
+            sameArtist(c.artist, artist) && (!c.synced.isNullOrBlank() || !c.plain.isNullOrBlank())
         }.minByOrNull { if (durationSec > 0 && it.durationSec > 0) abs(it.durationSec - durationSec) else Double.MAX_VALUE }
+    }
+
+    /**
+     * Stesso brano per titolo (intero o senza parentesi) e durata entro un secondo, con testo
+     * sincronizzato: serve quando l'artista salvato in Hybris è scritto in un altro modo.
+     */
+    fun pickSameSong(results: List<Candidate>, titles: List<String>, durationSec: Long): Candidate? {
+        if (durationSec <= 0) return null
+        val wanted = titles.map { normalize(it) }.filter { it.isNotEmpty() }.toSet()
+        return results.filter { c ->
+            !c.synced.isNullOrBlank() && normalize(c.title) in wanted &&
+                abs(c.durationSec - durationSec) <= SAME_SONG_DIFF_SEC
+        }.minByOrNull { abs(it.durationSec - durationSec) }
     }
 
     /** Minuscole, senza accenti né simboli: "Ultra Naté" e "Ultra Nate" sono lo stesso artista. */
