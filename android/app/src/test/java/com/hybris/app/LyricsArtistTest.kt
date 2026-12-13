@@ -60,6 +60,20 @@ class LyricsArtistTest {
         assertNull(LyricsMatch.pickSameSong(list, listOf("Zanza"), 0))
     }
 
+    @Test fun plainTitleDropsPipesAndSlashes() {
+        assertEquals("BIN LADEN KETAMA RIF", LyricsMatch.plainTitle("BIN LADEN | KETAMA RIF"))
+        assertEquals("A B", LyricsMatch.plainTitle("A/B"))
+        assertEquals("Zanza", LyricsMatch.plainTitle("Zanza"))
+        assertEquals("|", LyricsMatch.plainTitle("|"))
+    }
+
+    @Test fun binLadenFromFreeSearchIsPickedForNightSkinny() {
+        // Quello che LRCLIB restituisce per "BIN LADEN KETAMA RIF": artista giusto, 1 s di differenza.
+        val c = Candidate("BIN LADEN (feat. Khodi, Promessa, Lubi) / KETAMA RIF (feat. Noyz Narcos)", "Night Skinny", 238.0, "[00:01.00]x", null, false)
+        assertEquals(c, LyricsMatch.pick(listOf(c), "Night Skinny", 239))
+        assertNull(LyricsMatch.pick(listOf(c), "Khodi", 239))
+    }
+
     @Test fun instrumentalOnlyStillPickedForSameArtist() {
         val picked = LyricsMatch.pick(listOf(c("Massimo Pericolo", 167.0, instr = true)), "Massimo Pericolo", 167)
         assertTrue(picked?.instrumental == true)

@@ -103,6 +103,8 @@ class LyricsRepository(
             ?: searchOnce(title, lead)
             ?: (if (bare != title) searchOnce(bare, lead) else null)
             ?: searchOnce("$bare $lead", null)
+            // Titoli con "|" o "/" (es. "BIN LADEN | KETAMA RIF"): ricerca libera senza i separatori.
+            ?: LyricsMatch.plainTitle(bare).takeIf { it != bare }?.let { searchOnce(it, null) }
             // Artista salvato in altro modo: titolo e durata al secondo bastano (solo sincronizzato).
             ?: if (durationSec > 0) {
                 if (asked.add("$title|<titolo>")) seen += searchFree(title)

@@ -1,14 +1,11 @@
 package com.hybris.app
 
-import android.Manifest
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -20,9 +17,6 @@ import com.hybris.app.ui.theme.HybrisTheme
 class HybrisActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
-
-    private val notificationPermissionLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -40,9 +34,8 @@ class HybrisActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
         )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && savedInstanceState == null) {
-            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        // Nessuna richiesta di notifiche all'avvio (voluto da Claudio, 2026-12-13): si attivano,
+        // se servono, dalle impostazioni di Android.
 
         // Logo all'avvio solo all'apertura vera, non dopo una rotazione o il cambio d'icona.
         val showSplash = savedInstanceState == null &&

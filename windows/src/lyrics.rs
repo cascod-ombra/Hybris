@@ -113,6 +113,13 @@ pub fn bare_title(title: &str) -> String {
     if out.is_empty() { title.trim().to_string() } else { out }
 }
 
+/// Titolo senza "|" e "/": YouTube Music scrive "BIN LADEN | KETAMA RIF", LRCLIB
+/// "BIN LADEN (feat. …) / KETAMA RIF (feat. …)"; con i separatori la ricerca libera non lo trova.
+pub fn plain_title(title: &str) -> String {
+    let out = squash(&title.replace(['|', '/', '\\'], " "));
+    if out.is_empty() { title.trim().to_string() } else { out }
+}
+
 pub fn clean_artist(artist: &str) -> String {
     let topic = regex_lite::Regex::new(r"(?i)\s*-\s*Topic$").expect("regex");
     let a = topic.replace(artist, "");
@@ -383,6 +390,13 @@ pub fn fetch_entry(http: &ureq::Agent, track: &Track, duration_sec: i64, now: i6
     if found.is_none() {
         found = try_search(&format!("{bare} {lead}"), None, &mut seen)?;
     }
+    if found.is_none() {
+        // Titoli con "|" o "/": ricerca libera senza i separatori.
+        let plain = plain_title(&bare);
+        if plain != bare {
+            found = try_search(&plain, None, &mut seen)?;
+        }
+    }
     if found.is_none() && duration_sec > 0 {
         // Artista salvato in altro modo: titolo e durata al secondo bastano (solo sincronizzato).
         if asked.insert(format!("{title}|<titolo>")) {
@@ -556,6 +570,21 @@ mod tests {
         let e = BLyrics { track_id: "a".into(), synced: None, plain: None, instrumental: true, fetched_at: t0, duration_sec: 0.0, offset_ms: 0 };
         assert!(!cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS));
         assert!(cached_is_usable(&e, 200, true, t0 + RECHECK_PLAIN_MS - 1));
+    }
+
+    #[test]
+    fn plain_title_drops_pipes_and_slashes() {
+        assert_eq!(plain_title("BIN LADEN | KETAMA RIF"), "BIN LADEN KETAMA RIF");
+        assert_eq!(plain_title("A/B"), "A B");
+        assert_eq!(plain_title("Zanza"), "Zanza");
+        assert_eq!(plain_title("|"), "|");
+    }
+
+    #[test]
+    fn bin_laden_from_free_search_is_picked_for_night_skinny() {
+        let c = Candidate { title: "BIN LADEN (feat. Khodi, Promessa, Lubi) / KETAMA RIF (feat. Noyz Narcos)".into(), artist: "Night Skinny".into(), duration_sec: 238.0, synced: Some("[00:01.00]x".into()), plain: None, instrumental: false };
+        assert_eq!(pick(&[c.clone()], "Night Skinny", 239).map(|x| x.artist), Some("Night Skinny".to_string()));
+        assert!(pick(&[c], "Khodi", 239).is_none());
     }
 
     #[test]

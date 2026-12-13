@@ -79,6 +79,13 @@ object LyricsMatch {
     fun bareTitle(title: String): String =
         bracket.replace(title, "").replace(Regex("\\s+"), " ").trim().ifEmpty { title.trim() }
 
+    /**
+     * Titolo senza "|" e "/": YouTube Music scrive "BIN LADEN | KETAMA RIF", LRCLIB
+     * "BIN LADEN (feat. …) / KETAMA RIF (feat. …)"; con i separatori la ricerca libera non lo trova.
+     */
+    fun plainTitle(title: String): String =
+        title.replace(Regex("""[|/\\]"""), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { title.trim() }
+
     fun cleanArtist(artist: String): String =
         artist.replace(Regex("""\s*-\s*Topic$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""VEVO$"""), "")
