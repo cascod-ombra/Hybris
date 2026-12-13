@@ -811,7 +811,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Pagina dell'artista [name] del brano: prima tra gli artisti collegati al brano su YouTube
      * Music (stesso nome, o nome che lo contiene come "Simon & Garfunkel"), poi cercandolo.
      */
-    suspend fun artistNamed(track: Track, name: String): ArtistItem? {
+    suspend fun artistNamed(track: Track, name: String): ArtistItem? =
+        artistLinkedTo(track, name) ?: artistByName(name)
+
+    /** Come [artistNamed], ma solo tra gli artisti collegati al brano: niente ricerca per nome. */
+    suspend fun artistLinkedTo(track: Track, name: String): ArtistItem? {
         val wanted = com.hybris.app.ui.components.ArtistNames.normalize(name)
         if (wanted.isEmpty()) return null
         // Gli stessi artisti del pannello: per un videoclip, quelli del brano corrispondente.
@@ -819,7 +823,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         fun n(a: ArtistItem) = com.hybris.app.ui.components.ArtistNames.normalize(a.name)
         return linked.firstOrNull { n(it) == wanted }
             ?: linked.firstOrNull { n(it).isNotEmpty() && (n(it).contains(wanted) || wanted.contains(n(it))) }
-            ?: artistByName(name)
     }
 
     /** Artista cercato per nome: quello con lo stesso nome, altrimenti il primo risultato. */

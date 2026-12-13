@@ -489,7 +489,10 @@ private fun AlbumScreen(
             onOwnerArtist = { name, id ->
                 if (id != null) nav.open(Detail.Artist(id, name))
                 else scope.launch {
-                    val a = viewModel.artistByName(name)
+                    // Prima gli artisti collegati ai brani dell'album: un omonimo cercato per nome
+                    // potrebbe essere un altro canale.
+                    val a = album.tracks.take(3).firstNotNullOfOrNull { viewModel.artistLinkedTo(it, name) }
+                        ?: viewModel.artistByName(name)
                     if (a == null) viewModel.notify(tr("Pagina artista non trovata per {0}", name)) else nav.open(Detail.Artist(a.id, a.name))
                 }
             },
