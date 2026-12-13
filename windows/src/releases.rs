@@ -70,12 +70,12 @@ impl Release {
         })
     }
 
-    /// Etichetta della card: "Album", "Singolo"/"EP", "Featuring".
+    /// Etichetta della card: "Album", "Singolo"/"EP"; vuota per un featuring (solo gli artisti).
     pub fn kind_label(&self) -> String {
         match self.kind {
             Kind::Album => tr("Album").into(),
             Kind::Single => self.subtitle.split(" • ").next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(tr("Singolo")).to_string(),
-            Kind::Feature => tr("Featuring").into(),
+            Kind::Feature => String::new(),
         }
     }
 }
@@ -499,6 +499,13 @@ fn fetch_parallel<K: Clone + Send + Sync + Eq + std::hash::Hash, V: Send>(keys: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feature_card_has_no_kind_label() {
+        assert_eq!(rel("f", Kind::Feature, None, 0, false).kind_label(), "");
+        assert_eq!(rel("s", Kind::Single, None, 0, false).kind_label(), "Singolo");
+        assert!(!rel("a", Kind::Album, None, 0, false).kind_label().is_empty());
+    }
 
     fn rel(id: &str, kind: Kind, year: Option<i32>, seen: i64, baseline: bool) -> Release {
         Release {

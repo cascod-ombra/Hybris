@@ -424,7 +424,8 @@ internal fun ReleaseCard(
     val kindLabel = when (r.kind) {
         com.hybris.app.data.releases.ReleaseKind.ALBUM -> tr("Album")
         com.hybris.app.data.releases.ReleaseKind.SINGLE -> r.subtitle.substringBefore(" • ").ifBlank { tr("Singolo") }
-        com.hybris.app.data.releases.ReleaseKind.FEATURE -> tr("Featuring")
+        // Un featuring non ha etichetta: sotto il titolo vanno solo gli artisti.
+        com.hybris.app.data.releases.ReleaseKind.FEATURE -> ""
     }
     val detail = when {
         r.kind == com.hybris.app.data.releases.ReleaseKind.FEATURE -> r.track?.artist ?: r.subtitle
