@@ -85,5 +85,11 @@ jobs:
         with:
           workspaces: windows
 
+      # Sul runner TEMP è un percorso corto 8.3 (C:\Users\RUNNER~1\...), mentre Windows
+      # risolve i collegamenti .lnk col percorso lungo: il test di startup.rs li confronta.
+      # Una cartella temporanea con nome lungo, come sui PC normali, evita la differenza.
       - name: cargo test
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: cargo test --locked
