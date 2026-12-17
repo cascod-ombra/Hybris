@@ -319,11 +319,22 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
         return Ok(n);
     }
     // Il brano dell'album al posto del videoclip vale anche per i download.
-    let r = ex.resolve(id, q).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{id}.tmp"));
+    // Se il server audio rifiuta l'URL (403) si rinnova la sessione o si cambia client, come per
+    // l'ascolto, e si ricomincia da capo: l'altro client può dare un altro formato.
+    let mut attempt = 0;
+    let (r, res) = loop {
+        let r = ex.resolve(id, q).map_err(|e| e.to_string())?;
+        let res = fetch_to(http, &r.format.url, &tmp);
+        attempt += 1;
+        if res.as_ref().is_err_and(|e| e == REJECTED) && attempt < crate::extractor::MAX_REJECTIONS {
+            ex.on_stream_rejected(id, &r.format.url, r.resolved_at);
+            continue;
+        }
+        break (r, res);
+    };
     let src = ex.audio_source(id);
     let opus = r.format.is_opus();
-    let tmp = dir.join(format!("{id}.tmp"));
-    let res = fetch_to(http, &r.format.url, &tmp);
     let n = match res {
         Ok(n) if n > 0 => n,
         Ok(_) => {
@@ -339,6 +350,9 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
     diag::log(format!("Offline: {id} scaricato ({n} byte, {})", if opus { "Opus" } else { "AAC" }));
     Ok(n)
 }
+
+/// Errore di [`fetch_to`] quando il server audio rifiuta l'URL.
+const REJECTED: &str = "HTTP 403";
 
 fn fetch_to(http: &ureq::Agent, url: &str, path: &Path) -> Result<u64, String> {
     let mut out = std::fs::File::create(path).map_err(|e| e.to_string())?;

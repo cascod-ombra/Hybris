@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.ParserException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
@@ -132,8 +133,23 @@ class AudioCacheProvider(
             if (gated) NextTrackGate.awaitTurn(videoId)
 
             var attempt = 0
+            var rejectedMime: String? = null
             while (true) {
                 val url = resolveStreamUrl(videoId, quality)
+                // A metà brano un altro client può dare un altro formato (Opus → AAC): i byte non
+                // combaciano con quelli già letti. Si butta la cache e il brano riparte da capo
+                // sulla stessa posizione (recupero automatico del player).
+                if (dataSpec.position > 0L) {
+                    val key = dataSpec.key ?: uri.toString()
+                    val mime = mimeOfUrl(url)
+                    val before = rejectedMime ?: cachedMime(key)
+                    if (mime != null && before != null && mime != before) {
+                        runCatching { simpleCache.removeResource(key) }
+                        PlaybackDiagnostics.log("$videoId: formato cambiato a metà ($before → $mime), riparto dalla stessa posizione")
+                        // ParserException e non IOException: ExoPlayer non deve riprovare dallo stesso byte.
+                        throw ParserException.createForMalformedContainer("Formato audio cambiato", null)
+                    }
+                }
                 try {
                     val length = upstream.open(withRangeHeader(dataSpec.withUri(Uri.parse(url))))
                     if (writesToCache) markSource(dataSpec.key ?: uri.toString(), extractor.audioSource(videoId))
@@ -144,6 +160,7 @@ class AudioCacheProvider(
                     val refreshable = e.responseCode == 403 || e.responseCode == 410 || e.responseCode == 404
                     if (!refreshable || attempt >= MAX_URL_REFRESHES) throw e
                     attempt++
+                    rejectedMime = mimeOfUrl(url)
                     val u = Uri.parse(url)
                     val sent = e.dataSpec.httpRequestHeaders.keys.joinToString(",")
                     PlaybackDiagnostics.log(
@@ -155,7 +172,7 @@ class AudioCacheProvider(
                     // Un URL appena dato e già rifiutato non è scaduto: il client va cambiato.
                     if (e.responseCode == 403) {
                         val fresh = resolvedUrls.values.firstOrNull { it.url == url }
-                        if (fresh != null && System.currentTimeMillis() - fresh.resolvedAt < FRESH_URL_MS) extractor.onStreamRejected(url)
+                        if (fresh != null && System.currentTimeMillis() - fresh.resolvedAt < FRESH_URL_MS) extractor.onStreamRejected(url, fresh.resolvedAt)
                     }
                     invalidate(videoId)
                     // Dal secondo rifiuto si butta anche l'audio in cache di questo brano: su un
@@ -325,6 +342,18 @@ class AudioCacheProvider(
         } else {
             runCatching { urlDao.delete(videoId) }
         }
+    }
+
+    private fun mimeOfUrl(url: String): String? = runCatching { Uri.parse(url).getQueryParameter("mime") }.getOrNull()
+
+    /** Formato dell'inizio del brano in cache ("ftyp" = MP4/AAC), null se l'inizio non c'è. */
+    private fun cachedMime(key: String): String? {
+        val file = simpleCache.getCachedSpans(key).firstOrNull { it.position == 0L && it.isCached }?.file ?: return null
+        val head = ByteArray(8)
+        return runCatching {
+            if (file.inputStream().use { it.read(head) } != head.size) null
+            else if (String(head, 4, 4, Charsets.US_ASCII) == "ftyp") "audio/mp4" else "audio/webm"
+        }.getOrNull()
     }
 
     private fun markSource(key: String, src: String) {

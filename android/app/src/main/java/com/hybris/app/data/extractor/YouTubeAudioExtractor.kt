@@ -151,6 +151,19 @@ class YouTubeAudioExtractor(
     }
 
     private suspend fun extractSource(videoId: String, quality: AudioQuality): ResolvedAudioStream {
+        // Il server audio ha rifiutato da poco tutti i client: si prova subito NewPipe, invece di tornare da loro.
+        if (newPipe != null && !forceNewPipe() && !rotation.isPenalized(NewPipeAudioFallback.SOURCE) &&
+            innerTube.config.playerChain.all { rotation.isStreamRejected(it.clientName) }
+        ) {
+            try {
+                return fromNewPipe(newPipe, videoId, quality)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rotation.penalize(NewPipeAudioFallback.SOURCE, PlayerClientRotation.PENALTY_LOGIN_MS)
+                PlaybackDiagnostics.log("NewPipe senza audio per $videoId (${e.message}): riprovo i client")
+            }
+        }
         val outcome = if (forceNewPipe()) {
             ChainOutcome.Failed(null, listOf("InnerTube saltato (prova NewPipe)"))
         } else {
@@ -158,7 +171,10 @@ class YouTubeAudioExtractor(
             val outcome = resolveWithChain(
                 videoId, quality, rotation.order(config.playerChain), rotation,
                 fetch = { c -> innerTube.player(videoId, c) },
-                onLoginRequired = { c -> innerTube.invalidateVisitor(c.clientName) }
+                renewVisitor = { c ->
+                    PlaybackDiagnostics.log("${c.clientName}: LOGIN_REQUIRED, rinnovo la sessione e riprovo")
+                    innerTube.invalidateVisitor(c.clientName)
+                }
             )
             // La configurazione remota si giudica solo sui client che nomina lei.
             val published = config.players.ifEmpty { listOf(config.player) }.map { it.clientName }.toSet()
@@ -180,23 +196,44 @@ class YouTubeAudioExtractor(
         outcome.unplayableReason?.let { throw InnerTubeUnplayableException(it) }
         val fallback = newPipe ?: throw IOException("Nessun client ha dato l'audio: ${outcome.reasons.joinToString("; ")}")
         return try {
-            fallback.extract(videoId, quality).also {
-                lastSource = it.source
-                PlaybackDiagnostics.log("Audio per $videoId da NewPipe (ultima riserva)")
-            }
+            fromNewPipe(fallback, videoId, quality)
         } catch (e: NewPipeUnavailableException) {
             throw InnerTubeUnplayableException(e.message ?: "Brano non disponibile")
         }
     }
 
+    private fun fromNewPipe(fallback: NewPipeAudioFallback, videoId: String, quality: AudioQuality): ResolvedAudioStream =
+        fallback.extract(videoId, quality).also {
+            lastSource = it.source
+            lastNewPipeUrl = it.url
+            PlaybackDiagnostics.log("Audio per $videoId da NewPipe (ultima riserva)")
+        }
+
+    /** NewPipe usa client suoi (parametro `c=` dell'URL): i suoi rifiuti non riguardano la catena. */
+    @Volatile private var lastNewPipeUrl: String? = null
+
     /**
      * Un URL dato da un client è stato rifiutato dal server audio (403) pochi minuti dopo:
-     * non è scaduto, quindi quel client ora richiede un token anti-bot. Si mette in castigo.
+     * non è scaduto. Prima si rinnova la sessione (visitorData) del client; se il server rifiuta
+     * anche la nuova, il client si mette in castigo. Bloccante: thread di caricamento.
      */
-    fun onStreamRejected(url: String) {
+    fun onStreamRejected(url: String, resolvedAt: Long) {
+        if (url == lastNewPipeUrl) {
+            rotation.penalizeStream(NewPipeAudioFallback.SOURCE)
+            PlaybackDiagnostics.log("Il server audio rifiuta anche l'URL di NewPipe")
+            return
+        }
         val client = clientOfUrl(url) ?: return
-        rotation.penalize(client, PlayerClientRotation.PENALTY_STREAM_REJECTED_MS)
-        PlaybackDiagnostics.log("Il server audio rifiuta gli URL di $client: passo al client successivo")
+        when (rotation.onStreamRejected(client, resolvedAt)) {
+            PlayerClientRotation.RejectAction.RENEW_VISITOR -> {
+                runBlocking { innerTube.invalidateVisitor(client) }
+                PlaybackDiagnostics.log("Il server audio rifiuta gli URL di $client: rinnovo la sessione")
+            }
+            PlayerClientRotation.RejectAction.STALE_URL ->
+                PlaybackDiagnostics.log("URL di $client vecchio rifiutato: ne chiedo uno nuovo")
+            PlayerClientRotation.RejectAction.PENALIZE ->
+                PlaybackDiagnostics.log("Il server audio rifiuta ancora gli URL di $client: passo al client successivo")
+        }
     }
 
     companion object {
@@ -210,7 +247,7 @@ class YouTubeAudioExtractor(
             chain: List<InnerTubeClientConfig>,
             rotation: PlayerClientRotation,
             fetch: suspend (InnerTubeClientConfig) -> InnerTubePlayerResult,
-            onLoginRequired: suspend (InnerTubeClientConfig) -> Unit = {}
+            renewVisitor: suspend (InnerTubeClientConfig) -> Unit = {}
         ): ChainOutcome {
             val reasons = mutableListOf<String>()
             var unplayable: String? = null
@@ -221,8 +258,17 @@ class YouTubeAudioExtractor(
             fun useFallback(f: ChainOutcome.Found): ChainOutcome.Found = f.also { rotation.success(it.client.clientName) }
             for (c in chain) {
                 val name = c.clientName
+                // I client in castigo stanno in fondo: se c'è già un AAC di riserva si suona
+                // quello, invece di tornare all'Opus di un client che il server ha appena rifiutato.
+                if (aacFallback != null && rotation.isPenalized(name)) break
                 val result = try {
-                    fetch(c)
+                    val first = fetch(c)
+                    // LOGIN_REQUIRED: di solito la sessione (visitorData) non vale più. Se ne chiede
+                    // una nuova e si riprova subito lo stesso client, prima di passare oltre.
+                    if (first.status == "LOGIN_REQUIRED" && rotation.mayRenewVisitor(name)) {
+                        renewVisitor(c)
+                        fetch(c)
+                    } else first
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: InnerTubeHttpException) {
@@ -269,8 +315,7 @@ class YouTubeAudioExtractor(
                         continue
                     }
                     "LOGIN_REQUIRED" -> {
-                        // Spesso è un controllo anti-bot passeggero: visitorData nuovo e castigo breve.
-                        onLoginRequired(c)
+                        // Anche con la sessione nuova: controllo anti-bot passeggero o brano con limiti d'età.
                         rotation.penalize(name, PlayerClientRotation.PENALTY_LOGIN_MS)
                         reasons += "$name: LOGIN_REQUIRED"
                         allUnplayable = false

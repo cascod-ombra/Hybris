@@ -26,5 +26,10 @@ class NewPipeNetworkTest {
             assertTrue("HTTP ${r.code}", r.code == 200 || r.code == 206)
             assertTrue(n > 1024)
         }
+        // Come il player: intervallo aperto. Senza token alcuni client danno solo il primo MB.
+        http.newCall(Request.Builder().url(s.url).header("Range", "bytes=0-").build()).execute().use { r ->
+            println("NewPipe intero: HTTP ${r.code}")
+            assertTrue("HTTP ${r.code}", r.isSuccessful)
+        }
     }
 }

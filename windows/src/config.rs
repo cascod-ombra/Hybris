@@ -70,8 +70,8 @@ impl InnerTubeConfig {
     }
 }
 
-/// Client che danno solo AAC: misurato il 2026-11-28, IOS_PRODUCER non offre l'Opus 251 (VISIONOS e
-/// ANDROID_VR sì). Si mettono in coda qualunque ordine pubblichi il file remoto.
+/// Client che danno solo AAC: misurato il 2026-11-28, IOS_PRODUCER non offre l'Opus 251 (VISIONOS
+/// sì). Si mettono in coda qualunque ordine pubblichi il file remoto.
 pub const AAC_ONLY: &[&str] = &["IOS_PRODUCER"];
 
 /// Stesso ordine, con i client [`AAC_ONLY`] in fondo (ordinamento stabile).
@@ -122,25 +122,10 @@ pub mod defaults {
         }
     }
 
-    fn android_vr() -> ClientConfig {
-        let ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-        ClientConfig {
-            client_name: "ANDROID_VR".into(),
-            client_version: "1.65.10".into(),
-            api_key: String::new(),
-            user_agent: ua.into(),
-            base_url: "https://www.youtube.com/youtubei/v1/".into(),
-            client_id: "28".into(),
-            context: ctx(&[
-                ("deviceMake", s("Oculus")), ("deviceModel", s("Quest 3")), ("androidSdkVersion", Value::from(32)),
-                ("userAgent", s(ua)), ("osName", s("Android")), ("osVersion", s("12L")),
-            ]),
-        }
-    }
-
-    /// Catena integrata, usata quando il file remoto non c'è o non nomina un client.
+    /// ANDROID_VR non c'è più: dal 12/2026 il server audio gli dà solo il primo MB senza un token di
+    /// attestazione (come su Android).
     pub fn players() -> Vec<ClientConfig> {
-        vec![player(), android_vr(), ios_producer()]
+        vec![player(), ios_producer()]
     }
 
     pub fn music() -> ClientConfig {
@@ -694,7 +679,7 @@ mod tests {
         assert!(c.player.base_url.ends_with('/'));
         assert_eq!(c.music, defaults::music());
         let chain: Vec<_> = c.player_chain().into_iter().map(|c| c.client_name).collect();
-        assert_eq!(chain, ["IOS", "VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
+        assert_eq!(chain, ["IOS", "VISIONOS", "IOS_PRODUCER"]);
         assert!(parse("{}").is_none());
         assert!(parse("not json").is_none());
         assert!(parse_payload(&serde_json::json!({"player": defaults::player()}).to_string()).is_none(), "no issuedAt");
@@ -715,7 +700,7 @@ mod tests {
         let c = parse(&text).unwrap();
         assert_eq!(c.players.len(), MAX_PLAYERS);
         let chain: Vec<_> = c.player_chain().into_iter().map(|c| c.client_name).collect();
-        assert_eq!(chain, ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
+        assert_eq!(chain, ["VISIONOS", "IOS_PRODUCER"]);
     }
 
     fn signed_state(issued: i64) -> ConfigState {

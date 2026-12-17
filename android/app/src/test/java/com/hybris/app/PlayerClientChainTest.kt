@@ -23,7 +23,9 @@ import java.io.IOException
 
 class PlayerClientChainTest {
     private val json = InnerTubeClient.defaultJson()
-    private val chain = InnerTubeDefaults.PLAYERS
+    /** Client di prova con l'Opus, al posto che fu di ANDROID_VR (tolto dalla catena integrata). */
+    private val second = InnerTubeDefaults.PLAYER.copy(clientName = "OPUS_TWO", clientVersion = "1.65.10", clientId = "28")
+    private val chain = listOf(InnerTubeDefaults.PLAYER, second, InnerTubeDefaults.IOS_PRODUCER)
     private var clock = 1_000_000L
     private fun rotation() = PlayerClientRotation { clock }
 
@@ -39,8 +41,8 @@ class PlayerClientChainTest {
     // ------------------------------------------------------------ catena
 
     @Test fun builtInChainIsValidAndOrdered() {
-        assertEquals(listOf("VISIONOS", "ANDROID_VR", "IOS_PRODUCER"), chain.map { it.clientName })
-        chain.forEach { assertTrue(InnerTubeConfigValidator.errors(it).toString(), InnerTubeConfigValidator.isValid(it)) }
+        assertEquals(listOf("VISIONOS", "IOS_PRODUCER"), InnerTubeDefaults.PLAYERS.map { it.clientName })
+        InnerTubeDefaults.PLAYERS.forEach { assertTrue(InnerTubeConfigValidator.errors(it).toString(), InnerTubeConfigValidator.isValid(it)) }
     }
 
     @Test fun firstWorkingClientWinsAndIsRemembered() = runTest {
@@ -51,16 +53,16 @@ class PlayerClientChainTest {
             if (c.clientName == "VISIONOS") throw InnerTubeHttpException(403, "player") else ok(c.clientName)
         })
         assertTrue(out is ChainOutcome.Found)
-        assertEquals("ANDROID_VR", (out as ChainOutcome.Found).stream.source)
-        assertEquals(listOf("VISIONOS", "ANDROID_VR"), tried)
+        assertEquals("OPUS_TWO", (out as ChainOutcome.Found).stream.source)
+        assertEquals(listOf("VISIONOS", "OPUS_TWO"), tried)
         // Il prossimo brano parte dal client che ha funzionato; quello bocciato va in fondo.
-        assertEquals(listOf("ANDROID_VR", "IOS_PRODUCER", "VISIONOS"), r.order(chain).map { it.clientName })
+        assertEquals(listOf("OPUS_TWO", "IOS_PRODUCER", "VISIONOS"), r.order(chain).map { it.clientName })
     }
 
     @Test fun penaltyExpires() {
         val r = rotation()
         r.penalize("VISIONOS", PlayerClientRotation.PENALTY_REJECTED_MS)
-        assertEquals("ANDROID_VR", r.order(chain).first().clientName)
+        assertEquals("OPUS_TWO", r.order(chain).first().clientName)
         clock += PlayerClientRotation.PENALTY_REJECTED_MS + 1
         assertEquals("VISIONOS", r.order(chain).first().clientName)
     }
@@ -69,10 +71,32 @@ class PlayerClientChainTest {
         val r = rotation()
         val renewed = mutableListOf<String>()
         val out = YouTubeAudioExtractor.resolveWithChain("v", AudioQuality.HIGH, chain, r,
-            fetch = { c -> when (c.clientName) { "VISIONOS" -> noFormats; "ANDROID_VR" -> status("LOGIN_REQUIRED"); else -> ok(c.clientName) } },
-            onLoginRequired = { renewed += it.clientName })
+            fetch = { c -> when (c.clientName) { "VISIONOS" -> noFormats; "OPUS_TWO" -> status("LOGIN_REQUIRED"); else -> ok(c.clientName) } },
+            renewVisitor = { renewed += it.clientName })
         assertEquals("IOS_PRODUCER", (out as ChainOutcome.Found).stream.source)
-        assertEquals(listOf("ANDROID_VR"), renewed)
+        assertEquals(listOf("OPUS_TWO"), renewed)
+    }
+
+    @Test fun loginRequiredRenewsTheSessionAndRetriesTheSameClient() = runTest {
+        val r = rotation()
+        var session = "vecchia"
+        val tried = mutableListOf<String>()
+        val out = YouTubeAudioExtractor.resolveWithChain("v", AudioQuality.HIGH, chain, r,
+            fetch = { c -> tried += c.clientName; if (session == "vecchia") status("LOGIN_REQUIRED") else ok(c.clientName) },
+            renewVisitor = { session = "nuova" })
+        assertEquals("VISIONOS", (out as ChainOutcome.Found).stream.source)
+        assertEquals(listOf("VISIONOS", "VISIONOS"), tried)
+        assertFalse(r.isPenalized("VISIONOS"))
+    }
+
+    @Test fun loginRequiredDoesNotRenewMoreThanOncePerWindow() = runTest {
+        val r = rotation()
+        var renewals = 0
+        repeat(5) {
+            YouTubeAudioExtractor.resolveWithChain("v", AudioQuality.HIGH, listOf(InnerTubeDefaults.PLAYER), r,
+                fetch = { status("LOGIN_REQUIRED") }, renewVisitor = { renewals++ })
+        }
+        assertEquals(1, renewals)
     }
 
     @Test fun allUnplayableIsFinalButMixedIsNot() = runTest {
@@ -115,7 +139,7 @@ class PlayerClientChainTest {
         listOf(InnerTubeAudioFormat(140, "https://rr1.googlevideo.com/videoplayback?id=x&c=$name&expire=1", "audio/mp4; codecs=\"mp4a.40.2\"", 130000, 129000, 1000, true)),
         21540, 200
     )
-    private val iosFirst = listOf(InnerTubeDefaults.IOS_PRODUCER, InnerTubeDefaults.PLAYER, InnerTubeDefaults.ANDROID_VR)
+    private val iosFirst = listOf(InnerTubeDefaults.IOS_PRODUCER, InnerTubeDefaults.PLAYER, second)
 
     @Test fun aacOnlyClientWaitsWhileAnotherGivesOpus() = runTest {
         val r = rotation()
@@ -155,6 +179,40 @@ class PlayerClientChainTest {
         assertEquals("IOS_PRODUCER", (e503 as ChainOutcome.Found).stream.source)
     }
 
+    // ------------------------------------------------------------ audio rifiutato (403)
+
+    @Test fun firstRejectionRenewsVisitorSecondPenalizes() {
+        val r = rotation()
+        assertEquals(PlayerClientRotation.RejectAction.RENEW_VISITOR, r.onStreamRejected("VISIONOS", clock - 5))
+        assertFalse(r.isPenalized("VISIONOS"))
+        // Un altro URL risolto prima del rinnovo (database, brano successivo) non conta.
+        assertEquals(PlayerClientRotation.RejectAction.STALE_URL, r.onStreamRejected("VISIONOS", clock - 1))
+        assertFalse(r.isPenalized("VISIONOS"))
+        clock += 1_000
+        assertEquals(PlayerClientRotation.RejectAction.PENALIZE, r.onStreamRejected("VISIONOS", clock))
+        assertTrue(r.isPenalized("VISIONOS"))
+    }
+
+    @Test fun rejectionLongAfterRenewalRenewsAgain() {
+        val r = rotation()
+        r.onStreamRejected("VISIONOS", clock)
+        clock += PlayerClientRotation.VISITOR_RENEW_WINDOW_MS + 1
+        assertEquals(PlayerClientRotation.RejectAction.RENEW_VISITOR, r.onStreamRejected("VISIONOS", clock))
+    }
+
+    @Test fun rejectedOpusClientsDoNotBeatTheAacReserve() = runTest {
+        val r = rotation()
+        r.penalize("VISIONOS", PlayerClientRotation.PENALTY_STREAM_REJECTED_MS)
+        r.penalize("OPUS_TWO", PlayerClientRotation.PENALTY_STREAM_REJECTED_MS)
+        val tried = mutableListOf<String>()
+        val out = YouTubeAudioExtractor.resolveWithChain("v", AudioQuality.HIGH, r.order(chain), r, fetch = { c ->
+            tried += c.clientName
+            if (c.clientName == "IOS_PRODUCER") aac(c.clientName) else ok(c.clientName)
+        })
+        assertEquals("IOS_PRODUCER", (out as ChainOutcome.Found).stream.source)
+        assertEquals(listOf("IOS_PRODUCER"), tried)
+    }
+
     @Test fun remoteFileCannotPutAacOnlyClientFirst() {
         val text = """{"issuedAt":5,"players":[${clientJson("IOS_PRODUCER")},${clientJson("ANDROID_VR")}]}"""
         val c = InnerTubeConfigValidator.parsePayload(text, json)!!.config
@@ -185,7 +243,7 @@ class PlayerClientChainTest {
 
     @Test fun v1FileStillWorks() {
         val c = InnerTubeConfigValidator.parsePayload("""{"issuedAt":5,"player":${clientJson("VISIONOS")}}""", json)!!.config
-        assertEquals(listOf("VISIONOS", "ANDROID_VR", "IOS_PRODUCER"), c.playerChain.map { it.clientName })
+        assertEquals(listOf("VISIONOS", "IOS_PRODUCER"), c.playerChain.map { it.clientName })
         assertTrue(c.playerChain.first().context.isEmpty()) // il client usa il contesto integrato
     }
 
@@ -220,6 +278,6 @@ class PlayerClientChainTest {
 
     @Test fun duplicateNamesKeepTheFirst() {
         val cfg = InnerTubeConfig(players = listOf(InnerTubeDefaults.PLAYER.copy(clientVersion = "9.9"), InnerTubeDefaults.PLAYER))
-        assertEquals(listOf("9.9", "1.65.10", "0.147.945"), cfg.playerChain.map { it.clientVersion })
+        assertEquals(listOf("9.9", "0.147.945"), cfg.playerChain.map { it.clientVersion })
     }
 }

@@ -361,6 +361,14 @@ fn serve(c: TcpStream, secret: &str, items: &Mutex<HashMap<String, Item>>) -> st
     }
 }
 
+/// Il server audio rifiuta l'URL? Si chiede solo l'ultimo KB: un client senza token a volte riceve
+/// il primo MB e poi 403. Un errore di rete non conta come rifiuto.
+pub fn stream_rejected(url: &str, len: u64) -> bool {
+    let end = len.max(1) - 1;
+    let r = crate::audio::stream_agent().get(url).header("Range", &format!("bytes={}-{end}", end.saturating_sub(1023))).call();
+    r.is_ok_and(|r| r.status().as_u16() == 403)
+}
+
 fn head(out: &mut TcpStream, partial: bool, start: u64, end: u64, total: u64, mime: &str) -> std::io::Result<()> {
     let len = if total == 0 { 0 } else { end - start + 1 };
     let mut h = String::new();

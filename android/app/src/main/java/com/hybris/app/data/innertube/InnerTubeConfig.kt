@@ -97,25 +97,15 @@ object InnerTubeDefaults {
         )
     )
 
-    internal val ANDROID_VR = InnerTubeClientConfig(
-        clientName = "ANDROID_VR",
-        clientVersion = "1.65.10",
-        userAgent = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        baseUrl = "https://www.youtube.com/youtubei/v1/",
-        clientId = "28",
-        context = ctx(
-            "deviceMake" to "Oculus", "deviceModel" to "Quest 3", "androidSdkVersion" to 32,
-            "userAgent" to "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-            "osName" to "Android", "osVersion" to "12L"
-        )
-    )
-
-    /** Catena integrata, usata quando il file remoto non c'è o non nomina un client. */
-    val PLAYERS by lazy { listOf(PLAYER, ANDROID_VR, IOS_PRODUCER) }
+    /**
+     * Catena integrata, usata quando il file remoto non c'è o non nomina un client. ANDROID_VR non
+     * c'è più: dal 12/2026 il server audio gli dà solo il primo MB senza un token di attestazione.
+     */
+    val PLAYERS by lazy { listOf(PLAYER, IOS_PRODUCER) }
 
     /**
      * Client che danno solo AAC (misurato il 2026-11-28: IOS_PRODUCER non offre l'Opus 251,
-     * VISIONOS e ANDROID_VR sì). Vanno in fondo alla catena, qualunque ordine pubblichi il
+     * VISIONOS sì). Vanno in fondo alla catena, qualunque ordine pubblichi il
      * file remoto: si chiedono solo se gli altri non rispondono.
      */
     val AAC_ONLY = setOf("IOS_PRODUCER")

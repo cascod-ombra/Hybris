@@ -22,6 +22,26 @@ pub enum AudioQuality {
 pub struct Rotation {
     preferred: Option<String>,
     penalties: HashMap<String, Instant>,
+    /// Ultimo rinnovo della sessione (visitorData) di ogni client.
+    renewals: HashMap<String, Instant>,
+}
+
+/// Un secondo rifiuto entro questo tempo dal rinnovo della sessione incolpa il client.
+const RENEW_WINDOW: Duration = Duration::from_secs(10 * 60);
+
+/// Rifiuti (403) tollerati di fila per un brano: sessione vecchia, client bocciato, riserva.
+pub const MAX_REJECTIONS: u32 = 4;
+
+/// Cosa fare quando il server audio rifiuta un URL appena dato.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RejectAction {
+    /// YouTube limita alcune sessioni a caso (12/2026: 3 su 8 ricevevano solo il primo MB, sempre le
+    /// stesse): se ne chiede una nuova, una volta sola.
+    RenewVisitor,
+    /// URL nato prima del rinnovo: porta ancora la sessione vecchia, basta chiederne un altro.
+    StaleUrl,
+    /// Rifiutato anche con la sessione nuova: client in castigo.
+    Penalize,
 }
 
 impl Rotation {
@@ -47,6 +67,31 @@ impl Rotation {
     pub fn success(&mut self, name: &str) {
         self.preferred = Some(name.to_string());
         self.penalties.remove(name);
+    }
+
+    pub fn is_penalized(&self, name: &str, now: Instant) -> bool {
+        self.penalties.get(name).is_some_and(|until| *until > now)
+    }
+
+    /// Vero (e segna il rinnovo) se la sessione del client si può rinnovare adesso: una volta ogni
+    /// [`RENEW_WINDOW`], così un brano che dà sempre errore non tempesta YouTube.
+    pub fn may_renew(&mut self, name: &str, now: Instant) -> bool {
+        if self.renewals.get(name).is_some_and(|at| now.saturating_duration_since(*at) <= RENEW_WINDOW) {
+            return false;
+        }
+        self.renewals.insert(name.to_string(), now);
+        true
+    }
+
+    pub fn stream_rejected(&mut self, name: &str, resolved_at: Instant, now: Instant) -> RejectAction {
+        if self.renewals.get(name).is_some_and(|at| resolved_at < *at) {
+            return RejectAction::StaleUrl;
+        }
+        if self.may_renew(name, now) {
+            return RejectAction::RenewVisitor;
+        }
+        self.penalize(name, Duration::from_secs(60 * 60), now);
+        RejectAction::Penalize
     }
 
     pub fn penalize(&mut self, name: &str, for_: Duration, now: Instant) {
@@ -284,7 +329,22 @@ impl Extractor {
         let mut aac_fallback: Option<(String, Resolved)> = None;
         for c in &order {
             let name = &c.client_name;
-            match self.it.player(video_id, c) {
+            // I client in castigo stanno in fondo: se c'è già un AAC di riserva si suona quello,
+            // invece di tornare all'Opus di un client che il server ha appena rifiutato.
+            if aac_fallback.is_some() && self.rotation.lock().unwrap().is_penalized(name, Instant::now()) {
+                break;
+            }
+            let mut asked_at = Instant::now();
+            let mut answer = self.it.player(video_id, c);
+            // LOGIN_REQUIRED: di solito la sessione (visitorData) non vale più. Se ne chiede una nuova
+            // e si riprova subito lo stesso client, prima di passare oltre.
+            if matches!(&answer, Ok(p) if p.status == "LOGIN_REQUIRED") && self.rotation.lock().unwrap().may_renew(name, Instant::now()) {
+                diag::log(format!("Player {name}: LOGIN_REQUIRED, rinnovo la sessione e riprovo"));
+                self.it.invalidate_visitor(name);
+                asked_at = Instant::now();
+                answer = self.it.player(video_id, c);
+            }
+            match answer {
                 Err(e) if e.is_4xx() => {
                     diag::log(format!("Player {name}: {e}, penalizzato 30 min"));
                     self.rotation.lock().unwrap().penalize(name, Duration::from_secs(30 * 60), Instant::now());
@@ -319,7 +379,7 @@ impl Extractor {
                                 format,
                                 client: name.clone(),
                                 expires_at: Instant::now() + ttl,
-                                resolved_at: Instant::now(),
+                                resolved_at: asked_at,
                                 length_seconds: p.length_seconds,
                             };
                             if q == AudioQuality::High && !resolved.format.is_opus() && !std::env::var_os("HYBRIS_TEST_AAC").is_some() {
@@ -333,8 +393,7 @@ impl Extractor {
                         }
                     },
                     "LOGIN_REQUIRED" => {
-                        diag::log(format!("Player {name}: LOGIN_REQUIRED, rinnovo visitorData, penalizzato 5 min"));
-                        self.it.invalidate_visitor(name);
+                        diag::log(format!("Player {name}: LOGIN_REQUIRED anche con la sessione nuova, penalizzato 5 min"));
                         self.rotation.lock().unwrap().penalize(name, Duration::from_secs(5 * 60), Instant::now());
                         all_unplayable = false;
                         last_error = format!("{name} LOGIN_REQUIRED");
@@ -356,8 +415,9 @@ impl Extractor {
         }
     }
 
-    /// 403 sull'URL: il client che l'ha prodotto resta fuori un'ora e la cache del brano si svuota.
-    pub fn on_stream_rejected(&self, video_id: &str, url: &str) {
+    /// 403 su un URL appena dato: prima si rinnova la sessione del client; se il server rifiuta anche
+    /// la nuova, il client resta fuori un'ora. In ogni caso la cache del brano si svuota.
+    pub fn on_stream_rejected(&self, video_id: &str, url: &str, resolved_at: Instant) {
         if let Some(c) = client_of_url(url) {
             let name = self
                 .it
@@ -368,8 +428,15 @@ impl Extractor {
                 .find(|x| x.client_name.eq_ignore_ascii_case(&c) || x.client_name.replace('_', "").eq_ignore_ascii_case(&c))
                 .map(|x| x.client_name)
                 .unwrap_or(c.to_uppercase());
-            diag::log(format!("Flusso rifiutato (403) da {name}: penalizzato 60 min"));
-            self.rotation.lock().unwrap().penalize(&name, Duration::from_secs(60 * 60), Instant::now());
+            let action = self.rotation.lock().unwrap().stream_rejected(&name, resolved_at, Instant::now());
+            match action {
+                RejectAction::RenewVisitor => {
+                    self.it.invalidate_visitor(&name);
+                    diag::log(format!("Flusso rifiutato (403) da {name}: rinnovo la sessione"));
+                }
+                RejectAction::StaleUrl => diag::log(format!("URL di {name} vecchio rifiutato (403): ne chiedo uno nuovo")),
+                RejectAction::Penalize => diag::log(format!("Flusso rifiutato (403) da {name} anche con la sessione nuova: penalizzato 60 min")),
+            }
         }
         self.cache.lock().unwrap().retain(|(id, _), _| id != video_id);
     }
@@ -415,18 +482,47 @@ mod tests {
 
     #[test]
     fn rotation_order() {
-        let chain = defaults::players();
+        // Il secondo è un client di prova con l'Opus, al posto che fu di ANDROID_VR.
+        let mut chain = defaults::players();
+        chain.insert(1, ClientConfig { client_name: "OPUS_TWO".into(), ..defaults::player() });
         let names = |v: Vec<ClientConfig>| v.into_iter().map(|c| c.client_name).collect::<Vec<_>>();
         let now = Instant::now();
         let mut r = Rotation::default();
-        assert_eq!(names(r.order(&chain, now)), ["VISIONOS", "ANDROID_VR", "IOS_PRODUCER"]);
-        r.success("ANDROID_VR");
-        assert_eq!(names(r.order(&chain, now)), ["ANDROID_VR", "VISIONOS", "IOS_PRODUCER"]);
-        r.penalize("ANDROID_VR", Duration::from_secs(60), now);
+        assert_eq!(names(r.order(&chain, now)), ["VISIONOS", "OPUS_TWO", "IOS_PRODUCER"]);
+        r.success("OPUS_TWO");
+        assert_eq!(names(r.order(&chain, now)), ["OPUS_TWO", "VISIONOS", "IOS_PRODUCER"]);
+        r.penalize("OPUS_TWO", Duration::from_secs(60), now);
         r.penalize("VISIONOS", Duration::from_secs(30), now);
-        assert_eq!(names(r.order(&chain, now)), ["IOS_PRODUCER", "VISIONOS", "ANDROID_VR"]);
+        assert_eq!(names(r.order(&chain, now)), ["IOS_PRODUCER", "VISIONOS", "OPUS_TWO"]);
         // Scaduta la penalità torna disponibile.
-        assert_eq!(names(r.order(&chain, now + Duration::from_secs(31))), ["VISIONOS", "IOS_PRODUCER", "ANDROID_VR"]);
+        assert_eq!(names(r.order(&chain, now + Duration::from_secs(31))), ["VISIONOS", "IOS_PRODUCER", "OPUS_TWO"]);
+    }
+
+    #[test]
+    fn rejection_renews_session_then_penalizes() {
+        let mut r = Rotation::default();
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        assert_eq!(r.stream_rejected("VISIONOS", t0, t0 + s(1)), RejectAction::RenewVisitor);
+        assert!(!r.is_penalized("VISIONOS", t0 + s(1)));
+        // URL chiesto prima del rinnovo (cache, brano successivo): non incolpa il client.
+        assert_eq!(r.stream_rejected("VISIONOS", t0, t0 + s(2)), RejectAction::StaleUrl);
+        assert!(!r.is_penalized("VISIONOS", t0 + s(2)));
+        // Rifiutato anche con la sessione nuova.
+        assert_eq!(r.stream_rejected("VISIONOS", t0 + s(2), t0 + s(3)), RejectAction::Penalize);
+        assert!(r.is_penalized("VISIONOS", t0 + s(3)));
+        // Gli altri client non c'entrano; passata la finestra si ricomincia dal rinnovo.
+        assert!(!r.is_penalized("IOS_PRODUCER", t0 + s(3)));
+        assert_eq!(r.stream_rejected("VISIONOS", t0 + s(700), t0 + s(701)), RejectAction::RenewVisitor);
+    }
+
+    #[test]
+    fn session_renewed_at_most_once_per_window() {
+        let mut r = Rotation::default();
+        let t0 = Instant::now();
+        let n = (0..60).filter(|i| r.may_renew("VISIONOS", t0 + Duration::from_secs(*i))).count();
+        assert_eq!(n, 1);
+        assert!(r.may_renew("VISIONOS", t0 + Duration::from_secs(601)));
     }
 
     fn resolved(client: &str) -> Resolved {

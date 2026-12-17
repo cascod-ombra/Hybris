@@ -1529,7 +1529,7 @@ fn make_refresh(ex: Arc<Extractor>, ctl: Arc<SessionCtl>, q: AudioQuality, itag:
     Box::new(move |old_url: &str, at: Instant| {
         let id = ctl.video_id.clone();
         if at.elapsed() < FRESH_URL {
-            ex.on_stream_rejected(&id, old_url);
+            ex.on_stream_rejected(&id, old_url, at);
         } else {
             diag::log(format!("URL di {id} scaduto ({} min): ne chiedo un altro", at.elapsed().as_secs() / 60));
             ex.invalidate(&id);
@@ -1644,7 +1644,7 @@ fn play_track(
         let kbps = if len_ms > 0 { (bytes * 8 / len_ms) as i64 } else { 0 };
         (Box::new(f), None, l.opus, len_ms, kbps, if l.offline { tr("brano offline").into() } else { tr("cache su disco").into() })
     } else {
-    // Un 403 sul primo blocco: il client viene penalizzato e si riprova una volta con un altro.
+    // Un 403 sul primo blocco: si rinnova la sessione, poi si cambia client (vedi on_stream_rejected).
     let mut attempt = 0;
     let (resolved, src) = loop {
         if ctl.stopped() || !gate.lock().unwrap().may_resolve(id) {
@@ -1665,9 +1665,9 @@ fn play_track(
         match src.wait_first() {
             Ok(()) => break (r, src),
             Err(_) if ctl.stopped() => return None,
-            Err(DlError::Rejected(e)) if attempt == 0 => {
-                diag::log(format!("URL audio rifiutato ({e}) per {id}, riprovo con un altro client"));
-                ex.on_stream_rejected(id, &r.format.url);
+            Err(DlError::Rejected(e)) if attempt + 1 < crate::extractor::MAX_REJECTIONS => {
+                diag::log(format!("URL audio rifiutato ({e}) per {id}, ne chiedo un altro"));
+                ex.on_stream_rejected(id, &r.format.url, r.resolved_at);
                 attempt += 1;
             }
             Err(DlError::Unplayable(e)) => return Some(Outcome::Unplayable(e)),

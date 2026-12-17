@@ -212,7 +212,18 @@ fn source_for(id: &str, ex: &Arc<Extractor>, q: AudioQuality) -> Result<(Source,
         let mime = net::file_mime(&l.path).unwrap_or(if l.opus { "audio/webm" } else { "audio/mp4" });
         return Ok((Source::File(l.path), mime));
     }
-    let r = ex.resolve(id, q).map_err(|e| e.to_string())?;
+    // La TV non sa chiedere un altro URL: prima di mandarglielo si controlla che il server audio lo
+    // accetti fino in fondo, e se lo rifiuta si rinnova la sessione o si cambia client.
+    let mut attempt = 0;
+    let r = loop {
+        let r = ex.resolve(id, q).map_err(|e| e.to_string())?;
+        attempt += 1;
+        if attempt < crate::extractor::MAX_REJECTIONS && net::stream_rejected(&r.format.url, r.format.content_length) {
+            ex.on_stream_rejected(id, &r.format.url, r.resolved_at);
+            continue;
+        }
+        break r;
+    };
     let mime = if r.format.is_opus() { "audio/webm" } else { "audio/mp4" };
     Ok((Source::Stream { url: r.format.url, len: r.format.content_length }, mime))
 }

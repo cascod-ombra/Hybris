@@ -5,6 +5,7 @@ import com.hybris.app.data.extractor.YouTubeAudioExtractor
 import com.hybris.app.data.local.MusicDao
 import com.hybris.app.data.local.toEntity
 import com.hybris.app.model.AudioQuality
+import com.hybris.app.model.ResolvedAudioStream
 import com.hybris.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -33,20 +34,12 @@ class OfflineDownloadManager(
     suspend fun downloadTrack(track: Track, quality: AudioQuality): Result<String> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val stream = extractor.extractBestAudioStreamBlocking(track.id, quality)
+                val tempFile = File(offlineDir, "${track.id}.tmp")
+                val stream = downloadWithRenewal(track.id, quality, tempFile)
                 // "{id}~{brano}" se l'audio è del brano che sostituisce il videoclip (vedi SongSwap.kt).
                 val src = extractor.audioSource(track.id)
                 val name = if (src == track.id) track.id else "${track.id}~$src"
                 val targetFile = File(offlineDir, "$name.${stream.extension}")
-                val tempFile = File(offlineDir, "${track.id}.tmp")
-                tempFile.delete()
-
-                try {
-                    downloadInChunks(stream.url, tempFile)
-                } catch (e: Throwable) {
-                    tempFile.delete()
-                    throw e
-                }
 
                 if (tempFile.length() == 0L) {
                     tempFile.delete()
@@ -85,6 +78,32 @@ class OfflineDownloadManager(
 
     fun offlineBytes(): Long = offlineDir.listFiles()?.sumOf { it.length() } ?: 0L
 
+    /**
+     * Scarica in [target]; se il server audio rifiuta l'URL (403) rinnova la sessione o cambia
+     * client, come la riproduzione, e ricomincia da capo (l'altro client può dare un altro formato).
+     */
+    private suspend fun downloadWithRenewal(id: String, quality: AudioQuality, target: File): ResolvedAudioStream {
+        var attempt = 0
+        while (true) {
+            val resolvedAt = System.currentTimeMillis()
+            val stream = extractor.extractBestAudioStreamBlocking(id, quality)
+            target.delete()
+            try {
+                downloadInChunks(stream.url, target)
+                return stream
+            } catch (e: RejectedUrlException) {
+                target.delete()
+                if (++attempt >= MAX_REJECTIONS) throw e
+                extractor.onStreamRejected(stream.url, resolvedAt)
+            } catch (e: Throwable) {
+                target.delete()
+                throw e
+            }
+        }
+    }
+
+    private class RejectedUrlException : IOException("Download fallito: HTTP 403")
+
     private suspend fun downloadInChunks(url: String, target: File) {
         var position = 0L
         var totalLength = -1L
@@ -98,6 +117,7 @@ class OfflineDownloadManager(
                     .build()
                 okHttpClient.newCall(request).execute().use { response ->
                     if (response.code == 416) return // oltre la fine: file completo
+                    if (response.code == 403) throw RejectedUrlException()
                     if (!response.isSuccessful) {
                         throw IOException("Download fallito: HTTP ${response.code}")
                     }
@@ -136,5 +156,7 @@ class OfflineDownloadManager(
 
     companion object {
         private const val CHUNK_BYTES = 1L * 1024L * 1024L
+        /** Due rifiuti per ognuno dei due client, poi NewPipe: al quinto ci si arrende. */
+        private const val MAX_REJECTIONS = 5
     }
 }

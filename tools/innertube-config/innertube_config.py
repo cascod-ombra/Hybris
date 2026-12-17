@@ -12,8 +12,9 @@ Cosa fa "publish":
      ricerca vera: se YouTube la rifiuta tiene quella di prima;
   2. raccoglie i client "player" candidati: quelli già pubblicati più quelli che il progetto
      yt-dlp ha nella sua ultima versione (letti dal sorgente come testo, MAI eseguito);
-  3. prova ogni candidato come farebbe l'app: chiede un brano noto e scarica davvero i primi
-     64 KB di audio. Un client che dà gli URL ma poi riceve 403 (token anti-bot) è scartato;
+  3. prova ogni candidato come farebbe l'app: chiede un brano noto e scarica davvero l'inizio e
+     la fine dell'audio. Un client che dà gli URL ma poi riceve 403 (token anti-bot), anche solo
+     dopo il primo MB, è scartato;
   4. pubblica la catena dei client che funzionano, nell'ordine in cui l'app li proverà;
   5. firma il file con la chiave privata (ECDSA P-256, mai nel progetto), lo pubblica su
      Cloudflare Pages con wrangler e avvisa su Telegram (Lucy) solo se qualcosa non va
@@ -58,6 +59,8 @@ OPENSSL_CANDIDATES = [
 ]
 # Brani di prova: un video ufficiale stabile da anni e un brano musicale molto ascoltato.
 TEST_VIDEOS = ["dQw4w9WgXcQ", "kJQP7kiw5Fk"]
+# Sessioni anonime provate prima di scartare un client (vedi player_works).
+SESSIONS = 4
 # Avviato da Utilità di pianificazione con pythonw: nessuna finestra per openssl e wrangler.
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
@@ -281,7 +284,18 @@ def music_works(c: dict) -> tuple[bool, str]:
 
 
 def player_works(c: dict) -> tuple[bool, str]:
-    """Come l'app: visitor_id, player e poi i primi 64 KB di audio. Deve riuscire su tutti i brani di prova."""
+    """YouTube limita a caso alcune sessioni (12/2026: 3 su 8 con VISIONOS) e l'app ne chiede un'altra:
+    un client si scarta solo se l'audio è rifiutato in tutte le sessioni di prova."""
+    for attempt in range(SESSIONS):
+        ok, why = player_works_once(c)
+        if ok or "rifiutato" not in why:
+            break
+        time.sleep(2)
+    return ok, why + (f", sessione {attempt + 1}" if attempt else "")
+
+
+def player_works_once(c: dict) -> tuple[bool, str]:
+    """Come l'app: visitor_id, player e poi l'inizio e la fine dell'audio. Deve riuscire su tutti i brani di prova."""
     status, text = http(endpoint(c, "visitor_id"), {"context": {"client": client_ctx(c)}}, headers_for(c))
     visitor = None
     if status == 200:
@@ -309,6 +323,15 @@ def player_works(c: dict) -> tuple[bool, str]:
         status, data = http(audio[0]["url"], headers={"User-Agent": c["userAgent"], "Range": "bytes=0-65535"}, max_bytes=65536)
         if status not in (200, 206) or not isinstance(data, bytes) or len(data) < 1024:
             return False, f"{video}: audio rifiutato (HTTP {status})"
+        # Senza token alcuni client (ANDROID_VR, 12/2026) ricevono il primo MB e poi 403: si prova
+        # anche ogni formato dall'inizio alla fine, con l'intervallo aperto che usa l'app Android.
+        for f in audio:
+            size = int(f.get("contentLength") or 0)
+            ranges = ["0-"] + ([f"{max(0, size - 65536)}-{size - 1}"] if size else [])
+            for rng in ranges:
+                status, data = http(f["url"], headers={"User-Agent": c["userAgent"], "Range": f"bytes={rng}"}, max_bytes=65536)
+                if status not in (200, 206) or not isinstance(data, bytes) or len(data) < 1024:
+                    return False, f"{video}: audio itag {f.get('itag')} rifiutato oltre l'inizio (HTTP {status}, byte {rng})"
     return True, f"audio scaricato da {len(TEST_VIDEOS)} brani"
 
 
