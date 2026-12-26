@@ -190,6 +190,9 @@ impl Settings {
 
     /// Scrittura atomica: prima un file temporaneo, poi la sostituzione.
     pub fn save_to(&self, p: &Path) -> std::io::Result<()> {
+        if crate::diag::shots() {
+            return Ok(());
+        }
         let tmp = p.with_extension("json.tmp");
         std::fs::write(&tmp, serde_json::to_string_pretty(self).expect("json"))?;
         std::fs::rename(tmp, p)

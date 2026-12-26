@@ -108,7 +108,13 @@ export component AppWindow inherits Window {
     property <length> side-w: root.side-shown ? clamp(root.width * 0.28, 300px, 400px) : 0px;
     // Larghezza della pagina (senza il pannello): Rust ci calcola le colonne della Libreria.
     out property <length> page-width: root.width - root.side-w;
-    changed page-width => { root.page-resized(); }
+    // Larghezza per cui la pagina e' gia' stata rifatta: finche' differisce, le righe in vista sono
+    // quelle vecchie in una pagina nuova e non dicono piu' cosa c'era in cima.
+    property <length> settled-width: 0px;
+    changed page-width => {
+        root.page-resized();
+        root.settled-width = root.page-width;
+    }
     changed side-shown => { root.side-changed(self.side-shown); }
     in property <[Block]> queue-blocks;
     in-out property <length> queue-y;
@@ -125,6 +131,22 @@ export component AppWindow inherits Window {
     callback queue-opened(bool);
     callback side-changed(bool);
     callback page-resized();
+    // Riga della pagina che attraversa la fascia in cima (-1 = nessuna ancora).
+    in-out property <int> page-top-row: -1;
+    // Riga da portare in cima. Appena dopo un cambio di righe la ListView non le ha ancora create e
+    // ensure-row-visible la mette in fondo (sotto mini player e schede): quando la riga compare, e'
+    // lei a dire dov'e' e la pagina ci si sposta.
+    property <int> wanted-row: -1;
+    public function show-page-row(row: int) {
+        root.wanted-row = row;
+        page-list.ensure-row-visible(row, ScrollBehavior.instant);
+    }
+    // Una richiesta rimasta senza risposta non deve spostare la pagina piu' tardi, scorrendo.
+    Timer {
+        interval: 500ms;
+        running: root.wanted-row >= 0;
+        triggered => { root.wanted-row = -1; }
+    }
     callback side-toggled(bool);
     // Player, coda e Wrapped sono scuri anche con un tema chiaro: anche menu, finestre e avvisi
     // aperti sopra di loro (PlayerOverlayTheme di Android). Rust rimette i colori del tema.
@@ -264,7 +286,7 @@ export component AppWindow inherits Window {
             // in fondo alla pagina c'è lo spazio per non coprire l'ultima riga (render in mod.rs).
             Rectangle {
                 vertical-stretch: 1;
-                ListView {
+                page-list := ListView {
                     width: parent.width;
                     height: parent.height;
                     content-y <=> root.page-y;
@@ -272,6 +294,20 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "page";
+                        // La ListView non dice qual e' la prima riga visibile: lo dice la riga.
+                        property <bool> at-top: self.y + root.page-y <= 48px && self.y + self.height + root.page-y > 48px;
+                        property <length> wanted-y: i == root.wanted-row ? self.y : 0px;
+                        changed wanted-y => {
+                            if (self.wanted-y > 0px) {
+                                root.page-y = -self.wanted-y;
+                                root.wanted-row = -1;
+                            }
+                        }
+                        changed at-top => {
+                            if (self.at-top && (root.settled-width == 0px || root.settled-width == root.page-width)) {
+                                root.page-top-row = i;
+                            }
+                        }
                     }
                 }
                 // Sfumatura sotto la barra: i contenuti si dissolvono nel fondo.

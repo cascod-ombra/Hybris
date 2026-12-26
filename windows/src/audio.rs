@@ -823,6 +823,11 @@ pub enum Cmd {
     Speed(f32),
 }
 
+/// Comandi che decidono cosa si ascolta adesso (non volume, coda, qualità, salti nel brano).
+fn starts_playback(c: &Cmd) -> bool {
+    matches!(c, Cmd::SetQueue(..) | Cmd::Play { .. } | Cmd::Jump(_) | Cmd::Next | Cmd::Prev | Cmd::Toggle | Cmd::Stop)
+}
+
 struct Shared {
     volume: AtomicU32,
     /// Chromecast: suona il dispositivo, il PC resta muto (il volume scelto non cambia).
@@ -837,6 +842,8 @@ struct Shared {
     out_drop_db: AtomicU32,
     /// Sessione corrente: solo lei può scrivere lo stato.
     generation: AtomicU64,
+    /// Cresce a ogni comando che avvia, cambia o riprende l'ascolto (`starts_playback`).
+    starts: AtomicU64,
     status: Mutex<Status>,
     session: Mutex<Option<Arc<SessionCtl>>>,
     queue: Mutex<QueueView>,
@@ -861,6 +868,7 @@ impl Player {
             speed: AtomicU32::new(1.0f32.to_bits()),
             out_drop_db: AtomicU32::new(0),
             generation: AtomicU64::new(0),
+            starts: AtomicU64::new(0),
             status: Mutex::new(Status::default()),
             session: Mutex::new(None),
             queue: Mutex::new(QueueView::default()),
@@ -874,7 +882,16 @@ impl Player {
     }
 
     pub fn send(&self, c: Cmd) {
+        if starts_playback(&c) {
+            self.shared.starts.fetch_add(1, Ordering::Relaxed);
+        }
         let _ = self.tx.send(c);
+    }
+
+    /// Quanti comandi di ascolto sono passati: chi aspetta la rete per far partire qualcosa lo
+    /// confronta per sapere se nel frattempo è stato avviato altro.
+    pub fn starts(&self) -> u64 {
+        self.shared.starts.load(Ordering::Relaxed)
     }
 
     pub fn status(&self) -> Status {
@@ -2112,6 +2129,22 @@ fn webm_duration_ms(head: &[u8]) -> Option<u64> {
     };
     let ms = d * scale / 1_000_000.0;
     (ms.is_finite() && ms > 0.0 && ms < 24.0 * 3_600_000.0).then(|| ms.round() as u64)
+}
+
+#[cfg(test)]
+mod cmd_tests {
+    use super::*;
+
+    #[test]
+    fn only_listening_commands_count_as_a_new_start() {
+        let play = Cmd::Play { tracks: Vec::new(), start: 0, source: String::new(), shuffle: false, no_rec: false };
+        for c in [play, Cmd::SetQueue(Vec::new(), 0), Cmd::Jump(1), Cmd::Next, Cmd::Prev, Cmd::Toggle, Cmd::Stop] {
+            assert!(starts_playback(&c));
+        }
+        for c in [Cmd::Volume(0.5), Cmd::Seek(10), Cmd::Shuffle(true), Cmd::Move(0, 1), Cmd::Speed(1.0), Cmd::Crossfade(0), Cmd::Enqueue(Vec::new(), true)] {
+            assert!(!starts_playback(&c));
+        }
+    }
 }
 
 #[cfg(test)]

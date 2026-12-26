@@ -163,6 +163,8 @@ pub(crate) struct SearchView {
     /// Cerca podcast invece di musica: due ricerche separate, mai mescolate.
     pub podcast: bool,
     pub seq: u64,
+    /// Tasto play del risultato principale: conta solo l'ultima richiesta.
+    pub play_seq: u64,
     pub state: SearchState,
     /// Suggerimenti per il testo scritto (statistiche subito, YouTube Music dopo una pausa).
     pub suggest: Suggest,
@@ -290,6 +292,41 @@ pub(crate) fn spawn<T: Send + 'static>(net: &Arc<Net>, work: impl FnOnce(&Net) -
             })
         });
     });
+}
+
+/// Se la griglia cambia numero di colonne rifà la pagina (`render`) tenendo in vista la tessera
+/// che era in alto.
+fn regrid<T>(ui: &AppWindow, ctx: &mut T, data: fn(&T) -> &[model::B], render: fn(&mut T)) {
+    let cols = pages::grid_columns(ui.get_page_width()) as i32;
+    if data(ctx).iter().any(|b| b.kind == BlockKind::LibGrid && b.number != cols) {
+        let tile = top_tile(ui, data(ctx));
+        render(ctx);
+        show_tile(ui, data(ctx), tile);
+    }
+}
+
+/// Posizione, nella griglia, della prima tessera della riga in cima alla pagina scorsa.
+fn top_tile(ui: &AppWindow, data: &[model::B]) -> Option<usize> {
+    let row = usize::try_from(ui.get_page_top_row()).ok()?;
+    if ui.get_page_y() >= 0.0 || data.get(row)?.kind != BlockKind::LibGrid {
+        return None;
+    }
+    Some(data[..row].iter().filter(|b| b.kind == BlockKind::LibGrid).map(|b| b.cards.len()).sum())
+}
+
+/// Porta a vista la riga che ora contiene quella tessera: la ListView conserva l'indice della
+/// riga, che con un altro numero di colonne mostra tessere diverse.
+fn show_tile(ui: &AppWindow, data: &[model::B], tile: Option<usize>) {
+    // La prima tessera sta nella prima riga: il suo indice non cambia.
+    let Some(tile) = tile.filter(|&t| t > 0) else { return };
+    let mut seen = 0;
+    for (row, b) in data.iter().enumerate().filter(|(_, b)| b.kind == BlockKind::LibGrid) {
+        seen += b.cards.len();
+        if seen > tile {
+            ui.invoke_show_page_row(row as i32);
+            return;
+        }
+    }
 }
 
 fn color(c: Rgb) -> slint::Color {
@@ -487,12 +524,10 @@ impl App {
     }
 
     /// Finestra o pannello cambiati di larghezza: la Libreria a griglia si rifà solo se cambia il
-    /// numero di colonne.
+    /// numero di colonne, e la tessera che era in alto resta visibile.
     fn page_resized(&mut self) {
-        let cols = pages::grid_columns(self.ui.get_page_width()) as i32;
-        if self.page.data.iter().any(|b| b.kind == BlockKind::LibGrid && b.number != cols) {
-            self.render();
-        }
+        let ui = self.ui.clone_strong();
+        regrid(&ui, self, |a| &a.page.data, App::render);
     }
 
     /// Dati della pagina arrivati dalla rete: la lista si ricostruisce da zero alla stessa posizione.
@@ -767,6 +802,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
             filter: SearchFilter::All,
             podcast: false,
             seq: 0,
+            play_seq: 0,
             state: SearchState::Idle,
             suggest: Suggest::default(),
             suggest_seq: 0,
@@ -1393,6 +1429,132 @@ mod tests {
             ui.set_show_full(false);
         }
         ui.hide().unwrap();
+    }
+
+    /// 200 playlist a griglia in una finestra in memoria: cambiando larghezza (finestra o pannello
+    /// destro) la tessera che era in alto resta visibile. Le tessere in vista si leggono cliccandole.
+    #[test]
+    fn library_grid_keeps_the_top_tile_visible_when_the_width_changes() {
+        use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
+
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        struct Page {
+            ui: AppWindow,
+            list: model::List,
+            pls: Vec<crate::library::PlaylistSummary>,
+        }
+        fn render(p: &mut Page) {
+            let mut out = pages::Built::new();
+            pages::playlists_section(&mut out, &p.pls, 0, 0, true, pages::grid_columns(p.ui.get_page_width()));
+            p.list.sync(out.blocks, out.acts, &p.ui);
+        }
+        fn settle(ui: &AppWindow) {
+            for _ in 0..6 {
+                // Prima il disegno, poi i gestori `changed`: e' l'ordine dell'app vera, dove la ListView
+                // si e' gia' rimessa a posto quando arriva page-resized.
+                ui.window().take_snapshot().unwrap();
+                platform::update_timers_and_animations();
+            }
+        }
+        fn click(ui: &AppWindow, x: f32, y: f32) {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        }
+
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        ui.global::<NowPlaying>().set_has_current(true);
+        let pls = (0..200)
+            .map(|i| crate::library::PlaylistSummary { uid: format!("u{i}"), name: if i % 4 == 2 { "Una playlist dal nome lunghissimo che non ci sta mai per intero".into() } else { format!("Lista {i}") }, source: "local".into(), count: i, thumb: String::new() })
+            .collect();
+        let page = Rc::new(RefCell::new(Page { ui: ui.clone_strong(), list: model::List::new(), pls }));
+        ui.set_page_blocks(page.borrow().list.rc());
+        let (p, weak) = (page.clone(), ui.as_weak());
+        ui.on_page_resized(move || regrid(&weak.unwrap(), &mut *p.borrow_mut(), |p| &p.list.data, render));
+        let clicked = Rc::new(RefCell::new(Vec::new()));
+        let c = clicked.clone();
+        ui.global::<Bridge>().on_act(move |_, _, block, sub| c.borrow_mut().push((block as usize, sub as usize)));
+        // Indice di playlist delle tessere cliccate (la riga 0 è l'intestazione).
+        let tiles = |points: &[(f32, f32)]| -> BTreeSet<usize> {
+            clicked.borrow_mut().clear();
+            for &(x, y) in points {
+                click(&ui, x, y);
+            }
+            let p = page.borrow();
+            let before = |block: usize| p.list.data[..block].iter().map(|b| b.cards.len()).sum::<usize>();
+            clicked.borrow().iter().map(|&(block, sub)| before(block) + sub).collect()
+        };
+        let visible = || {
+            let width = ui.get_page_width() as i32;
+            let points: Vec<(f32, f32)> = (8..640).step_by(48).flat_map(|y| (30..width - 16).step_by(64).map(move |x| (x as f32, y as f32))).collect();
+            let seen = tiles(&points);
+            // Sotto ci sono mini player e schede: se si fosse aperto il player, i clic dopo andrebbero a lui.
+            assert!(!ui.get_show_full());
+            seen
+        };
+        let shape = |width: f32, panel: bool| {
+            ui.set_side_open(panel);
+            ui.window().set_size(slint::LogicalSize::new(width, 800.0));
+            settle(&ui);
+            let cols = pages::grid_columns(ui.get_page_width()) as i32;
+            let p = page.borrow();
+            assert!(p.list.data.iter().all(|b| b.kind != BlockKind::LibGrid || b.number == cols), "{width} {panel}: griglia non rifatta");
+        };
+
+        ui.window().set_size(slint::LogicalSize::new(1280.0, 800.0));
+        ui.set_side_open(false);
+        settle(&ui);
+        render(&mut page.borrow_mut());
+        settle(&ui);
+        let mut columns = BTreeSet::new();
+        let mut checked = 0;
+        for scroll in [700.0, 2000.0, 3300.0, 100_000.0] {
+            shape(1280.0, false);
+            ui.set_page_y(-scroll);
+            settle(&ui);
+            // Pannello aperto e chiuso, finestra stretta, di nuovo larga.
+            for (width, panel) in [(1280.0, true), (1280.0, false), (360.0, false), (1280.0, false), (1000.0, true), (1000.0, false), (700.0, false), (1520.0, false)] {
+                // La tessera in alto: la prima della riga che passa a 48 px dal bordo.
+                let top = (0..30).find_map(|i| tiles(&[(40.0, 48.0 + 4.0 * i as f32)]).first().copied()).expect("nessuna tessera in alto");
+                shape(width, panel);
+                let seen = visible();
+                assert!(seen.contains(&top), "scorrimento {scroll}, {width} px pannello {panel}: tessera {top} persa, in vista {seen:?}");
+                columns.insert(pages::grid_columns(ui.get_page_width()));
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 32);
+        assert!(columns.len() >= 4, "{columns:?}");
+
+        // ⋮ sulle tessere: col Tab si raggiunge, Invio e spazio aprono il menu di quella tessera.
+        shape(1280.0, false);
+        ui.set_page_y(0.0);
+        settle(&ui);
+        ui.invoke_focus_keys();
+        let menus = Rc::new(RefCell::new(Vec::new()));
+        let m = menus.clone();
+        ui.global::<Bridge>().on_menu(move |list, kind, block, sub, _, _| m.borrow_mut().push((list.to_string(), kind.to_string(), block, sub)));
+        let key = |k: slint::SharedString| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
+            ui.window().dispatch_event(WindowEvent::KeyReleased { text: k });
+        };
+        key(slint::platform::Key::Tab.into());
+        key(slint::platform::Key::Return.into());
+        key(slint::platform::Key::Tab.into());
+        key(" ".into());
+        let tile = |sub| ("page".to_string(), "browse".to_string(), 1, sub);
+        // Preferiti e Download (0 e 1) non hanno menu: il primo ⋮ e' della prima playlist.
+        assert_eq!(*menus.borrow(), [tile(2), tile(3)]);
     }
 
     #[test]

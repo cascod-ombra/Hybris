@@ -127,10 +127,12 @@ pub const LIB_OFFLINE: usize = 2;
 pub const LIB_PODCAST: usize = 3;
 pub const LIB_FILES: usize = 4;
 
-/// Colonne della Libreria a griglia in una pagina larga `width`: tessere di almeno 100 px, 16 ai
-/// lati e 12 tra una e l'altra (GridCells.Adaptive(100.dp) di Android).
+/// Colonne della Libreria a griglia in una pagina larga `width`, con 16 ai lati e 12 tra le
+/// tessere. Da stretta tre colonne come Android (tessere di almeno 100 px); da larga tessere di
+/// almeno 140 px, altrimenti su PC diventavano minuscole.
 pub fn grid_columns(width: f32) -> usize {
-    (((width - 32.0 + 12.0) / 112.0).floor() as isize).max(1) as usize
+    let fit = |tile: f32| (((width - 32.0 + 12.0) / (tile + 12.0)).floor() as isize).max(1) as usize;
+    fit(100.0).min(3).max(fit(140.0))
 }
 
 /// Riga fissa in cima alle playlist: Brani preferiti (sezione 1) o Download (sezione 2).
@@ -999,15 +1001,15 @@ impl App {
                 out.section(tr("Risultato principale"));
                 let (b, a) = match top {
                     TopResult::Artist(x) => (
-                        B { kind: K::Top, title: x.name.clone(), subtitle: if x.subtitle.is_empty() { tr("Artista").into() } else { x.subtitle.clone() }, cover: x.thumb.clone(), round: true, ..Default::default() },
+                        B { kind: K::Top, title: x.name.clone(), subtitle: if x.subtitle.is_empty() { tr("Artista").into() } else { x.subtitle.clone() }, cover: x.thumb.clone(), round: true, flag: true, ..Default::default() },
                         Act::Open(Target::Artist { id: x.id.clone(), name: x.name.clone() }),
                     ),
                     TopResult::Album(x) => (
-                        B { kind: K::Top, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                        B { kind: K::Top, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), flag: true, ..Default::default() },
                         Act::Open(Target::Album { id: x.id.clone(), title: x.title.clone() }),
                     ),
                     TopResult::Playlist(x) => (
-                        B { kind: K::Top, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                        B { kind: K::Top, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), flag: true, ..Default::default() },
                         Act::Open(Target::YtList { id: x.id.clone(), title: x.title.clone() }),
                     ),
                     TopResult::Song(t) => {
@@ -2074,8 +2076,8 @@ mod tests {
 
     #[test]
     fn library_columns_follow_the_page_width() {
-        // Adaptive(100 dp) con 16 ai lati e 12 tra le tessere.
-        for (width, cols) in [(360.0, 3), (412.0, 3), (700.0, 6), (880.0, 7), (1280.0, 11), (1520.0, 13)] {
+        // 16 ai lati e 12 tra le tessere: tre colonne da stretta, poi tessere di almeno 140 px.
+        for (width, cols) in [(360.0, 3), (412.0, 3), (600.0, 3), (700.0, 4), (880.0, 5), (922.0, 5), (1280.0, 8), (1520.0, 9)] {
             assert_eq!(grid_columns(width), cols, "larghezza {width}");
         }
         // Soglia esatta: la seconda colonna entra a 244 px.
@@ -2087,7 +2089,10 @@ mod tests {
         // Le tessere non scendono mai sotto i 100 px (dove ci sta almeno una colonna).
         for width in 144..2000 {
             let n = grid_columns(width as f32) as f32;
-            assert!((width as f32 - 32.0 - (n - 1.0) * 12.0) / n >= 100.0, "{width}");
+            let tile = (width as f32 - 32.0 - (n - 1.0) * 12.0) / n;
+            assert!(tile >= 100.0, "{width}");
+            // Pagina larga: tra 140 e 170 px circa.
+            assert!(width < 780 || (140.0..=171.0).contains(&tile), "{width}: {tile}");
         }
     }
 

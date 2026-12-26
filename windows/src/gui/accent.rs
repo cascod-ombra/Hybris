@@ -174,11 +174,15 @@ impl App {
             }
         }
         if step.accent_changed && theme::is_adaptive(self.theme_key()) {
-            // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più). Niente
-            // render() a fine sfumatura: i blocchi prendono i colori dal tema (anche il banner del
-            // Wrapped), così sfumano tutti insieme e alla fine non scatta niente.
+            // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più). I
+            // blocchi prendono i colori dal tema (anche il banner del Wrapped), così sfumano tutti
+            // insieme; fa eccezione la scheda del risultato principale, che li ha calcolati in Rust
+            // (tinted) e si rifà una volta sola, alla fine.
             self.ui.global::<super::Theme>().set_fading(!step.finished);
             self.apply_colors(step.finished);
+            if step.finished && self.page.data.iter().any(|b| b.kind == super::BlockKind::Top) {
+                self.render();
+            }
         }
         if !step.busy {
             self.accent.borrow().timer.stop();

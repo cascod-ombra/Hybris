@@ -18,6 +18,12 @@ pub fn data_dir() -> PathBuf {
     dir
 }
 
+/// Schermate automatiche (HYBRIS_SHOTS): i passi mettono ricerche finte e cambiano la vista, quindi
+/// impostazioni e ricerche recenti non si scrivono.
+pub fn shots() -> bool {
+    std::env::var_os("HYBRIS_SHOTS").is_some()
+}
+
 pub fn log(msg: impl AsRef<str>) {
     let msg = msg.as_ref();
     let ms = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);

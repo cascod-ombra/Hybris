@@ -413,6 +413,49 @@ component TileRow inherits Rectangle {
                     }
                 }
             }
+            // Stesso menu del tasto destro, sulla copertina: si vede col mouse sopra la tessera o
+            // col focus da tastiera, per il lettore di schermo c'e' sempre. Cerchio scuro e segno
+            // chiaro: si legge sopra qualsiasi copertina, anche bianca.
+            if c.state != 1: Rectangle {
+                x: root.cell - self.width - 4px;
+                y: 4px;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: dta.has-hover ? #000000E6 : #000000B3;
+                border-width: dfs.has-focus ? 2px : 1px;
+                border-color: dfs.has-focus ? #FFFFFF : #FFFFFF59;
+                opacity: ta.has-hover || dta.has-hover || dfs.has-focus ? 1 : 0;
+                accessible-role: button;
+                accessible-label: @tr("ui" => "Altre azioni");
+                accessible-description: c.title;
+                accessible-action-default => { self.open(); }
+                function open() {
+                    root.menu("browse", j, self.absolute-position.x, self.absolute-position.y + self.height);
+                }
+                Icon {
+                    x: 6px;
+                    y: 6px;
+                    width: 20px;
+                    height: 20px;
+                    glyph: Icons.more;
+                    tint: #FFFFFF;
+                }
+                dfs := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(e) => {
+                        if (e.text == Key.Return || e.text == " ") {
+                            parent.open();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                dta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { parent.open(); }
+                }
+            }
         }
     }
 }
@@ -612,11 +655,13 @@ component CardGrid inherits Rectangle {
 component Shortcuts inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
-    property <length> cell: (root.width - 32px - 8px) / 2;
-    height: ceil(root.b.cards.length / 2) * 64px + 8px;
+    // Come Android due colonne da stretta; con piu' spazio tre o quattro (solo PC).
+    property <int> cols: root.width >= 880px ? 4 : root.width >= 620px ? 3 : 2;
+    property <length> cell: (root.width - 32px - (root.cols - 1) * 8px) / root.cols;
+    height: ceil(root.b.cards.length / root.cols) * 64px + 8px;
     for c[j] in root.b.cards: Rectangle {
-        x: 16px + Math.mod(j, 2) * (root.cell + 8px);
-        y: 12px + floor(j / 2) * 64px;
+        x: 16px + Math.mod(j, root.cols) * (root.cell + 8px);
+        y: 12px + floor(j / root.cols) * 64px;
         width: root.cell;
         height: 56px;
         border-radius: 14px;

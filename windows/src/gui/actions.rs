@@ -445,7 +445,39 @@ impl App {
 
     pub fn on_act(&mut self, list: &str, kind: &str, block: usize, sub: i32) {
         let act = self.list_act(list, block);
+        // Il tasto play del risultato principale su artista, album e playlist suona, non apre.
+        let top = list == "page" && self.page.data.get(block).is_some_and(|b| b.kind == K::Top);
+        if let Some(target) = top_play_target(top, kind, &act) {
+            self.play_top(target);
+            return;
+        }
         self.run_act(act, kind, sub, list, block);
+    }
+
+    fn play_ticket(&self) -> PlayTicket {
+        PlayTicket { request: self.search.play_seq, search: self.search.seq, typed: self.search.suggest_seq, starts: self.player.starts() }
+    }
+
+    /// Come playTopResult di Android: carica artista, album o playlist e lo suona. La rete lavora
+    /// fuori dal thread della finestra; una risposta arrivata tardi si scarta.
+    fn play_top(&mut self, target: Target) {
+        diag::log("UI: play sul risultato principale");
+        self.search.play_seq += 1;
+        let asked = self.play_ticket();
+        let cached = match &target {
+            Target::YtList { id, .. } => self.yt_lists.get(id).map(|p| (p.tracks.clone(), p.title.clone())),
+            _ => None,
+        };
+        let wanted = target.clone();
+        spawn(
+            &self.net,
+            move |n| cached.map_or_else(|| top_queue(n, &wanted), Ok),
+            move |app, r| match top_outcome(&target, asked, app.play_ticket(), r) {
+                TopOutcome::Stale => diag::log("UI: play del risultato principale superato, non parte"),
+                TopOutcome::Play(tracks, source) => app.play_tracks(&tracks, 0, &source, false, false),
+                TopOutcome::Notice(m) => app.toast(m),
+            },
+        );
     }
 
     fn run_act(&mut self, act: Act, kind: &str, sub: i32, list: &str, block: usize) {
@@ -2608,9 +2640,143 @@ fn query_recent(res: &SearchResult) -> crate::searchhist::RecentSearch {
     crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Query, q, q, &what, &thumb)
 }
 
+/// Cosa valeva quando si è toccato il play del risultato principale.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct PlayTicket {
+    /// Richiesta di play: una nuova annulla la precedente.
+    request: u64,
+    /// Ricerca fatta e testo del campo.
+    search: u64,
+    typed: u64,
+    /// Comandi di ascolto passati dal player (`Player::starts`).
+    starts: u64,
+}
+
+#[derive(Debug, PartialEq)]
+enum TopOutcome {
+    /// Nel frattempo è partito altro o è cambiata la ricerca: non succede niente.
+    Stale,
+    Play(Vec<Track>, String),
+    Notice(String),
+}
+
+/// Che cosa suonare se il tocco è il tasto play della scheda del risultato principale. Nei
+/// risultati l'azione è avvolta da `Remember`: il play non lascia traccia nelle recenti (come
+/// Android, che ci mette solo i brani), aprire la scheda sì.
+fn top_play_target(top_card: bool, kind: &str, act: &Act) -> Option<Target> {
+    match act.clone().inner() {
+        Act::Open(target) if top_card && kind == "play" => Some(target),
+        _ => None,
+    }
+}
+
+/// Che cosa fare con la risposta della rete. `loaded`: brani e nome da mostrare come provenienza.
+fn top_outcome(target: &Target, asked: PlayTicket, now: PlayTicket, loaded: Result<(Vec<Track>, String), String>) -> TopOutcome {
+    if asked != now {
+        return TopOutcome::Stale;
+    }
+    match loaded {
+        Ok((tracks, name)) if tracks.is_empty() => TopOutcome::Notice(tf!("Nessun brano disponibile per {0}", name)),
+        Ok((tracks, name)) => TopOutcome::Play(tracks, name),
+        Err(e) => {
+            let why = friendly(&e);
+            // Quando è la pagina a mancare il motivo è già la frase intera: non si ripete.
+            let whole = [tr("Pagina artista non disponibile"), tr("Album non disponibile"), tr("Playlist non disponibile")];
+            if whole.contains(&why.as_str()) {
+                return TopOutcome::Notice(why);
+            }
+            TopOutcome::Notice(match target {
+                Target::Artist { .. } => tf!("Artista non disponibile: {0}", why),
+                Target::Album { .. } => tf!("Album non disponibile: {0}", why),
+                _ => tf!("Playlist non disponibile: {0}", why),
+            })
+        }
+    }
+}
+
+/// Coda di un artista, come playArtist di Android: tutti i suoi brani, altrimenti i popolari.
+fn artist_queue(all: Option<Vec<Track>>, top: Vec<Track>) -> Vec<Track> {
+    all.filter(|t| !t.is_empty()).unwrap_or(top)
+}
+
+/// I brani dietro il risultato principale (chiamate di rete: mai dal thread della finestra).
+fn top_queue(n: &super::Net, target: &Target) -> Result<(Vec<Track>, String), String> {
+    let yt = n.yt();
+    match target {
+        Target::Artist { id, .. } => {
+            let page = yt.artist(id).map_err(|e| e.to_string())?;
+            let all = page.all_songs.as_ref().and_then(|rf| yt.playlist(&rf.browse_id, rf.params.as_deref(), 500, |_, _| {}).ok()).map(|p| p.tracks);
+            Ok((artist_queue(all, page.top_songs), page.name))
+        }
+        Target::Album { id, .. } => yt.album(id).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
+        Target::YtList { id, .. } => yt.playlist(id, None, 500, |_, _| {}).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
+        _ => Err(String::new()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(id: &str) -> Track {
+        Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn top_result_play_starts_only_if_nothing_else_happened() {
+        let asked = PlayTicket { request: 1, search: 4, typed: 9, starts: 2 };
+        let artist = Target::Artist { id: "UC1".into(), name: "A".into() };
+        let loaded = || Ok((vec![song("a"), song("b")], "A".to_string()));
+        assert_eq!(top_outcome(&artist, asked, asked, loaded()), TopOutcome::Play(vec![song("a"), song("b")], "A".into()));
+        // Altro tocco su play, altra ricerca, testo cambiato, altro avviato: niente, neanche l'avviso.
+        for now in [
+            PlayTicket { request: 2, ..asked },
+            PlayTicket { search: 5, ..asked },
+            PlayTicket { typed: 10, ..asked },
+            PlayTicket { starts: 3, ..asked },
+        ] {
+            assert_eq!(top_outcome(&artist, asked, now, loaded()), TopOutcome::Stale);
+            assert_eq!(top_outcome(&artist, asked, now, Err("dns".into())), TopOutcome::Stale);
+        }
+    }
+
+    #[test]
+    fn top_result_play_says_what_failed() {
+        let t = PlayTicket { request: 1, search: 1, typed: 1, starts: 0 };
+        let offline = friendly("dns error");
+        for (target, expected) in [
+            (Target::Artist { id: "UC1".into(), name: "A".into() }, tf!("Artista non disponibile: {0}", offline)),
+            (Target::Album { id: "MPRE1".into(), title: "B".into() }, tf!("Album non disponibile: {0}", offline)),
+            (Target::YtList { id: "VL1".into(), title: "C".into() }, tf!("Playlist non disponibile: {0}", offline)),
+        ] {
+            assert_eq!(top_outcome(&target, t, t, Err("dns error".into())), TopOutcome::Notice(expected));
+            assert_eq!(top_outcome(&target, t, t, Ok((Vec::new(), "X".into()))), TopOutcome::Notice(tf!("Nessun brano disponibile per {0}", "X")));
+        }
+        let album = Target::Album { id: "MPRE1".into(), title: "B".into() };
+        assert_eq!(top_outcome(&album, t, t, Err(tr("Album non disponibile").into())), TopOutcome::Notice(tr("Album non disponibile").into()));
+    }
+
+    #[test]
+    fn top_result_play_button_plays_and_the_card_opens() {
+        let open = Act::Open(Target::Album { id: "MPRE1".into(), title: "B".into() });
+        let recent = crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Album, "MPRE1", "B", "", "");
+        // Com'è nei risultati: avvolta perché aprirla la ricordi.
+        let wrapped = Act::Remember(Rc::new(recent), Rc::new(open.clone()));
+        for act in [&open, &wrapped] {
+            assert!(matches!(top_play_target(true, "play", act), Some(Target::Album { id, .. }) if id == "MPRE1"));
+            assert!(top_play_target(true, "open", act).is_none());
+            assert!(top_play_target(false, "play", act).is_none());
+        }
+        assert!(top_play_target(true, "play", &Act::None).is_none());
+    }
+
+    #[test]
+    fn top_result_artist_plays_all_songs_or_the_popular_ones() {
+        let top = vec![song("top")];
+        assert_eq!(artist_queue(Some(vec![song("x"), song("y")]), top.clone()), vec![song("x"), song("y")]);
+        assert_eq!(artist_queue(Some(Vec::new()), top.clone()), top);
+        assert_eq!(artist_queue(None, top.clone()), top);
+    }
 
     #[test]
     fn library_menus_offer_what_android_offers() {
