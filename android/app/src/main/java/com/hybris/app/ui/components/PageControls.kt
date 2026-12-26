@@ -53,8 +53,18 @@ import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.OnAccent
 import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.TextSecondary
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 
 // Comandi delle pagine principali, gli stessi di Sumika (Apache-2.0).
+
+/** Etichetta corta su una riga: se non ci sta (schermo piccolo, testo grande) si rimpicciolisce invece di tagliarsi. */
+fun Modifier.shrinkToFit(): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(Constraints(maxHeight = constraints.maxHeight))
+    val k = if (constraints.hasBoundedWidth && p.width > constraints.maxWidth) constraints.maxWidth.toFloat() / p.width else 1f
+    val w = (p.width * k).toInt()
+    layout(w, p.height) { p.placeWithLayer((w - p.width) / 2, 0) { scaleX = k; scaleY = k } }
+}
 
 /** Scelta fra poche voci: binario nel colore delle card e cursore pieno che scorre sotto quella scelta. */
 @Composable
@@ -73,7 +83,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
                         .padding(horizontal = 4.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(label, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.shrinkToFit())
                 }
             }
         }

@@ -9,7 +9,6 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -56,15 +55,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -72,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hybris.app.data.lyrics.LyricsResult
@@ -572,33 +564,13 @@ private fun SeekBar(state: PlayerUiState, positionMs: State<Long>, onSeek: (Long
     val shown = if (dragging) (dragValue * duration).toLong() else positionMs.value
     val fraction = (shown.toFloat() / duration).coerceIn(0f, 1f)
     fun finishSeek() {
-        onSeek((dragValue * duration).toLong())
+        // Durata non ancora nota: un salto finirebbe a zero e perderebbe il punto di ripresa.
+        if (state.durationMs > 0) onSeek((dragValue * duration).toLong())
         dragging = false
     }
-    val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     HybrisSlider(
         value = fraction,
-        // Conserva anche la navigazione da tastiera dello slider Material.
-        modifier = Modifier.onKeyEvent { event ->
-            val target = when (event.key) {
-                Key.DirectionLeft -> fraction - direction * 0.01f
-                Key.DirectionRight -> fraction + direction * 0.01f
-                Key.DirectionDown -> fraction - 0.01f
-                Key.DirectionUp -> fraction + 0.01f
-                Key.MoveHome -> 0f
-                Key.MoveEnd -> 1f
-                Key.PageUp -> fraction - 0.1f
-                Key.PageDown -> fraction + 0.1f
-                else -> return@onKeyEvent false
-            }
-            if (event.type == KeyEventType.KeyDown) {
-                dragging = true
-                dragValue = target.coerceIn(0f, 1f)
-            } else if (event.type == KeyEventType.KeyUp && dragging) {
-                finishSeek()
-            }
-            true
-        }.focusable(),
+        keyStep = 0.01f,
         onValueChange = { dragging = true; dragValue = it },
         // Lambda e non ::finishSeek: due riferimenti risultano uguali anche con durate diverse, e dopo
         // un cambio di brano resterebbe quella vecchia.

@@ -249,7 +249,8 @@ internal fun PlaylistDetailScreen(
     val reorder = rememberTrackReorder(all, listState) { ids -> viewModel.reorderPlaylistTracks(playlistId, ids) }
     val showPlay = selection == null && !editMode && visible.isNotEmpty()
     // Prima dei brani: testata, comandi aggiuntivi, controlli fissi e riproduzione se visibile.
-    val lead = 3 + if (showPlay) 1 else 0
+    val shortScreen = LocalConfiguration.current.screenHeightDp < SHORT_SCREEN
+    val lead = 3 + (if (showPlay) 1 else 0) + if (shortScreen) 1 else 0
     val selectionGlass = remember { HazeState() }
     val inset = LocalBarInset.current
     var barHeight by remember { mutableIntStateOf(0) }
@@ -340,15 +341,21 @@ internal fun PlaylistDetailScreen(
                     if (tracks != null && all.isEmpty()) AddToThisPlaylistButton { addTracksOpen = true }
                 }
             }
+            val finders: @Composable () -> Unit = {
+                if (searchOpen) PlaylistSearchField(query) { query = it }
+                if (all.isNotEmpty()) {
+                    TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false, leading = {
+                        SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
+                    }) { filter = it }
+                }
+            }
+            // In orizzontale ricerca e filtro aperti coprirebbero tutta la lista: lì scorrono via, mentre
+            // download, «Annulla» e la barra di modifica restano sempre in vista.
+            if (shortScreen) item(key = "finders") { Column { finders() } }
             stickyHeader(key = "controls") {
                 // pointerInput: un tocco nel vuoto non deve arrivare al brano che scorre sotto.
                 Column(Modifier.onSizeChanged { controlsHeight = it.height }.pageBackgroundHere().pointerInput(Unit) {}) {
-                    if (searchOpen) PlaylistSearchField(query) { query = it }
-                    if (all.isNotEmpty()) {
-                        TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false, leading = {
-                            SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
-                        }) { filter = it }
-                    }
+                    if (!shortScreen) finders()
                     bulk?.let { BulkDownloadBar(it, viewModel::cancelBulkDownload) }
                     undo?.let { UndoBar(it.label, viewModel::undoRemove, viewModel::forgetUndo) }
                     if (editMode) EditBar(onAdd = { addTracksOpen = true }, onDone = { editMode = false })

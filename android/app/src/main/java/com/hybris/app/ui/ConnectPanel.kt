@@ -5,7 +5,8 @@ import androidx.compose.foundation.verticalScroll
 import com.hybris.app.ui.components.CardGroup
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.NowPlayingRow
-import com.hybris.app.ui.components.activeDot
+import com.hybris.app.ui.components.HybrisSlider
+import com.hybris.app.ui.components.playerActive
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
@@ -29,14 +30,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import com.hybris.app.ui.components.GlassAlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -108,7 +106,7 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null) {
         if (link is ConnectLink.Online && onHandoff != null) {
             Spacer(Modifier.height(8.dp))
             var failed by remember { mutableStateOf(false) }
-            Button(onClick = { failed = !onHandoff() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) {
+            Button(onClick = { failed = !onHandoff() }, modifier = Modifier.fillMaxWidth()) {
                 Text(tr("Continua sul PC quello che sto ascoltando"))
             }
             if (failed) Text(tr("Niente da passare al PC (i file del telefono non si passano)."), color = TextSecondary, fontSize = 12.sp)
@@ -211,7 +209,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
         }
         if (st.dur > 0) {
             val pos = dragging?.toLong() ?: r.positionNow(now)
-            Slider(
+            HybrisSlider(
                 value = pos.coerceIn(0, st.dur).toFloat(),
                 onValueChange = { dragging = it },
                 onValueChangeFinished = {
@@ -219,7 +217,8 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                     dragging = null
                 },
                 valueRange = 0f..st.dur.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = TextPrimary)
+                accent = TextPrimary,
+                onValueChangeCancelled = { dragging = null }
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(time(pos), color = TextSecondary, fontSize = 12.sp)
@@ -227,7 +226,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { connect.shuffle(!st.shuffle) }, modifier = Modifier.activeDot(st.shuffle)) {
+            IconButton(onClick = { connect.shuffle(!st.shuffle) }, modifier = Modifier.playerActive(st.shuffle, TextPrimary.copy(alpha = 0.12f))) {
                 Icon(HybrisIcons.Shuffle, if (st.shuffle) tr("Casuale attivo sul PC") else tr("Casuale disattivato sul PC"), tint = if (st.shuffle) Accent else TextPrimary)
             }
             IconButton(onClick = connect::previous) { Icon(HybrisIcons.Previous, tr("Precedente sul PC"), tint = TextPrimary, modifier = Modifier.size(34.dp)) }
@@ -240,7 +239,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
             IconButton(onClick = connect::next) { Icon(HybrisIcons.Next, tr("Successivo sul PC"), tint = TextPrimary, modifier = Modifier.size(34.dp)) }
             IconButton(onClick = {
                 connect.repeat(when (st.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" })
-            }, modifier = Modifier.activeDot(st.repeat != "off")) {
+            }, modifier = Modifier.playerActive(st.repeat != "off", TextPrimary.copy(alpha = 0.12f))) {
                 Icon(
                     if (st.repeat == "one") HybrisIcons.RepeatOne else HybrisIcons.Repeat,
                     when (st.repeat) { "one" -> tr("Ripeti il brano sul PC"); "all" -> tr("Ripeti la coda sul PC"); else -> tr("Ripeti disattivato sul PC") },
@@ -250,7 +249,8 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(HybrisIcons.Volume, contentDescription = tr("Volume del PC"), tint = TextSecondary)
-            Slider(
+            Spacer(Modifier.width(12.dp))
+            HybrisSlider(
                 value = vol ?: st.vol,
                 onValueChange = {
                     vol = it
@@ -265,7 +265,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                     vol = null
                 },
                 modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = TextPrimary)
+                accent = TextPrimary
             )
         }
         if (st.queue.isNotEmpty()) {
@@ -367,8 +367,8 @@ private fun ManualAddress(paired: List<PairedPc>, onPair: (String, Int) -> Unit,
         isError = text.isNotBlank() && addr == null,
         modifier = Modifier.fillMaxWidth()
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) { Text(tr("Abbina")) }
+    Row(Modifier.padding(top = 8.dp, bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null) { Text(tr("Abbina")) }
         paired.forEach { p ->
             OutlinedButton(onClick = { addr?.let { onConnect(p.pc, it.first, it.second) } }, enabled = addr != null) { Text(tr("Collega a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }

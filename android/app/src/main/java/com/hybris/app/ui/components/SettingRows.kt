@@ -7,7 +7,14 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -331,6 +338,8 @@ fun HybrisSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     /** Scatti intermedi per chi usa TalkBack (0 = continuo). */
     steps: Int = 0,
+    /** Quanto sposta una freccia della tastiera quando non ci sono scatti (parte della corsa). */
+    keyStep: Float = 0.05f,
     accent: Color = Accent,
     track: Color = TextPrimary.copy(alpha = 0.18f),
     onValueChangeCancelled: (() -> Unit)? = null,
@@ -338,7 +347,9 @@ fun HybrisSlider(
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var held by remember { mutableStateOf(false) }
-    val thumb by animateDpAsState(if (held) 16.dp else 12.dp, label = "thumb")
+    var focused by remember { mutableStateOf(false) }
+    var keying by remember { mutableStateOf(false) }
+    val thumb by animateDpAsState(if (held || focused) 16.dp else 12.dp, label = "thumb")
     val cancelled by rememberUpdatedState(onValueChangeCancelled ?: onValueChangeFinished)
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
@@ -354,6 +365,32 @@ fun HybrisSlider(
 
     Canvas(
         modifier.fillMaxWidth().height(40.dp)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!focused && keying) { keying = false; finished() }
+            }
+            // Tastiera e telecomando. Il valore si applica al rilascio, come alla fine di un trascinamento.
+            .onKeyEvent { e ->
+                val step = (if (steps > 0) 1f / (steps + 1) else keyStep) * if (rtl) -1 else 1
+                val f = when (e.key) {
+                    Key.DirectionRight -> fraction + step
+                    Key.DirectionLeft -> fraction - step
+                    Key.PageUp -> fraction + 0.1f
+                    Key.PageDown -> fraction - 0.1f
+                    Key.MoveHome -> 0f
+                    Key.MoveEnd -> 1f
+                    else -> return@onKeyEvent false
+                }.coerceIn(0f, 1f)
+                if (e.type == KeyEventType.KeyDown) {
+                    keying = true
+                    change(range.start + f * (range.endInclusive - range.start))
+                } else if (e.type == KeyEventType.KeyUp && keying) {
+                    keying = false
+                    finished()
+                }
+                true
+            }
+            .focusable()
             .semantics {
                 progressBarRangeInfo = ProgressBarRangeInfo(value, valueRange, steps)
                 setProgress { v -> change(v.coerceIn(range.start, range.endInclusive)); finished(); true }

@@ -194,11 +194,14 @@ object HybrisIcons {
         )
     }
 
+    /** Quadrante aperto con lancetta piena: perno tondo e punta sottile. */
     val Speed: ImageVector by lazy {
         icon(
             "Speed",
-            shape = "M5.6 18.6A8.8 8.8 0 1 1 18.4 18.6Z",
-            lines = "M12 13.6L15.6 9",
+            shape = "M10.82 11.59A2 2 0 1 0 13.79 14.08L16.41 8.77A0.55 0.55 0 0 0 15.6 8.08Z",
+            lines = "M5.46 18.89A8.8 8.8 0 1 1 18.54 18.89",
+            solid = true,
+            outlined = false,
         )
     }
 

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.border
 import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.shrinkToFit
 import androidx.compose.ui.draw.drawBehind
 import com.hybris.app.ui.theme.barIcon
 import com.hybris.app.ui.theme.barPill
@@ -1446,12 +1447,12 @@ private fun PersonalFilesSection(
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item(key = "personal_add") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
+                com.hybris.app.ui.components.OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
                     Icon(HybrisIcons.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(tr("Cartella"), color = TextPrimary)
                 }
-                androidx.compose.material3.OutlinedButton(onClick = { pickFiles.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) {
+                com.hybris.app.ui.components.OutlinedButton(onClick = { pickFiles.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) {
                     Icon(HybrisIcons.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(tr("File"), color = TextPrimary)
@@ -1847,7 +1848,8 @@ private fun GlassTabBar(hazeState: dev.chrisbanes.haze.HazeState, selected: Tab,
                 Spacer(Modifier.height(2.dp))
                 Text(
                     t.label, color = TextPrimary, fontSize = 10.sp, maxLines = 1,
-                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium
+                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                    modifier = Modifier.padding(horizontal = 4.dp).shrinkToFit()
                 )
             }
         }

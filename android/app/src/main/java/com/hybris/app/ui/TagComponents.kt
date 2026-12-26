@@ -185,6 +185,7 @@ private fun TagChipRow(
                         selectedLabelColor = selectedText,
                         selectedLeadingIconColor = selectedText
                     ),
+                    shape = androidx.compose.foundation.shape.CircleShape,
                     modifier = Modifier.height(32.dp)
                 )
             }

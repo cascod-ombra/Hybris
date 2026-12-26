@@ -1039,12 +1039,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun skipToPreviousTrack() {
         if (routed.value) return app.connect.previous()
         val c = controller ?: return
-        if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem() else c.seekTo(0)
+        if (c.hasPreviousMediaItem()) c.seekToPreviousMediaItem() else seekTo(0L)
     }
 
     fun seekTo(positionMs: Long) {
         if (routed.value) return app.connect.seek(positionMs.coerceAtLeast(0L))
-        controller?.seekTo(positionMs.coerceAtLeast(0L))
+        val c = controller ?: return
+        val target = positionMs.coerceAtLeast(0L)
+        // Coda ripresa e non ancora caricata: il salto semplice non è disponibile e verrebbe scartato in silenzio.
+        if (c.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)) c.seekTo(target)
+        else if (c.mediaItemCount > 0) c.seekTo(c.currentMediaItemIndex, target)
     }
 
     private val _smartShuffleBusy = MutableStateFlow(false)

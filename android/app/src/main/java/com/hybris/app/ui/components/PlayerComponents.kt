@@ -135,7 +135,7 @@ data class TrackActions(
 )
 
 @Composable
-private fun SelectTick(checked: Boolean) {
+internal fun SelectTick(checked: Boolean) {
     Box(
         Modifier.size(24.dp).clip(CircleShape).then(
             if (checked) Modifier.background(Accent) else Modifier.border(2.dp, TextSecondary, CircleShape)
@@ -451,7 +451,7 @@ fun MiniPlayer(
                 }
             }
             // Connect come in Spotify: apre i dispositivi; col colore del tema quando collegato al PC.
-            IconButton(onClick = onConnect, modifier = Modifier.activeDot(connected)) {
+            IconButton(onClick = onConnect, modifier = Modifier.playerActive(connected)) {
                 Icon(HybrisIcons.Devices, contentDescription = "Connect", tint = if (connected) Accent else Color.White)
             }
             PlayPauseIcon(state, onPlayPause, size = 40.dp, filled = false)

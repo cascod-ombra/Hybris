@@ -24,10 +24,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -190,7 +186,7 @@ private fun RestoreDialog(onDismiss: () -> Unit) {
                     Text(tr("Leggo le copie nella cartella…"), fontSize = 14.sp)
                 }
             } else {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(tr("Quale copia"), color = TextSecondary, fontSize = 12.sp)
                     Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState())) {
                         CopyRow(tr("Le copie più recenti di tutti i dispositivi"), chosen == null) { chosen = null }
@@ -200,11 +196,10 @@ private fun RestoreDialog(onDismiss: () -> Unit) {
                     Text(tr("Cosa ripristinare"), color = TextSecondary, fontSize = 12.sp)
                     PART_LABELS.forEach { (p, label) ->
                         Row(
-                            Modifier.fillMaxWidth().toggleable(value = p in parts, role = Role.Checkbox) { on -> parts = if (on) parts + p else parts - p },
+                            Modifier.fillMaxWidth().toggleable(value = p in parts, role = Role.Checkbox) { on -> parts = if (on) parts + p else parts - p }.heightIn(min = 44.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(checked = p in parts, onCheckedChange = null, colors = CheckboxDefaults.colors(checkedColor = Accent, checkmarkColor = com.hybris.app.ui.theme.OnAccent))
-                            Spacer(Modifier.width(8.dp))
+                            com.hybris.app.ui.components.SelectTick(p in parts)
                             Text(label, fontSize = 14.sp)
                         }
                     }
@@ -225,11 +220,10 @@ private fun RestoreDialog(onDismiss: () -> Unit) {
 @Composable
 private fun CopyRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 2.dp),
+        Modifier.fillMaxWidth().selectable(selected = selected, role = Role.RadioButton, onClick = onClick).heightIn(min = 44.dp).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(selected = selected, onClick = null, colors = RadioButtonDefaults.colors(selectedColor = Accent))
-        Spacer(Modifier.width(8.dp))
+        com.hybris.app.ui.components.SelectTick(selected)
         Text(label, fontSize = 14.sp)
     }
 }
