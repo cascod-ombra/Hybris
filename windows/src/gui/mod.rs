@@ -294,6 +294,13 @@ fn color(c: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(c.0, c.1, c.2)
 }
 
+// Il player grande usa playerTone, il mini lo scurisce ancora con miniTone.
+fn set_player_tone(np: &NowPlaying, tone: Rgb) {
+    np.set_tint(color(tone));
+    np.set_mini_tint(color(theme::mini_tone(tone)));
+    np.set_has_tint(true);
+}
+
 /// Token dell'interfaccia dalla palette `p` del tema. `overlay`: sono aperti player, coda o Wrapped,
 /// che su Android hanno il tema scuro (con un tema chiaro diventa Scuro tutto ciò che sta sopra,
 /// come PlayerOverlayTheme). I token `dark-*` sono sempre quelli scuri.
@@ -311,7 +318,8 @@ pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, overlay: bool, i
     // La barra senza sfocatura: velo quasi pieno, come il ripiego di appleGlass.
     t.set_bar_veil(alpha(p.card_surface, 0.98));
     t.set_bar_pill(alpha(p.accent, p.bar_pill()));
-    t.set_bar_pill_solid(color(p.accent.over(p.card_surface, p.bar_pill())));
+    t.set_mini_card(color(theme::mini_tone(d.card_surface)));
+    t.set_mini_secondary(alpha(Rgb(255, 255, 255), theme::MINI_SECONDARY));
     t.set_bar_icon(color(p.bar_icon()));
     t.set_panel_veil(alpha(p.card_surface, p.panel_veil()));
     t.set_panel_dim(alpha(Rgb(0, 0, 0), p.panel_dim()));
@@ -1035,8 +1043,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     np.set_favorite(true);
                     np.set_has_next(true);
                     let tone = theme::player_tone(Rgb(0x20, 0x60, 0xC0));
-                    np.set_tint(color(tone));
-                    np.set_has_tint(true);
+                    set_player_tone(&np, tone);
                 }
                 Some("finto-menu") => with_app(|app| {
                     app.open_menu_shot();
@@ -1079,6 +1086,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 }
                 Some("pannello-giu") => ui.global::<NowPlaying>().set_shots_scroll(560.0),
                 Some("coda") => {
+                    with_app(|app| app.close_menu());
                     ui.set_show_queue(true);
                     ui.invoke_queue_opened(true);
                 }
@@ -1137,6 +1145,11 @@ fn wire(ui: &AppWindow) {
     let b = ui.global::<Bridge>();
     b.on_act(|list, kind, block, sub| with_app(move |app| app.on_act(&list, &kind, block.max(0) as usize, sub)));
     b.on_menu(|list, kind, block, sub, x, y| with_app(move |app| app.on_menu(&list, &kind, block.max(0) as usize, sub, x, y)));
+    // FemtoVG scarta segmenti lunghi 0,01 px o meno. Disegna il contorno
+    // esatto di ciascun h.01 con estremi tondi e spessore DOT (2,7 dp).
+    b.on_dot_contours(|dots| {
+        dots.replace("h.01", "m0 -1.35h.01a1.35 1.35 0 0 1 0 2.7h-.01a1.35 1.35 0 0 1 0 -2.7Z").into()
+    });
     b.on_need_cover(|url, size| {
         model::request(&url, size.max(1) as u32, false);
     });
@@ -1153,6 +1166,112 @@ fn wire(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn icons_match_android_paths_and_paint() {
+        use std::collections::BTreeMap;
+
+        let kotlin = include_str!("../../../android/app/src/main/java/com/hybris/app/ui/components/HybrisIcons.kt");
+        let slint = include_str!("../../ui/theme.slint");
+        let icons = slint.split_once("export global Icons {").unwrap().1;
+        let mut checked = 0;
+        // Gli argomenti di icon() sono letterali. Confronta per nome anche
+        // i ritagli e le opzioni, senza dipendere dall'ordine dei campi.
+        for entry in icons.split("out property <Glyph> ").skip(1) {
+            let (entry, _) = entry.split_once(';').unwrap();
+            let Some((name, value)) = entry.split_once(':') else { continue };
+            if matches!(name, "side" | "open-full" | "more-horiz" | "volume-down" | "volume-off"
+                | "checkbox-off" | "checkbox-on" | "radio-off" | "radio-on") {
+                continue;
+            }
+            let android: String = name.split('-').map(|s| s[..1].to_uppercase() + &s[1..]).collect();
+            let header = format!("val {android}: ImageVector by lazy {{");
+            let body = kotlin.split_once(&header).unwrap_or_else(|| panic!("Manca {android}")).1;
+            let fields = body.split_once(')').unwrap().0;
+            let expected: BTreeMap<_, _> = fields.split(',').filter_map(|field| {
+                let (key, val) = field.trim().split_once(" = ")?;
+                match key {
+                    "mirror" => None, // Lingue Windows tutte da sinistra a destra.
+                    "width" => Some(("weight", val.trim_end_matches('f'))),
+                    _ => Some((key, val)),
+                }
+            }).collect();
+            let actual: BTreeMap<_, _> = value.trim().trim_matches(['{', '}']).split(',')
+                .map(|field| field.trim().split_once(": ").unwrap()).collect();
+            assert_eq!(actual, expected, "{android}");
+            checked += 1;
+        }
+        assert_eq!(checked, 74);
+        assert!(kotlin.contains("const val DOT = 2.7f"));
+        assert!(kotlin.contains("const val STROKE = 1.8f"));
+        assert!(Glyph::default().outlined);
+        assert_eq!(Glyph::default().weight, 1.8);
+    }
+
+    #[test]
+    fn mini_player_seek_and_tabs_do_not_open_player() {
+        use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use std::{cell::Cell, rc::Rc};
+
+        // Finestra in memoria, senza backend di sistema, audio o dati dell'utente.
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        let np = ui.global::<NowPlaying>();
+        np.set_has_current(true);
+        let white = theme::palette_with("bianco", None);
+        apply_palette(&ui, &white, false, false);
+        assert!(ui.global::<Theme>().get_light());
+        assert_eq!(ui.global::<Theme>().get_mini_card(), color(theme::mini_tone(white.dark_of().card_surface)));
+        let seek = Rc::new(Cell::new(-1.0));
+        let tab = Rc::new(Cell::new(-1));
+        let (s, t) = (seek.clone(), tab.clone());
+        np.on_seek(move |v| s.set(v));
+        ui.on_tab_clicked(move |i| t.set(i));
+        let click = |x, y| {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        for width in [360.0, 1280.0] {
+            ui.window().set_size(slint::LogicalSize::new(width, 860.0));
+            let page = if ui.get_side_shown() { width * 0.72 } else { width };
+            // Barra a 20 dp dal bordo, progressione rientrata di altri 14.
+            for fraction in [0.01, 0.5, 0.99] {
+                click(34.0 + (page - 68.0) * fraction, 780.0);
+                assert!((seek.get() - fraction).abs() < 0.005, "{width}: {}", seek.get());
+                assert!(!ui.get_show_full());
+            }
+            for i in 0..4 {
+                click(24.0 + (page - 48.0) * (i as f32 + 0.5) / 4.0, 822.0);
+                assert_eq!(tab.get(), i);
+            }
+            if width == 1280.0 {
+                assert!(ui.get_side_shown());
+                let volume = Rc::new(Cell::new(-1.0));
+                let v = volume.clone();
+                np.on_volume_changed(move |x| v.set(x));
+                // Centro del cursore e pulsante del pannello, prima dei tre comandi comuni.
+                click(page - 260.0, 749.0);
+                assert!((volume.get() - 0.5).abs() < 0.01);
+                click(page - 188.0, 749.0);
+                assert!(!ui.get_side_shown());
+                assert!(!ui.get_show_full());
+            }
+            click(60.0, 745.0);
+            assert!(ui.get_show_full());
+            ui.set_show_full(false);
+        }
+        ui.hide().unwrap();
+    }
 
     #[test]
     fn date_utc_matches_known_days() {

@@ -177,12 +177,12 @@ impl App {
         out.section(tr("Cartella del backup"));
         if !c.st.linked() {
             out.push(B { kind: K::Info, title: tr("Nessuna cartella").into(), subtitle: tr("Scegli dove salvare i file del backup.").into(), ..Default::default() }, Act::None);
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli la cartella"), Ic::Link, 1)], ..Default::default() }, Act::Key("cloud-pick"));
+            out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli la cartella"), Ic::Folder, 1)], ..Default::default() }, Act::Key("cloud-pick"));
         } else {
             out.push(B { kind: K::Info, title: tr("Cartella").into(), subtitle: c.st.folder.clone(), ..Default::default() }, Act::None);
             out.push(B { kind: K::Info, title: tr("Ultimo backup riuscito").into(), subtitle: stamp(c.st.last_backup_at), ..Default::default() }, Act::None);
             out.push(
-                B { kind: K::Buttons, cards: vec![button(tr("Salva ora"), Ic::Upload, 1), button(tr("Ripristina"), Ic::Download, 1), button(tr("Cambia cartella"), Ic::Link, 1)], ..Default::default() },
+                B { kind: K::Buttons, cards: vec![button(tr("Salva ora"), Ic::Upload, 1), button(tr("Ripristina"), Ic::Restore, 1), button(tr("Cambia cartella"), Ic::Folder, 1)], ..Default::default() },
                 Act::Key("cloud-drive"),
             );
             out.push(B { kind: K::Text, subtitle: tr("Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.").into(), ..Default::default() }, Act::None);
@@ -238,7 +238,7 @@ impl App {
             out.push(B { kind: K::Radio, title: tr(t).into(), subtitle: tr(s).into(), flag: r.parts.get(i), flag2: true, ..Default::default() }, Act::KeyN("cloud-part", i));
         }
         out.push(B { kind: K::Text, subtitle: tr("Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC.").into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Buttons, cards: vec![button(tr("Ripristina"), Ic::Download, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
+        out.push(B { kind: K::Buttons, cards: vec![button(tr("Ripristina"), Ic::Restore, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
     }
 
     /// Titolo e sottotitolo di una copia nell'elenco.

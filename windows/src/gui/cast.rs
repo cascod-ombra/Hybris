@@ -87,7 +87,7 @@ impl App {
                 _ => tr("Chromecast · clic per ascoltare qui").to_string(),
             };
             let current = active.as_ref().is_some_and(|(id, _)| *id == d.id);
-            blocks.push(B { kind: K::Browse, title: d.name.clone(), subtitle: sub, icon: Ic::Devices, current, ..Default::default() });
+            blocks.push(B { kind: K::Browse, title: d.name.clone(), subtitle: sub, icon: Ic::Tv, current, ..Default::default() });
             acts.push(Act::Key("dev-cast"));
         }
         blocks.push(B { kind: K::Browse, title: tr("TV non in elenco? Aggiungila con l'indirizzo IP").into(), subtitle: tr("Lo trovi nelle impostazioni di rete della TV.").into(), icon: Ic::Add, ..Default::default() });

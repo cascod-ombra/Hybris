@@ -126,8 +126,32 @@ impl App {
 
     fn open_menu(&mut self, items: Vec<MenuItem>, x: f32, y: f32) {
         let ms = self.ui.global::<MenuState>();
-        let labels: Vec<SharedString> = items.iter().map(|m| m.label.as_str().into()).collect();
-        ms.set_items(ModelRc::new(VecModel::from(labels)));
+        let icons = self.ui.global::<super::Icons>();
+        let rows: Vec<_> = items.iter().map(|m| {
+            use MenuAction::*;
+            let icon = match &m.action {
+                PlayNext(_) => icons.get_play_next(),
+                Enqueue(_) => icons.get_queue(),
+                Links(_) => icons.get_disc(),
+                Tags(_) => icons.get_tag(),
+                AddTo(_) => icons.get_playlist_add(),
+                RemoveFrom(..) | RemoveQueued(..) => icons.get_remove_circle(),
+                Sort(uid, key) => {
+                    let st = self.lib.sort_state(uid);
+                    if *key != st.key { icons.get_none() }
+                    else if st.descending { icons.get_arrow_down() } else { icons.get_arrow_up() }
+                }
+                MovePlaylist(_, d) => if *d < 0 { icons.get_arrow_up() } else { icons.get_arrow_down() },
+                Rename(_) => icons.get_edit(),
+                Delete(_) | DeleteDownload(_) => icons.get_delete(),
+                Download(_) => icons.get_download(),
+                SaveEpisode(t) => if self.lib.is_saved_episode(&t.id) { icons.get_bookmark_solid() } else { icons.get_bookmark() },
+                Speed(None) => icons.get_speed(),
+                Sleep(_) | Speed(Some(_)) => icons.get_none(),
+            };
+            super::MenuEntry { label: m.label.as_str().into(), icon }
+        }).collect();
+        ms.set_items(ModelRc::new(VecModel::from(rows)));
         ms.set_x(x);
         ms.set_y(y);
         ms.set_open(true);
@@ -136,8 +160,11 @@ impl App {
 
     /// Prove (HYBRIS_SHOTS): un menu aperto sopra il player, senza un brano vero.
     pub(super) fn open_menu_shot(&mut self) {
-        let items = [tr("Riproduci dopo"), tr("Aggiungi in coda"), tr("Aggiungi a una playlist")]
-            .map(|l| MenuItem { label: l.into(), action: MenuAction::Sleep(None) });
+        let items = [
+            MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(Track::default()) },
+            MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(Track::default()) },
+            MenuItem { label: tr("Aggiungi a una playlist").into(), action: MenuAction::AddTo(Track::default()) },
+        ];
         self.open_menu(items.into(), 400.0, 80.0);
     }
 
@@ -195,13 +222,9 @@ impl App {
             ],
             ("sort", _) => {
                 let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
-                let st = self.lib.sort_state(&uid);
                 SortKey::ALL
                     .iter()
-                    .map(|k| {
-                        let label = if *k == st.key { format!("{}  {}", k.label(), if st.descending { "↓" } else { "↑" }) } else { k.label().to_string() };
-                        MenuItem { label, action: MenuAction::Sort(uid.clone(), *k) }
-                    })
+                    .map(|k| MenuItem { label: k.label().into(), action: MenuAction::Sort(uid.clone(), *k) })
                     .collect()
             }
             _ => return,

@@ -2,8 +2,8 @@
 // item di una LazyColumn su Android). `BlockView` disegna un blocco secondo il suo tipo; le azioni
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
-import { Theme, Icons, Bridge, Logo, ListNow } from "theme.slint";
-import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
+import { Theme, Glyph, Icons, Bridge, Logo, ListNow } from "theme.slint";
+import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
@@ -30,7 +30,7 @@ export struct Card {
     round: bool,
     selected: bool,
     state: int,
-    icon: string,
+    icon: Glyph,
     value: float,
     color: color,
     color2: color,
@@ -48,7 +48,7 @@ export struct Block {
     cover: image,
     cover-url: string,
     round: bool,
-    icon: string,
+    icon: Glyph,
     number: int,
     current: bool,
     favorite: bool,
@@ -74,8 +74,8 @@ component DragHandle inherits Rectangle {
         y: (parent.height - 24px) / 2;
         width: 24px;
         height: 24px;
-        commands: Icons.drag;
-        fill: ta.pressed ? Theme.accent : Theme.text-secondary;
+        glyph: Icons.drag;
+        tint: ta.pressed ? Theme.accent : Theme.text-secondary;
     }
     ta := TouchArea {
         mouse-cursor: ta.pressed ? grabbing : grab;
@@ -137,7 +137,7 @@ component TrackRowView inherits Rectangle {
         if root.b.mode == 2: VerticalLayout {
             alignment: center;
             IconBtn {
-                icon: Icons.remove-circle;
+                icon: Icons.remove-circle-solid;
                 tint: Theme.exclude;
                 label: @tr("ui" => "Togli dalla playlist");
                 clicked => { root.act("remove", 0); }
@@ -194,7 +194,7 @@ component TrackRowView inherits Rectangle {
         if root.b.meta == "" && root.b.mode == 0: VerticalLayout {
             alignment: center;
             IconBtn {
-                icon: root.b.favorite ? Icons.favorite : Icons.favorite-border;
+                icon: root.b.favorite ? Icons.heart-solid : Icons.heart;
                 tint: root.b.favorite ? Theme.accent : Theme.text-secondary;
                 label: root.b.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                 clicked => { root.act("fav", 0); }
@@ -406,7 +406,7 @@ component CardRow inherits Rectangle {
         background: Theme.elevated.with-alpha(0.9);
         IconBtn {
             size: 40px;
-            icon: Icons.chevron-left;
+            icon: Icons.back;
             label: @tr("ui" => "Indietro");
             clicked => { fl.content-x = min(0, fl.content-x + root.width * 0.8); }
         }
@@ -420,7 +420,7 @@ component CardRow inherits Rectangle {
         background: Theme.elevated.with-alpha(0.9);
         IconBtn {
             size: 40px;
-            icon: Icons.chevron-right;
+            icon: Icons.chevron;
             label: @tr("ui" => "Avanti");
             clicked => { fl.content-x = max(root.width - fl.content-width, fl.content-x - root.width * 0.8); }
         }
@@ -496,7 +496,7 @@ component ChipRow inherits Rectangle {
     in property <string> action: "chip";
     in property <int> sel-state: -1;
     in property <color> tint: Theme.accent;
-    in property <string> icon;
+    in property <Glyph> icon;
     callback act(string, int);
     height: 48px;
     Flickable {
@@ -691,7 +691,7 @@ component BrowseRow inherits Rectangle {
                 url: root.b.cover-url;
                 person: root.b.round;
                 // mode 3: testo da cercare (suggerimento o ricerca recente senza immagine)
-                glyph: root.b.mode == 3 ? Icons.search : "";
+                glyph: root.b.mode == 3 ? Icons.search : Icons.none;
             }
         }
         VerticalLayout {
@@ -721,7 +721,7 @@ component BrowseRow inherits Rectangle {
                 clicked => { root.act("pill", 0); }
             }
         }
-        if root.b.icon != "": VerticalLayout {
+        if root.b.icon != Icons.none: VerticalLayout {
             alignment: center;
             IconBtn {
                 icon: root.b.icon;
@@ -811,8 +811,8 @@ component ArtistHeader inherits VerticalLayout {
             alignment: center;
             // ListShuffleButton di Android: lo shuffle di Apple Music a tratto, 28 dp, bianco e
             // col colore del tema quando la lista suona in casuale.
-            GlyphBtn {
-                glyph: Icons.shuffle-glyph;
+            IconBtn {
+                icon: Icons.shuffle;
                 icon-size: 28px;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
@@ -911,7 +911,7 @@ component CollectionHeader inherits VerticalLayout {
         if root.b.flag: VerticalLayout {
             alignment: center;
             IconBtn {
-                icon: root.b.favorite ? Icons.check-circle : Icons.add-circle;
+                icon: root.b.favorite ? Icons.check-circle-solid : Icons.add-circle;
                 tint: root.b.favorite ? Theme.accent : Theme.text-secondary;
                 icon-size: 28px;
                 label: root.b.favorite ? @tr("ui" => "Nella libreria") : @tr("ui" => "Salva nella libreria");
@@ -920,8 +920,8 @@ component CollectionHeader inherits VerticalLayout {
         }
         VerticalLayout {
             alignment: center;
-            GlyphBtn {
-                glyph: Icons.shuffle-glyph;
+            IconBtn {
+                icon: Icons.shuffle;
                 icon-size: 28px;
                 tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
@@ -1107,8 +1107,8 @@ component ThemeChoice inherits Rectangle {
                     y: 3.5px;
                     width: 15px;
                     height: 15px;
-                    commands: Icons.check;
-                    fill: Theme.on-accent;
+                    glyph: Icons.done;
+                    tint: Theme.on-accent;
                 }
             }
         }
@@ -1427,8 +1427,8 @@ export component BlockView inherits VerticalLayout {
                     Icon {
                         width: 16px;
                         height: 16px;
-                        commands: Icons.sparkle;
-                        fill: ink;
+                        glyph: Icons.smart;
+                        tint: ink;
                     }
                 }
                 Text {
@@ -1451,8 +1451,8 @@ export component BlockView inherits VerticalLayout {
                     Icon {
                         width: 18px;
                         height: 18px;
-                        commands: Icons.chevron-right;
-                        fill: ink;
+                        glyph: Icons.chevron;
+                        tint: ink;
                     }
                 }
             }
@@ -1595,8 +1595,8 @@ export component BlockView inherits VerticalLayout {
                     y: 15px;
                     width: 26px;
                     height: 26px;
-                    commands: root.block.icon;
-                    fill: #FFFFFF;
+                    glyph: root.block.icon;
+                    tint: #FFFFFF;
                 }
             }
             VerticalLayout {
@@ -1659,8 +1659,8 @@ export component BlockView inherits VerticalLayout {
                     width: 24px;
                     height: 24px;
                     // flag2: casella da spuntare invece del pallino (scelte multiple).
-                    commands: root.block.flag2 ? (root.block.flag ? Icons.checkbox-on : Icons.checkbox-off) : (root.block.flag ? Icons.radio-on : Icons.radio-off);
-                    fill: root.block.flag ? Theme.accent : Theme.text-secondary;
+                    glyph: root.block.flag2 ? (root.block.flag ? Icons.checkbox-on : Icons.checkbox-off) : (root.block.flag ? Icons.radio-on : Icons.radio-off);
+                    tint: root.block.flag ? Theme.accent : Theme.text-secondary;
                 }
             }
             VerticalLayout {
@@ -1856,7 +1856,7 @@ export component BlockView inherits VerticalLayout {
         padding-left: 8px;
         padding-right: 8px;
         IconBtn {
-            icon: Icons.chevron-left;
+            icon: Icons.back;
             label: @tr("ui" => "Periodo precedente");
             enabled: root.block.flag;
             clicked => { root.act("prev", 0); }
@@ -1880,7 +1880,7 @@ export component BlockView inherits VerticalLayout {
             }
         }
         IconBtn {
-            icon: Icons.chevron-right;
+            icon: Icons.chevron;
             label: @tr("ui" => "Periodo successivo");
             enabled: root.block.flag2;
             clicked => { root.act("next", 0); }
@@ -1990,8 +1990,8 @@ export component BlockView inherits VerticalLayout {
                     Icon {
                         width: 16px;
                         height: 16px;
-                        commands: root.block.icon;
-                        fill: Theme.text;
+                        glyph: root.block.icon;
+                        tint: Theme.text;
                     }
                 }
             }

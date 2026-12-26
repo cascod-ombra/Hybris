@@ -163,10 +163,7 @@ impl App {
         if let Some(t) = step.fired {
             let np = self.ui.global::<crate::gui::NowPlaying>();
             match t.tint {
-                Some(c) => {
-                    np.set_tint(slint::Color::from_rgb_u8(c.0, c.1, c.2));
-                    np.set_has_tint(true);
-                }
+                Some(c) => super::set_player_tone(&np, c),
                 None => np.set_has_tint(false),
             }
             let packed = self.accent.borrow().packed();

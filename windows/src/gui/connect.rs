@@ -215,7 +215,7 @@ impl App {
             Some(c) => tf!("Questo PC ({})", c.name()),
             None => tr("Questo PC").to_string(),
         };
-        blocks.push(B { kind: K::Browse, title, subtitle: here, icon: Ic::Devices, current: away.is_none() && !casting, ..Default::default() });
+        blocks.push(B { kind: K::Browse, title, subtitle: here, icon: Ic::Computer, current: away.is_none() && !casting, ..Default::default() });
         acts.push(Act::Key("dev-pc"));
         let Some(c) = c else {
             self.cast_blocks(blocks, acts);
@@ -232,7 +232,7 @@ impl App {
             } else {
                 tr("Collegato · tocca per far suonare la musica lì").to_string()
             };
-            blocks.push(B { kind: K::Browse, title: d.name.clone(), subtitle: sub, icon: Ic::Devices, current: away.as_deref() == Some(d.id.as_str()), ..Default::default() });
+            blocks.push(B { kind: K::Browse, title: d.name.clone(), subtitle: sub, icon: Ic::Phone, current: away.as_deref() == Some(d.id.as_str()), ..Default::default() });
             acts.push(Act::Key("dev-phone"));
         }
         if c.devices().is_empty() {
@@ -240,7 +240,7 @@ impl App {
             acts.push(Act::None);
         }
         self.cast_blocks(blocks, acts);
-        blocks.push(B { kind: K::Browse, title: tr("Impostazioni Connect").into(), subtitle: tr("Abbina o rimuovi telefoni").into(), icon: Ic::Link, ..Default::default() });
+        blocks.push(B { kind: K::Browse, title: tr("Impostazioni Connect").into(), subtitle: tr("Abbina o rimuovi telefoni").into(), icon: Ic::Devices, ..Default::default() });
         acts.push(Act::Key("dev-settings"));
     }
 
@@ -421,6 +421,11 @@ impl App {
                 }
             }
         }
+        let phones = self.connect.c.as_ref().map_or(0, |c| c.connected());
+        let connected = self.cast.session.is_some() || phones > 0;
+        if self.np().get_connected() != connected {
+            self.np().set_connected(connected);
+        }
         let Some(c) = self.connect.c.clone() else { return };
         c.set_library_gen(self.lib.sync_gen());
         if matches!(self.dialog, Some(Dialog::Pair)) {
@@ -448,7 +453,7 @@ impl App {
                 self.player.send(Cmd::Seek(pos.min(s.duration_ms.saturating_sub(1000))));
             }
         }
-        if c.connected() == 0 {
+        if phones == 0 {
             return;
         }
         let q = &self.now.queue;

@@ -977,7 +977,7 @@ impl App {
             B {
                 kind: K::Title,
                 title: tr("La tua libreria").into(),
-                cards: vec![icon_card(tr("Statistiche"), Ic::BarChart, false), icon_card(tr("Importa playlist"), Ic::Link, false), icon_card(tr("Nuova playlist"), Ic::Add, false)],
+                cards: vec![icon_card(tr("Statistiche"), Ic::Chart, false), icon_card(tr("Importa playlist"), Ic::Link, false), icon_card(tr("Nuova playlist"), Ic::Add, false)],
                 ..Default::default()
             },
             Act::Key("library-title"),
@@ -990,7 +990,7 @@ impl App {
                 // Righe fisse in cima, come "Brani che ti piacciono" e "Download" su Spotify.
                 let (favs, offline) = (self.lib.favorites().len(), self.offline_tracks().len());
                 let pinned = [
-                    (tr("Brani preferiti"), tf!("Playlist • {}", count_label(favs)), Ic::Favorite, Rgb(0x4F, 0x2B, 0xD9), Rgb(0x9B, 0xB8, 0xF0)),
+                    (tr("Brani preferiti"), tf!("Playlist • {}", count_label(favs)), Ic::HeartSolid, Rgb(0x4F, 0x2B, 0xD9), Rgb(0x9B, 0xB8, 0xF0)),
                     (tr("Download"), tf!("Offline • {}", count_label(offline)), Ic::DownloadDone, Rgb(0x0B, 0x6B, 0x45), Rgb(0x1D, 0xB9, 0x54)),
                 ];
                 for (i, (t, s, ic, c1, c2)) in pinned.into_iter().enumerate() {
@@ -1058,9 +1058,9 @@ impl App {
             B {
                 kind: K::Buttons,
                 cards: vec![
-                    button(tr("Cartella"), Ic::Add, 0),
-                    button(tr("File"), Ic::Add, 1),
-                    button(if scanning { tr("Aggiorno…") } else { tr("Aggiorna") }, Ic::None, if ix.sources.is_empty() || scanning { 1 } else { 0 }),
+                    button(tr("Cartella"), Ic::Folder, 0),
+                    button(tr("File"), Ic::AudioFile, 1),
+                    button(if scanning { tr("Aggiorno…") } else { tr("Aggiorna") }, Ic::Refresh, if ix.sources.is_empty() || scanning { 1 } else { 0 }),
                 ],
                 ..Default::default()
             },
@@ -1337,14 +1337,14 @@ impl App {
         out.back_title = pl.name.clone();
         out.back_actions = vec![
             icon_card(tr("Cerca nella playlist"), Ic::Search, v.searching),
-            icon_card(tr("Seleziona brani"), Ic::Checklist, v.selection.is_some()),
+            icon_card(tr("Seleziona brani"), Ic::Select, v.selection.is_some()),
             icon_card(tr("Modifica ordine"), Ic::Edit, v.edit),
             icon_card(tr("Rinomina"), Ic::Tag, false),
         ];
         // Copertina scelta a mano (Android: "Cambia copertina" sulla copertina grande).
-        out.back_actions.push(icon_card(tr("Cambia copertina"), Ic::Palette, false));
+        out.back_actions.push(icon_card(tr("Cambia copertina"), Ic::Image, false));
         if crate::playlistcover::get(&v.uid).is_some() {
-            out.back_actions.push(icon_card(tr("Usa la copertina del primo brano"), Ic::Close, false));
+            out.back_actions.push(icon_card(tr("Usa la copertina del primo brano"), Ic::Restore, false));
         }
         out.back_actions.push(icon_card(tr("Elimina playlist"), Ic::Delete, false));
         // Barre fisse: ricerca, selezione, modifica, annulla.
@@ -1574,7 +1574,7 @@ impl App {
                 };
                 out.push(b, Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false }));
             }
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Riproduci"), Ic::Play, 0), button(tr("Salva playlist"), Ic::LibraryAdd, 1)], ..Default::default() }, Act::Key("stats-top"));
+            out.push(B { kind: K::Buttons, cards: vec![button(tr("Riproduci"), Ic::Play, 0), button(tr("Salva playlist"), Ic::PlaylistAdd, 1)], ..Default::default() }, Act::Key("stats-top"));
         }
         if !s.top_artists.is_empty() {
             out.section(tr("Artisti più ascoltati"));
@@ -1612,23 +1612,23 @@ impl App {
             (
                 tr("Ascolto"),
                 &[
-                    (tr("Audio"), tr("Qualità audio e suono"), Ic::GraphicEq, SettingsPage::AudioHub),
+                    (tr("Audio"), tr("Qualità audio e suono"), Ic::Headphones, SettingsPage::AudioHub),
                 ],
             ),
             (
                 tr("Libreria e dati"),
                 &[
-                    (tr("Dati e spazio"), tr("Cache audio, brani offline, copertine"), Ic::StorageOutline, SettingsPage::Storage),
-                    (tr("Statistiche e privacy"), tr("Ascolti, Wrapped, stato su Discord"), Ic::InsightsOutline, SettingsPage::Privacy),
-                    (tr("Backup"), tr("Manuale in un file o automatico in una cartella"), Ic::BackupOutline, SettingsPage::BackupHub),
+                    (tr("Dati e spazio"), tr("Cache audio, brani offline, copertine"), Ic::Storage, SettingsPage::Storage),
+                    (tr("Statistiche e privacy"), tr("Ascolti, Wrapped, stato su Discord"), Ic::Chart, SettingsPage::Privacy),
+                    (tr("Backup"), tr("Manuale in un file o automatico in una cartella"), Ic::Backup, SettingsPage::BackupHub),
                 ],
             ),
             (
                 tr("Personalizza"),
                 &[
-                    (tr("Aspetto"), tr("Tema dell'app"), Ic::PaletteOutline, SettingsPage::Appearance),
-                    (tr("Lingua"), tr("Lingua dell'app"), Ic::Language, SettingsPage::Language),
-                    (tr("Paese"), tr("Tendenze in Home"), Ic::FlagOutline, SettingsPage::Country),
+                    (tr("Aspetto"), tr("Tema dell'app"), Ic::Theme, SettingsPage::Appearance),
+                    (tr("Lingua"), tr("Lingua dell'app"), Ic::Globe, SettingsPage::Language),
+                    (tr("Paese"), tr("Tendenze in Home"), Ic::Flag, SettingsPage::Country),
                     (tr("Avvio"), tr("Parte da sola quando accendi il PC"), Ic::Smart, SettingsPage::Startup),
                 ],
             ),
@@ -1636,7 +1636,7 @@ impl App {
             (
                 "Hybris",
                 &[
-                    (tr("Info e diagnostica"), tr("Versione, sorgente audio, segnalazioni"), Ic::InfoOutline, SettingsPage::Info),
+                    (tr("Info e diagnostica"), tr("Versione, sorgente audio, segnalazioni"), Ic::Info, SettingsPage::Info),
                 ],
             ),
         ];
@@ -1648,7 +1648,7 @@ impl App {
         }
         // In fondo: sostieni il progetto su Ko-fi (apre il browser).
         out.add(B::titled(K::Group, tr("Supporta Hybris")));
-        out.push(B { kind: K::Category, title: tr("Sostienimi su Ko-fi").into(), subtitle: tr("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere").into(), icon: Ic::Favorite, ..Default::default() }, Act::Key("kofi"));
+        out.push(B { kind: K::Category, title: tr("Sostienimi su Ko-fi").into(), subtitle: tr("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere").into(), icon: Ic::Cup, ..Default::default() }, Act::Key("kofi"));
         out
     }
 
@@ -1657,12 +1657,12 @@ impl App {
         // Categorie con più pagine: una riga per pagina, come l'elenco principale.
         let hub: &[(&str, &str, Ic, SettingsPage)] = match page {
             SettingsPage::AudioHub => &[
-                (tr("Qualità audio"), tr("Streaming e download"), Ic::GraphicEq, SettingsPage::Quality),
+                (tr("Qualità audio"), tr("Streaming e download"), Ic::Headphones, SettingsPage::Quality),
                 (tr("Suono"), tr("Normalizzazione, equalizzatore, crossfade"), Ic::Equalizer, SettingsPage::Sound),
             ],
             SettingsPage::BackupHub => &[
                 (tr("Backup manuale"), tr("Esporta e importa la libreria in un file, gratis"), Ic::Upload, SettingsPage::Backup),
-                (tr("Backup in una cartella"), tr("Automatico, nella cartella che scegli (anche sincronizzata col cloud)"), Ic::BackupOutline, SettingsPage::Cloud),
+                (tr("Backup in una cartella"), tr("Automatico, nella cartella che scegli (anche sincronizzata col cloud)"), Ic::Backup, SettingsPage::Cloud),
             ],
             _ => &[],
         };
@@ -1725,7 +1725,7 @@ impl App {
                 if let Some(name) = self.autoeq_applied() {
                     out.push(B { kind: K::Info, title: tf!("In uso: {}", name), ..Default::default() }, Act::None);
                 }
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::GraphicEq, 1)], ..Default::default() }, Act::Key("autoeq"));
+                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::Headphones, 1)], ..Default::default() }, Act::Key("autoeq"));
                 out.section(tr("Crossfade"));
                 out.text("", tr("Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu."));
                 let steps: Vec<C> = crate::dsp::CROSSFADE_STEPS.iter().map(|&x| chip(&if x == 0 { tr("Spento").to_string() } else { format!("{x} s") }, x == s.crossfade_s)).collect();

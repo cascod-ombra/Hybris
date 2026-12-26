@@ -1,11 +1,86 @@
 // Componenti di base, copiati da quelli Compose dell'app Android (misure in px = dp).
 
-import { Theme, Icons, Bridge, Logo } from "theme.slint";
+import { Theme, Glyph, Icons, Bridge, Logo } from "theme.slint";
 
-export component Icon inherits Path {
+// Slint sottrae lo spessore del tratto dallo spazio utile. Lo compensiamo
+// per tenere sulla stessa griglia il contorno, i punti e il pieno.
+component IconStroke inherits Path {
+    in property <length> size;
+    in property <float> weight;
     viewbox-width: 24;
     viewbox-height: 24;
-    fill: Theme.text;
+    stroke-width: root.size * root.weight / 24;
+    x: -self.stroke-width / 2;
+    y: -self.stroke-width / 2;
+    width: root.size + self.stroke-width;
+    height: self.width;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+}
+
+export component Icon inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <color> tint: Theme.text;
+    if root.glyph.solid: Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke-width: 0px;
+        commands: root.glyph.shape + root.glyph.hole;
+        fill-rule: root.glyph.hole == "" ? nonzero : evenodd;
+        fill: root.tint;
+    }
+    if root.glyph.lines != "" || (root.glyph.outlined && root.glyph.shape != ""): IconStroke {
+        size: root.width;
+        weight: root.glyph.weight;
+        commands: (root.glyph.outlined ? root.glyph.shape : "") + root.glyph.lines;
+        stroke: root.tint;
+    }
+    if root.glyph.dots != "": Path {
+        viewbox-width: 24;
+        viewbox-height: 24;
+        stroke-width: 0px;
+        commands: Bridge.dot-contours(root.glyph.dots);
+        fill: root.tint;
+    }
+}
+
+// appleGlass senza sfocatura: velo quasi pieno, riflesso e bordo di Glass.edge.
+export component GlassBar inherits Rectangle {
+    in property <bool> light: Theme.light;
+    in property <color> veil: Theme.bar-veil;
+    background: root.veil;
+    drop-shadow-blur: 18px;
+    drop-shadow-color: #000000.with-alpha(root.light ? 0.16 : 0.45);
+    Rectangle {
+        border-radius: root.border-radius;
+        background: @linear-gradient(180deg, #FFFFFF.with-alpha(root.light ? 0.45 : 0.09) 0%, #FFFFFF00 55%);
+    }
+    // Nel renderer software il bordo dei Rectangle viene troncato a pixel
+    // interi. Un Path mantiene sia gli 0,8 dp sia il gradiente di Glass.edge.
+    Path {
+        stroke-width: 0.8px;
+        fill: transparent;
+        stroke: root.light
+            ? @linear-gradient(180deg, #FFFFFF.with-alpha(0.95), Theme.text.with-alpha(0.10), Theme.text.with-alpha(0.14))
+            : @linear-gradient(180deg, #FFFFFF.with-alpha(0.34), #FFFFFF.with-alpha(0.10), #FFFFFF.with-alpha(0.06));
+        property <float> w: (root.width - self.stroke-width) / 1px;
+        property <float> h: (root.height - self.stroke-width) / 1px;
+        property <float> r: (root.border-radius - self.stroke-width / 2) / 1px;
+        viewbox-width: self.w;
+        viewbox-height: self.h;
+        MoveTo { x: parent.r; y: 0; }
+        LineTo { x: parent.w - parent.r; y: 0; }
+        ArcTo { x: parent.w; y: parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+        LineTo { x: parent.w; y: parent.h - parent.r; }
+        ArcTo { x: parent.w - parent.r; y: parent.h; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+        LineTo { x: parent.r; y: parent.h; }
+        ArcTo { x: 0; y: parent.h - parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+        LineTo { x: 0; y: parent.r; }
+        ArcTo { x: parent.r; y: 0; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+        Close { }
+    }
+    @children
 }
 
 // Cerchio che gira (CircularProgressIndicator).
@@ -20,44 +95,18 @@ export component Spinner inherits Path {
     commands: "M " + (12 + 9 * Math.cos(root.a)) + " " + (12 + 9 * Math.sin(root.a)) + " A 9 9 0 1 1 " + (12 + 9 * Math.cos(root.a + 270deg)) + " " + (12 + 9 * Math.sin(root.a + 270deg));
 }
 
-// Pulsante con un'icona a tratto (glifi di HybrisBrand.kt: shuffle, ⊕).
-export component GlyphBtn inherits Rectangle {
-    in property <string> glyph;
-    in property <length> size: 48px;
-    in property <length> icon-size: 24px;
-    in property <length> stroke: 2px;
-    in property <color> tint: Theme.text;
-    in property <string> label;
-    callback clicked;
-    width: root.size;
-    height: root.size;
-    border-radius: root.size / 2;
-    // Al passaggio un velo del colore del contenuto (come l'onda di Material): vale su ogni fondo.
-    background: ta.has-hover ? root.tint.with-alpha(0.08) : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-action-default => { root.clicked(); }
-    Path {
-        x: (root.size - root.icon-size) / 2;
-        y: (root.size - root.icon-size) / 2;
-        width: root.icon-size;
-        height: root.icon-size;
-        viewbox-width: 24;
-        viewbox-height: 24;
-        commands: root.glyph;
-        fill: transparent;
-        stroke: root.tint;
-        stroke-width: root.stroke * root.icon-size / 24px;
-        stroke-line-cap: round;
-    }
-    ta := TouchArea {
-        mouse-cursor: pointer;
-        clicked => { root.clicked(); }
-    }
+// ActiveMarks.kt: l'accento può coincidere col testo, anche nei temi Scuro e Bianco.
+export component PlayerActive inherits Rectangle {
+    width: 42px;
+    height: 42px;
+    border-radius: 21px;
+    background: #FFFFFF.with-alpha(0.20);
 }
 
 export component IconBtn inherits Rectangle {
-    in property <string> icon;
+    in property <bool> player-active;
+    in property <color> disabled-tint: root.tint.with-alpha(0.38);
+    in property <Glyph> icon;
     in property <length> size: 48px;
     in property <length> icon-size: 24px;
     in property <color> tint: Theme.text;
@@ -76,13 +125,14 @@ export component IconBtn inherits Rectangle {
             root.clicked();
         }
     }
+    if root.player-active: PlayerActive { }
     Icon {
         x: (root.size - root.icon-size) / 2;
         y: (root.size - root.icon-size) / 2;
         width: root.icon-size;
         height: root.icon-size;
-        commands: root.icon;
-        fill: root.enabled ? root.tint : root.tint.with-alpha(0.38);
+        glyph: root.icon;
+        tint: root.enabled ? root.tint : root.disabled-tint;
     }
     ta := TouchArea {
         enabled: root.enabled;
@@ -109,17 +159,18 @@ export component PlayPause inherits Rectangle {
     if root.loading: Spinner {
         x: (root.size - self.width) / 2;
         y: (root.size - self.height) / 2;
-        width: root.size * 0.55;
+        width: root.size * 0.6;
         height: self.width;
-        color: root.filled ? Theme.on-accent : root.tint;
+        color: root.filled ? Theme.on-accent : Theme.dark-accent;
+        stroke-width: 2px;
     }
     if !root.loading: Icon {
         x: (root.size - self.width) / 2;
         y: (root.size - self.height) / 2;
-        width: root.filled ? root.size * 0.5 : root.size * 0.7;
+        width: root.filled ? root.size * 0.5 : 24px;
         height: self.width;
-        commands: root.playing ? Icons.pause : Icons.play;
-        fill: root.filled ? Theme.on-accent : root.tint;
+        glyph: root.playing ? Icons.pause : Icons.play;
+        tint: root.filled ? Theme.on-accent : root.tint;
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -136,7 +187,7 @@ export component Cover inherits Rectangle {
     // Sul player, scuro anche con un tema chiaro.
     in property <bool> on-dark;
     /// Icona al posto della copertina quando manca (vuota: nota o persona).
-    in property <string> glyph;
+    in property <Glyph> glyph;
     border-radius: 10px;
     clip: true;
     background: root.on-dark ? Theme.dark-elevated : Theme.elevated;
@@ -162,8 +213,8 @@ export component Cover inherits Rectangle {
         height: self.width;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
-        commands: root.glyph != "" ? root.glyph : root.person ? Icons.person : Icons.note;
-        fill: root.on-dark ? Theme.dark-text-secondary : Theme.text-secondary;
+        glyph: root.glyph != Icons.none ? root.glyph : root.person ? Icons.person : Icons.note;
+        tint: root.on-dark ? Theme.dark-text-secondary : Theme.text-secondary;
     }
     if root.source.width > 0: Image {
         width: root.width;
@@ -186,8 +237,7 @@ export component Bar inherits Rectangle {
     out property <bool> dragging: ta.pressed;
     out property <bool> hovered: ta.has-hover;
     out property <float> shown: ta.pressed ? clamp(ta.mouse-x / root.width, 0, 1) : clamp(root.value, 0, 1);
-    min-height: 24px;
-    max-height: 24px;
+    height: 24px;
     vertical-stretch: 0;
     accessible-role: slider;
     accessible-label: root.label;
@@ -242,11 +292,11 @@ export component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
     in property <color> tint: Theme.accent;
-    in property <string> icon;
+    in property <Glyph> icon;
     callback clicked;
     // Pillola piena col colore del tema quando attiva, grigia altrimenti (PillChip di Android).
     height: 32px;
-    min-width: lbl.preferred-width + (root.icon != "" ? 50px : 28px);
+    min-width: lbl.preferred-width + (root.icon != Icons.none ? 50px : 28px);
     border-radius: root.height / 2;
     background: root.selected ? root.tint : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.08);
     border-width: root.selected ? 0px : 1px;
@@ -262,13 +312,13 @@ export component Chip inherits Rectangle {
         padding-right: 14px;
         spacing: 6px;
         alignment: center;
-        if root.icon != "": VerticalLayout {
+        if root.icon != Icons.none: VerticalLayout {
             alignment: center;
             Icon {
                 width: 16px;
                 height: 16px;
-                commands: root.icon;
-                fill: root.ink;
+                glyph: root.icon;
+                tint: root.ink;
             }
         }
         lbl := Text {
@@ -315,7 +365,7 @@ export component HybrisMark inherits Rectangle {
 // style: 0 pieno, 1 bordo, 2 tenue (sfondo elevato).
 export component Pill inherits Rectangle {
     in property <string> text;
-    in property <string> icon;
+    in property <Glyph> icon;
     in property <int> style: 1;
     in property <bool> enabled: true;
     // Acceso (es. Casuale della lista in ascolto): bordo, icona e testo nel colore d'accento.
@@ -326,7 +376,7 @@ export component Pill inherits Rectangle {
         : root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
     callback clicked;
     height: root.pill-height;
-    min-width: lbl.preferred-width + (root.icon != "" ? 56px : 36px);
+    min-width: lbl.preferred-width + (root.icon != Icons.none ? 56px : 36px);
     border-radius: root.pill-height / 2;
     opacity: root.enabled ? 1 : 0.4;
     background: root.on-story ? (root.style == 0 ? (ta.has-hover ? #E6E6E6 : #FFFFFF) : (ta.has-hover ? #FFFFFF33 : #FFFFFF1F))
@@ -347,21 +397,14 @@ export component Pill inherits Rectangle {
         padding-right: 18px;
         spacing: 8px;
         alignment: center;
-        if root.icon != "": VerticalLayout {
+        if root.icon != Icons.none: VerticalLayout {
             alignment: center;
             Icon {
                 width: 18px;
                 height: 18px;
-                commands: root.icon;
-                // Lo shuffle di Apple Music (ShuffleGlyph di Android) è a tratto, gli altri pieni.
-                property <bool> stroked: root.icon == Icons.shuffle-glyph;
-                property <color> ink: root.label-ink;
-                animate ink { duration: Theme.fading ? 0ms : 200ms; }
-                fill: self.stroked ? transparent : self.ink;
-                stroke: self.stroked ? self.ink : transparent;
-                stroke-width: self.stroked ? 2px * 18 / 24 : 0px;
-                stroke-line-cap: round;
-                stroke-line-join: round;
+                glyph: root.icon;
+                tint: root.label-ink;
+                animate tint { duration: Theme.fading ? 0ms : 200ms; }
             }
         }
         lbl := Text {
@@ -417,7 +460,7 @@ export component TextBtn inherits Rectangle {
 export component Field inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
-    in property <string> icon;
+    in property <Glyph> icon;
     in property <length> radius: 24px;
     in property <bool> clearable: true;
     // Cambia per chiedere il cursore nel campo; `autofocus` lo chiede appena il campo nasce.
@@ -453,16 +496,16 @@ export component Field inherits Rectangle {
         clicked => { input.focus(); }
     }
     HorizontalLayout {
-        padding-left: root.icon != "" ? 14px : 18px;
+        padding-left: root.icon != Icons.none ? 14px : 18px;
         padding-right: 4px;
         spacing: 12px;
-        if root.icon != "": VerticalLayout {
+        if root.icon != Icons.none: VerticalLayout {
             alignment: center;
             Icon {
                 width: 24px;
                 height: 24px;
-                commands: root.icon;
-                fill: Theme.text-secondary;
+                glyph: root.icon;
+                tint: Theme.text-secondary;
             }
         }
         Rectangle {
@@ -512,18 +555,18 @@ export component EmptyState inherits VerticalLayout {
     in property <string> title;
     in property <string> body;
     in property <string> button;
-    in property <string> icon;
+    in property <Glyph> icon;
     callback clicked;
     alignment: center;
     padding: 32px;
     spacing: 8px;
-    if root.icon != "": HorizontalLayout {
+    if root.icon != Icons.none: HorizontalLayout {
         alignment: center;
         Icon {
             width: 48px;
             height: 48px;
-            commands: root.icon;
-            fill: Theme.text-secondary;
+            glyph: root.icon;
+            tint: Theme.text-secondary;
         }
     }
     Text {
@@ -554,7 +597,7 @@ export component EmptyState inherits VerticalLayout {
 
 // Riga di categoria (CategoryRow di Android): icona a contorno bianca, titolo, descrizione e freccia.
 export component CategoryRow inherits Rectangle {
-    in property <string> icon;
+    in property <Glyph> icon;
     in property <string> title;
     in property <string> subtitle;
     callback clicked;
@@ -577,8 +620,8 @@ export component CategoryRow inherits Rectangle {
             Icon {
                 width: 24px;
                 height: 24px;
-                commands: root.icon;
-                fill: Theme.text;
+                glyph: root.icon;
+                tint: Theme.text;
             }
         }
         VerticalLayout {
@@ -604,8 +647,8 @@ export component CategoryRow inherits Rectangle {
             Icon {
                 width: 24px;
                 height: 24px;
-                commands: Icons.chevron-right;
-                fill: Theme.text-secondary;
+                glyph: Icons.chevron;
+                tint: Theme.text-secondary;
             }
         }
     }
