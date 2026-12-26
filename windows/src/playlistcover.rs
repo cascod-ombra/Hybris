@@ -72,6 +72,12 @@ fn safe(uid: &str) -> bool {
 
 /// Salva la copertina da un'immagine qualsiasi: ritaglio quadrato centrale, al massimo 1080 px.
 pub fn set(uid: &str, image: &Path) -> Result<(), String> {
+    if crate::diag::shots() {
+        // Il loader legge solo il file indicato esplicitamente per la prova.
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        c.get_or_insert_with(|| scan(&dir())).insert(uid.to_string(), format!("{SCHEME}shots"));
+        return Ok(());
+    }
     set_in(&dir(), uid, image, crate::timeutil::now_ms())
 }
 
@@ -111,6 +117,7 @@ fn set_in(d: &Path, uid: &str, image: &Path, now: i64) -> Result<(), String> {
 
 /// Torna alla copertina automatica.
 pub fn clear(uid: &str) {
+    if crate::diag::shots() { return; }
     let d = dir();
     if safe(uid) {
         for f in files_of(&d, uid) {
@@ -127,6 +134,9 @@ fn refresh(d: &Path) {
 /// Byte del file dietro un indirizzo [`SCHEME`] (solo dentro la cartella delle copertine).
 pub fn bytes(url: &str) -> Option<Vec<u8>> {
     let p = PathBuf::from(url.strip_prefix(SCHEME)?);
+    if p == Path::new("shots") && crate::diag::shots() {
+        return std::fs::read(std::env::var_os("HYBRIS_SHOTS_COVER")?).ok();
+    }
     if p.parent()? != dir() {
         return None;
     }

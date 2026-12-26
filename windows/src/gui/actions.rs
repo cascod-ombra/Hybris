@@ -63,6 +63,7 @@ pub enum MenuAction {
     DeleteDownload(Track),
     /// Salva o togli una puntata da Libreria › Podcast.
     SaveEpisode(Track),
+    Favorite(Track),
     /// Timer di spegnimento: minuti (0 = fine del brano, None = disattiva).
     Sleep(Option<u64>),
     /// Velocità di riproduzione: None apre la scelta.
@@ -228,6 +229,7 @@ impl App {
                 Rename(_) => icons.get_edit(),
                 Delete(_) | DeleteDownload(_) => icons.get_delete(),
                 Download(_) => icons.get_download(),
+                Favorite(t) => if self.lib.is_favorite(&t.id) { icons.get_heart_solid() } else { icons.get_heart() },
                 SaveEpisode(t) => if self.lib.is_saved_episode(&t.id) { icons.get_bookmark_solid() } else { icons.get_bookmark() },
                 Speed(None) => icons.get_speed(),
                 Sleep(_) | Speed(Some(_)) => icons.get_none(),
@@ -301,6 +303,7 @@ impl App {
                 vec![
                     MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(trk.clone()) },
                     MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(trk.clone()) },
+                    MenuItem { label: if self.lib.is_favorite(&trk.id) { tr("Togli dai preferiti") } else { tr("Aggiungi ai preferiti") }.into(), action: MenuAction::Favorite(trk.clone()) },
                     MenuItem { label: if saved { tr("Togli dalle puntate salvate").into() } else { tr("Salva la puntata").into() }, action: MenuAction::SaveEpisode(trk) },
                 ]
             }
@@ -434,6 +437,7 @@ impl App {
             MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
             MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
             MenuAction::Download(t) => self.download_tracks(vec![t]),
+            MenuAction::Favorite(t) => self.toggle_favorite(&t),
             MenuAction::SaveEpisode(t) => self.toggle_saved(&t),
             MenuAction::Speed(None) => {
                 let ms = self.ui.global::<MenuState>();
@@ -692,7 +696,11 @@ impl App {
                 }
                 Origin::Local(uid) => {
                     let uid = uid.clone();
-                    let n = self.lib.playlist_tracks(&uid).len() as i64;
+                    let tracks = self.lib.playlist_tracks(&uid);
+                    if !self.top_local().is_some_and(|v| v.edit && v.uid == uid) || tracks.get(t.index).is_none_or(|x| x.id != trk.id) {
+                        return;
+                    }
+                    let n = tracks.len() as i64;
                     let to = (t.index as i64 + sub as i64).clamp(0, n - 1) as usize;
                     if to != t.index {
                         self.lib.move_in_playlist(&uid, t.index, to);
@@ -822,7 +830,11 @@ impl App {
                     self.artist_head(k);
                 }
             }
-            ("show-follow", "button") => self.collection_act("save"),
+            ("show-strip", "button") => {
+                if let Some(k) = ["save", "play", "shuffle"].get(j) {
+                    self.collection_act(k);
+                }
+            }
             ("sort", "tag") => self.tag_filter_act("toggle", 0),
             ("sort", _) => {}
             ("selection-bar", "button") => self.selection_act(j),
@@ -1109,14 +1121,14 @@ impl App {
 
     /// Tasti tondi in cima a una playlist: cerca (se ha brani) e il menu ⋮.
     pub fn bar_action(&mut self, i: usize, x: f32, y: f32) {
-        let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
+        let Some((uid, edit)) = self.top_local().map(|v| (v.uid.clone(), v.edit)) else { return };
         let tracks = self.lib.playlist_tracks(&uid);
-        if i == 0 && !tracks.is_empty() {
+        if i == 0 && !tracks.is_empty() && !edit {
             self.back_action(0);
             return;
         }
-        let offline: std::collections::HashSet<String> = crate::store::offline_ids().into_iter().collect();
-        let not_offline = tracks.iter().any(|t| !offline.contains(&t.id) && !crate::personal::is_personal(&t.id));
+        let offline = crate::store::offline_index();
+        let not_offline = tracks.iter().any(|t| !offline.set.contains(&t.id) && !crate::personal::is_personal(&t.id));
         self.open_menu(playlist_menu(tracks.len(), crate::playlistcover::get(&uid).is_some(), not_offline), x, y);
     }
 
@@ -1125,6 +1137,7 @@ impl App {
         let uid = v.uid.clone();
         match i {
             0 => {
+                if v.edit { return; }
                 v.searching = !v.searching;
                 v.query.clear();
                 let on = v.searching;
@@ -1145,6 +1158,7 @@ impl App {
                 if v.edit {
                     v.searching = false;
                     v.query.clear();
+                    v.tags_open = false;
                     v.filter = TagFilter::default();
                 }
                 self.render();
@@ -1254,7 +1268,7 @@ impl App {
     }
 
     pub fn offline_tracks(&self) -> Vec<Track> {
-        crate::store::offline_ids().iter().filter_map(|id| self.lib.track(id)).collect()
+        crate::store::offline_index().ids.iter().filter_map(|id| self.lib.track(id)).collect()
     }
 
     /// Scarica i brani scelti due alla volta (come downloadTracks su Android); quelli già offline
@@ -1268,16 +1282,17 @@ impl App {
             self.toast(if n_in == 1 { tr("È già un tuo file, non serve scaricarlo") } else { tr("Sono già tuoi file, non serve scaricarli") });
             return;
         }
+        let offline = crate::store::rescan_offline();
         let todo: Vec<Track> = tracks
             .into_iter()
-            .filter(|t| seen.insert(t.id.clone()) && !crate::store::is_offline(&t.id) && !crate::store::is_downloading(&t.id))
+            .filter(|t| seen.insert(t.id.clone()) && !offline.set.contains(&t.id) && !crate::store::is_downloading(&t.id))
             .collect();
         if todo.is_empty() {
             self.toast(tr("Sono già tutti offline"));
             return;
         }
+        self.lib.remember_many(&todo);
         for t in &todo {
-            self.lib.remember(t);
             crate::store::set_downloading(&t.id, true);
         }
         let n = todo.len();
@@ -1332,7 +1347,7 @@ impl App {
             0 => {
                 let all: BTreeSet<String> = visible.iter().map(|t| t.id.clone()).collect();
                 if let Some(v) = self.top_local() {
-                    v.selection = Some(if sel == all { BTreeSet::new() } else { all });
+                    v.selection = Some(if all.is_subset(&sel) { BTreeSet::new() } else { all });
                 }
                 self.render();
             }
@@ -1569,14 +1584,15 @@ impl App {
             }
             Page::Podcast { show, load: Load::Ready(p) } => {
                 let (show, p) = (show.clone(), p.clone());
-                let name = if p.title.is_empty() { show.title.clone() } else { p.title.clone() };
+                let name = pages::podcast_name(&show.title, &p.title);
+                let source = format!("Podcast: {name}");
                 match kind {
-                    // Una puntata alla volta: Riproduci parte dalla più recente.
-                    "play" | "shuffle" => {
-                        if let Some(first) = p.tracks.first() {
-                            self.play_tracks(std::slice::from_ref(first), 0, &format!("Podcast: {name}"), false, false);
-                        }
+                    "play" => self.list_play(&p.tracks, &source),
+                    // Una riga avvia una sola puntata. Casuale deve poter scegliere fra tutte.
+                    "shuffle" if self.list_is_current(&source) && self.now.queue.items.len() == 1 && p.tracks.len() > 1 => {
+                        self.play_tracks(&p.tracks, 0, &source, true, false);
                     }
+                    "shuffle" => self.list_shuffle(&p.tracks, &source),
                     "save" => {
                         let mut s = show.clone();
                         s.title = name;
@@ -2347,7 +2363,7 @@ impl App {
     /// più di `min`, in un thread; poi applica l'unione a tre vie (ytsync.rs) sul thread della UI.
     pub(crate) fn sync_yt_playlists(&mut self, only: Option<&str>, min: std::time::Duration) {
         use crate::ytsync;
-        if ytsync::RUNNING.swap(true, Ordering::SeqCst) {
+        if diag::shots() || ytsync::RUNNING.swap(true, Ordering::SeqCst) {
             return;
         }
         let bases = ytsync::Bases::load(&ytsync::path());
@@ -2816,8 +2832,12 @@ fn top_outcome(target: &Target, asked: PlayTicket, now: PlayTicket, loaded: Resu
 }
 
 /// Coda di un artista, come playArtist di Android: tutti i suoi brani, altrimenti i popolari.
-fn artist_queue(all: Option<Vec<Track>>, top: Vec<Track>) -> Vec<Track> {
-    all.filter(|t| !t.is_empty()).unwrap_or(top)
+fn artist_queue(all: Result<Vec<Track>, String>, top: Vec<Track>) -> Result<Vec<Track>, String> {
+    match all {
+        Ok(ts) if ts.is_empty() => Ok(top),
+        Err(_) if !top.is_empty() => Ok(top),
+        other => other,
+    }
 }
 
 /// I brani dietro il risultato principale (chiamate di rete: mai dal thread della finestra).
@@ -2826,8 +2846,11 @@ fn top_queue(n: &super::Net, target: &Target) -> Result<(Vec<Track>, String), St
     match target {
         Target::Artist { id, .. } => {
             let page = yt.artist(id).map_err(|e| e.to_string())?;
-            let all = page.all_songs.as_ref().and_then(|rf| yt.playlist(&rf.browse_id, rf.params.as_deref(), 500, |_, _| {}).ok()).map(|p| p.tracks);
-            Ok((artist_queue(all, page.top_songs), page.name))
+            let all = page.all_songs.as_ref().map_or_else(
+                || Ok(Vec::new()),
+                |rf| yt.playlist(&rf.browse_id, rf.params.as_deref(), 500, |_, _| {}).map(|p| p.tracks).map_err(|e| e.to_string()),
+            );
+            Ok((artist_queue(all, page.top_songs)?, page.name))
         }
         Target::Album { id, .. } => yt.album(id).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
         Target::YtList { id, .. } => yt.playlist(id, None, 500, |_, _| {}).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
@@ -2911,9 +2934,11 @@ mod tests {
     #[test]
     fn top_result_artist_plays_all_songs_or_the_popular_ones() {
         let top = vec![song("top")];
-        assert_eq!(artist_queue(Some(vec![song("x"), song("y")]), top.clone()), vec![song("x"), song("y")]);
-        assert_eq!(artist_queue(Some(Vec::new()), top.clone()), top);
-        assert_eq!(artist_queue(None, top.clone()), top);
+        assert_eq!(artist_queue(Ok(vec![song("x"), song("y")]), top.clone()).unwrap(), vec![song("x"), song("y")]);
+        assert_eq!(artist_queue(Ok(Vec::new()), top.clone()).unwrap(), top);
+        assert_eq!(artist_queue(Err("dns".into()), top.clone()).unwrap(), top);
+        assert_eq!(artist_queue(Err("dns".into()), vec![]), Err("dns".into()));
+        assert_eq!(artist_queue(Ok(vec![]), vec![]), Ok(vec![]));
     }
 
     #[test]

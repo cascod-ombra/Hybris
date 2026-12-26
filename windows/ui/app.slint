@@ -148,8 +148,14 @@ export component AppWindow inherits Window {
     // Dove sta davvero il primo blocco della pagina (0 in cima). `page-y` non basta: la ListView,
     // quando il primo blocco esce, ricalcola lo scorrimento sull'altezza media delle righe, e la
     // copertina di sfondo ricompariva dietro le righe. Lo dicono le righe stesse.
-    property <length> head-y;
+    out property <length> head-y;
     property <length> head-h;
+    // Anche dopo l'uscita del titolo resta visibile la fascia dietro le barre fisse.
+    // Le prime righe ne misurano il percorso, indipendentemente dalle stime della ListView.
+    property <length> after-head-1;
+    property <length> after-head-2;
+    property <length> after-head-3;
+    property <length> after-head-4;
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
     // Pannello In riproduzione a destra (Spotify desktop): scelta salvata, si vede solo con la
@@ -185,11 +191,16 @@ export component AppWindow inherits Window {
     callback page-resized();
     // Riga della pagina che attraversa la fascia in cima (-1 = nessuna ancora).
     in-out property <int> page-top-row: -1;
+    // Dove sta quella riga nella finestra (di solito poco sopra il bordo).
+    out property <length> page-top-y;
+    in-out property <int> grid-anchor: -1;
     // Riga da portare in cima. Appena dopo un cambio di righe la ListView non le ha ancora create e
     // ensure-row-visible la mette in fondo (sotto mini player e schede): quando la riga compare, e'
     // lei a dire dov'e' e la pagina ci si sposta.
     property <int> wanted-row: -1;
-    public function show-page-row(row: int) {
+    property <length> wanted-offset;
+    public function show-page-row(row: int, offset: length) {
+        root.wanted-offset = offset;
         root.wanted-row = row;
         page-list.ensure-row-visible(row, ScrollBehavior.instant);
     }
@@ -281,6 +292,10 @@ export component AppWindow inherits Window {
                 block: root.page-blocks[0];
                 index: -1;
                 list: "probe";
+                // Tornando a una pagina già scorsa la riga 0 può non essere ricreata: la sua
+                // altezza la dà questa copia, non quella della pagina precedente.
+                init => { root.head-h = self.preferred-height; }
+                changed preferred-height => { root.head-h = self.preferred-height; }
             }
             if root.backdrop.width > 0 && self.y + self.height > 0px: Rectangle {
                 clip: true;
@@ -318,10 +333,13 @@ export component AppWindow inherits Window {
                 padding-right: 4px;
                 height: 56px;
                 spacing: root.bar-style == 2 ? 4px : 0px;
-                IconBtn {
-                    icon: Icons.back;
-                    label: @tr("ui" => "Indietro");
-                    clicked => { root.back(); }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: Icons.back;
+                        label: @tr("ui" => "Indietro");
+                        clicked => { root.back(); }
+                    }
                 }
                 Text {
                     horizontal-stretch: 1;
@@ -406,39 +424,49 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "page";
+                        // L'ultimo spazio segue la misura effettiva della selezione, anche al resize.
+                        space-height: root.dock-blocks.length > 0 && i == root.page-blocks.length - 1
+                            ? bottom.preferred-height + 22px : b.value * 1px;
                         // La ListView non dice qual e' la prima riga visibile: lo dice la riga.
                         property <bool> at-top: self.y + root.page-y <= 48px && self.y + self.height + root.page-y > 48px;
                         property <length> wanted-y: i == root.wanted-row ? self.y : 0px;
                         property <length> screen-y: self.y + root.page-y;
-                        init => {
-                            if (i == 0) {
-                                root.head-y = root.page-y;
-                                root.head-h = self.height;
-                            }
+                        function measure-row() {
+                            if (i == 0) { root.head-h = self.height; }
+                            if (i == 1) { root.after-head-1 = self.height; }
+                            if (i == 2) { root.after-head-2 = self.height; }
+                            if (i == 3) { root.after-head-3 = self.height; }
+                            if (i == 4) { root.after-head-4 = self.height; }
                         }
-                        changed height => {
-                            if (i == 0) {
-                                root.head-h = self.height;
+                        init => {
+                            self.measure-row();
+                            if (i == 0) { root.head-y = root.page-y; }
+                        }
+                        changed height => { self.measure-row(); }
+                        property <length> header-offset: i == 0 ? 0px : root.head-h
+                            + (i > 1 ? root.after-head-1 : 0px) + (i > 2 ? root.after-head-2 : 0px)
+                            + (i > 3 ? root.after-head-3 : 0px) + (i > 4 ? root.after-head-4 : 0px);
+                        function place-head() {
+                            if (i == 0 || (self.screen-y <= 0px && self.screen-y + self.height > 0px)) {
+                                root.head-y = self.screen-y - self.header-offset;
                             }
                         }
                         changed screen-y => {
-                            if (i == 0) {
-                                root.head-y = self.screen-y;
-                            } else if (self.screen-y <= 0px) {
-                                // La seconda riga comincia dove finisce il primo blocco; più giù è
-                                // comunque tutto fuori.
-                                root.head-y = i == 1 ? self.screen-y - root.head-h : -10000px;
-                            }
+                            self.measure-row();
+                            self.place-head();
+                            if (self.at-top) { root.page-top-y = self.screen-y; }
                         }
+                        changed header-offset => { self.place-head(); }
                         changed wanted-y => {
                             if (self.wanted-y > 0px) {
-                                root.page-y = -self.wanted-y;
+                                root.page-y = root.wanted-offset - self.wanted-y;
                                 root.wanted-row = -1;
                             }
                         }
                         changed at-top => {
                             if (self.at-top && (root.settled-width == 0px || root.settled-width == root.page-width)) {
                                 root.page-top-row = i;
+                                root.page-top-y = self.screen-y;
                             }
                         }
                     }

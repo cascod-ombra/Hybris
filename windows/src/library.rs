@@ -162,6 +162,7 @@ impl Library {
     }
 
     fn save(&mut self) {
+        if crate::diag::shots() { return; }
         let fp = self.sync_fingerprint();
         if fp != self.sync_fp {
             self.sync_fp = fp;
@@ -259,13 +260,7 @@ impl Library {
         true
     }
 
-    /// Tiene i dati del brano in libreria (per i brani offline), senza toccare cuore e ascolti.
-    pub fn remember(&mut self, t: &Track) {
-        self.upsert(t);
-        self.save();
-    }
-
-    /// Come [`Library::remember`] per molti brani (i tuoi file), con un solo salvataggio e solo
+    /// Tiene i dati dei brani offline e personali, con un solo salvataggio e solo
     /// se qualcosa è cambiato. true se è cambiato.
     pub fn remember_many(&mut self, ts: &[Track]) -> bool {
         let mut changed = false;
@@ -758,6 +753,7 @@ impl Library {
 
     /// Riscrive tutti gli ascolti (file temporaneo e poi rinomina: mai un file a metà).
     fn rewrite_plays(&self) {
+        if crate::diag::shots() { return; }
         let mut out = String::new();
         for p in &self.plays {
             out.push_str(&serde_json::to_string(p).unwrap_or_default());
@@ -771,6 +767,10 @@ impl Library {
 
     pub fn record_play(&mut self, mut p: BPlay) {
         p.podcast |= self.is_podcast(&p.track_id);
+        if crate::diag::shots() {
+            self.plays.push(p);
+            return;
+        }
         let line = serde_json::to_string(&p).unwrap_or_default();
         let res = std::fs::OpenOptions::new().create(true).append(true).open(&self.plays_path).and_then(|mut f| writeln!(f, "{line}"));
         if let Err(e) = res {
@@ -781,6 +781,7 @@ impl Library {
 
     pub fn clear_plays(&mut self) {
         self.plays.clear();
+        if crate::diag::shots() { return; }
         if let Err(e) = std::fs::write(&self.plays_path, b"") {
             crate::diag::log(format!("Statistiche non azzerate su disco: {e}"));
         }
@@ -1027,6 +1028,17 @@ mod tests {
         let d = std::env::temp_dir().join(format!("hybris-test-{name}-{}", fastrand::u64(..)));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn remember_thousand_tracks_once_and_skip_unchanged() {
+        let dir = tmpdir("bulk");
+        let tracks: Vec<_> = (0..1000).map(|i| tr(&i.to_string())).collect();
+        let mut lib = Library::open(&dir);
+        assert!(lib.remember_many(&tracks));
+        assert!(!lib.remember_many(&tracks));
+        assert_eq!(Library::open(&dir).data.tracks.len(), 1000);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

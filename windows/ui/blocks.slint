@@ -1577,6 +1577,7 @@ export component BlockView inherits VerticalLayout {
     in property <Block> block;
     in property <int> index;
     in property <string> list: "page";
+    in property <length> space-height: root.block.value * 1px;
     function act(k: string, s: int) {
         Bridge.act(root.list, k, root.index, s);
     }
@@ -1584,7 +1585,7 @@ export component BlockView inherits VerticalLayout {
         Bridge.menu(root.list, k, root.index, s, x, y);
     }
     if root.block.kind == BlockKind.space: Rectangle {
-        height: root.block.value * 1px;
+        height: root.space-height;
     }
     // Intestazione della Home (HomeHeader di Android): il logo a sinistra, dove Spotify mette la
     // foto profilo, e il segmentato Tutto / Playlist / Brani al centro della finestra.
@@ -2580,6 +2581,7 @@ export component BlockView inherits VerticalLayout {
                 font-size: 16px;
                 font-weight: 700;
                 vertical-alignment: center;
+                wrap: word-wrap;
                 overflow: elide;
             }
             VerticalLayout {
@@ -2595,9 +2597,11 @@ export component BlockView inherits VerticalLayout {
             property <bool> off: c.state != 0;
             property <color> ink: self.off ? Theme.text-secondary.with-alpha(0.5) : Theme.text;
             visible: j >= 1 && j <= 9;
-            x: 8px + Math.mod(j - 1, parent.per-row) * parent.cell;
+            // Come le righe di Android, l'ultima divide lo spazio fra le sole azioni presenti.
+            property <length> action-width: j > parent.per-row ? (parent.width - 16px) / 4 : parent.cell;
+            x: 8px + Math.mod(j - 1, parent.per-row) * self.action-width;
             y: 56px + floor((j - 1) / parent.per-row) * 64px;
-            width: parent.cell;
+            width: self.action-width;
             height: 62px;
             border-radius: 14px;
             background: cta.has-hover && !self.off ? Theme.hover : transparent;

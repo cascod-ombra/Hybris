@@ -380,6 +380,7 @@ impl Mixes {
     }
 
     fn save(&self) {
+        if crate::diag::shots() { return; }
         let p = path();
         let tmp = p.with_extension("json.tmp");
         let ok = std::fs::write(&tmp, serde_json::to_string(&self.profiles).expect("json")).and_then(|_| std::fs::rename(&tmp, &p));

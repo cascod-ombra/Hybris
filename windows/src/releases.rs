@@ -260,6 +260,7 @@ impl ReleaseStore {
     }
 
     fn save(&self) {
+        if crate::diag::shots() { return; }
         let tmp = self.path.with_extension("json.tmp");
         if let Ok(b) = serde_json::to_vec(&self.data) {
             if std::fs::write(&tmp, b).and_then(|_| std::fs::rename(&tmp, &self.path)).is_err() {

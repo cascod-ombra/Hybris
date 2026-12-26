@@ -824,8 +824,21 @@ pub enum Cmd {
 }
 
 /// Comandi che decidono cosa si ascolta adesso (non volume, coda, qualità, salti nel brano).
-fn starts_playback(c: &Cmd) -> bool {
-    matches!(c, Cmd::SetQueue(..) | Cmd::Play { .. } | Cmd::Jump(_) | Cmd::Next | Cmd::Prev | Cmd::Toggle | Cmd::Stop)
+/// `ended`: coda finita, quando un brano accodato parte da solo.
+fn starts_playback(c: &Cmd, populated: &AtomicBool, ended: bool) -> bool {
+    // Si conta all'invio, anche se il controller non ha ancora pubblicato la coda.
+    // Una volta popolata resta tale: Stop ferma la sessione e Remove non toglie il corrente.
+    match c {
+        Cmd::SetQueue(ts, _) | Cmd::Play { tracks: ts, .. } => {
+            if !ts.is_empty() {
+                populated.store(true, Ordering::Relaxed);
+            }
+            true
+        }
+        Cmd::Add(_) => !populated.swap(true, Ordering::Relaxed),
+        Cmd::Enqueue(ts, _) => !ts.is_empty() && (!populated.swap(true, Ordering::Relaxed) || ended),
+        _ => matches!(c, Cmd::Jump(_) | Cmd::Next | Cmd::Prev | Cmd::Toggle | Cmd::Stop),
+    }
 }
 
 struct Shared {
@@ -853,7 +866,8 @@ struct Shared {
 }
 
 pub struct Player {
-    tx: Sender<Cmd>,
+    tx: Option<Sender<Cmd>>,
+    populated: AtomicBool,
     shared: Arc<Shared>,
 }
 
@@ -875,17 +889,23 @@ impl Player {
             quality: Mutex::new(quality),
             messages: Mutex::new(Vec::new()),
         });
+        let populated = AtomicBool::new(false);
+        if diag::shots() && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none() {
+            return Player { tx: None, shared, populated };
+        }
         let (tx, rx) = channel();
         let sh = shared.clone();
         thread::Builder::new().name("hybris-player".into()).spawn(move || control(ex, sh, quality, rx)).expect("thread player");
-        Player { tx, shared }
+        Player { tx: Some(tx), shared, populated }
     }
 
     pub fn send(&self, c: Cmd) {
-        if starts_playback(&c) {
+        let Some(tx) = &self.tx else { return };
+        let ended = self.shared.status.lock().unwrap().state == PlayState::Ended;
+        if starts_playback(&c, &self.populated, ended) {
             self.shared.starts.fetch_add(1, Ordering::Relaxed);
         }
-        let _ = self.tx.send(c);
+        let _ = tx.send(c);
     }
 
     /// Quanti comandi di ascolto sono passati: chi aspetta la rete per far partire qualcosa lo
@@ -2136,13 +2156,28 @@ mod cmd_tests {
     use super::*;
 
     #[test]
+    fn additions_start_only_an_empty_queue_even_before_publication() {
+        for first in [Cmd::Add(Track::default()), Cmd::Enqueue(vec![Track::default()], false), Cmd::Enqueue(vec![Track::default()], true), Cmd::SetQueue(vec![Track::default()], 0)] {
+            let populated = AtomicBool::new(false);
+            assert!(!starts_playback(&Cmd::Enqueue(vec![], true), &populated, false));
+            assert!(starts_playback(&first, &populated, false));
+            assert!(!starts_playback(&Cmd::Add(Track::default()), &populated, false));
+            assert!(!starts_playback(&Cmd::Enqueue(vec![Track::default()], true), &populated, false));
+            // A coda finita il brano accodato parte da solo.
+            assert!(starts_playback(&Cmd::Enqueue(vec![Track::default()], false), &populated, true));
+            assert!(!starts_playback(&Cmd::Enqueue(vec![], false), &populated, true));
+        }
+    }
+
+    #[test]
     fn only_listening_commands_count_as_a_new_start() {
+        let populated = AtomicBool::new(false);
         let play = Cmd::Play { tracks: Vec::new(), start: 0, source: String::new(), shuffle: false, no_rec: false };
         for c in [play, Cmd::SetQueue(Vec::new(), 0), Cmd::Jump(1), Cmd::Next, Cmd::Prev, Cmd::Toggle, Cmd::Stop] {
-            assert!(starts_playback(&c));
+            assert!(starts_playback(&c, &populated, false));
         }
         for c in [Cmd::Volume(0.5), Cmd::Seek(10), Cmd::Shuffle(true), Cmd::Move(0, 1), Cmd::Speed(1.0), Cmd::Crossfade(0), Cmd::Enqueue(Vec::new(), true)] {
-            assert!(!starts_playback(&c));
+            assert!(!starts_playback(&c, &populated, false));
         }
     }
 }

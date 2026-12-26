@@ -79,7 +79,7 @@ impl App {
                         }
                         // Solo per le prove (build di debug): installa subito quello che ha trovato.
                         #[cfg(debug_assertions)]
-                        if app.upd.avail.is_some() && std::env::var_os("HYBRIS_UPDATE_AUTOINSTALL").is_some() {
+                        if !diag::shots() && app.upd.avail.is_some() && std::env::var_os("HYBRIS_UPDATE_AUTOINSTALL").is_some() {
                             if app.dialog.is_none() {
                                 app.open_dialog(Dialog::Update);
                             }

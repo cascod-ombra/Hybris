@@ -41,7 +41,9 @@ pub struct DiskCache {
 
 impl DiskCache {
     pub fn new(dir: PathBuf, limit: u64) -> DiskCache {
-        let _ = fs::create_dir_all(&dir);
+        if !crate::diag::shots() {
+            let _ = fs::create_dir_all(&dir);
+        }
         DiskCache { dir, limit, writes: AtomicU32::new(0), seq: AtomicU64::new(0), trimming: Mutex::new(()) }
     }
 
@@ -65,7 +67,7 @@ impl DiskCache {
             .ok()
             .and_then(|t| SystemTime::now().duration_since(t).ok())
             .is_some_and(|age| age > TOUCH_AFTER);
-        if old {
+        if old && !crate::diag::shots() {
             touch(&path);
         }
         Some(bytes)
@@ -73,7 +75,7 @@ impl DiskCache {
 
     /// Salva i byte di una copertina (già controllati: si decodificano).
     pub fn put(&self, url: &str, bytes: &[u8]) {
-        if bytes.is_empty() {
+        if bytes.is_empty() || crate::diag::shots() {
             return;
         }
         let path = self.path(url);
@@ -87,6 +89,7 @@ impl DiskCache {
 
     /// Toglie una copertina che non si decodifica più (file rovinato).
     pub fn remove(&self, url: &str) {
+        if crate::diag::shots() { return; }
         let _ = fs::remove_file(self.path(url));
     }
 
@@ -101,12 +104,14 @@ impl DiskCache {
 
     /// Ricorda che l'indirizzo ha risposto 404.
     pub fn mark_missing(&self, url: &str) {
+        if crate::diag::shots() { return; }
         let _ = fs::File::create(self.missing_path(url));
     }
 
     /// Se la cartella supera il limite, cancella i file usati meno di recente fino al 90 %.
     /// Toglie anche i ".404" scaduti e i temporanei rimasti. Restituisce (file, byte) rimasti.
     pub fn trim(&self) -> (usize, u64) {
+        if crate::diag::shots() { return (0, 0); }
         let Ok(_g) = self.trimming.try_lock() else { return (0, 0) };
         let now = SystemTime::now();
         let age = |t: SystemTime| now.duration_since(t).unwrap_or_default();

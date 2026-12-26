@@ -412,7 +412,7 @@ thread_local! {
     /// Copertine non trovate (né l'indirizzo né le sue riserve), con l'ora: non si chiedono di
     /// continuo, ma passato [MISS_FOR] una riga ridisegnata la richiede (come Coil su Android,
     /// che non ricorda gli errori). Prima restavano vuote fino al riavvio.
-    static MISSED: RefCell<HashMap<String, std::time::Instant>> = RefCell::new(HashMap::new());
+    static MISSED: RefCell<HashMap<String, (std::time::Instant, std::time::Duration)>> = RefCell::new(HashMap::new());
     static LOADER: RefCell<Option<Loader>> = const { RefCell::new(None) };
 }
 
@@ -454,9 +454,13 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
     if COVERS.with(|c| c.borrow().map.contains_key(&key)) {
         return true;
     }
-    if MISSED.with(|m| m.borrow().get(&key).is_some_and(|at| at.elapsed() < MISS_FOR)) {
-        return false;
+    if !RETRY.with(|r| r.borrow().contains_key(&key)) && !MISSED.with(|m| m.borrow().get(&key).is_some_and(|(at, wait)| at.elapsed() < *wait)) {
+        enqueue_cover(key, url, size, tint);
     }
+    false
+}
+
+fn enqueue_cover(key: String, url: &str, size: u32, tint: bool) {
     if IN_FLIGHT.with(|f| f.borrow_mut().insert(key)) {
         LOADER.with(|l| {
             if let Some(l) = l.borrow().as_ref() {
@@ -464,7 +468,6 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
             }
         });
     }
-    false
 }
 
 /// Altri tentativi per una copertina non arrivata per un errore di rete (dopo 8, 16, 24 s).
@@ -472,6 +475,9 @@ const RETRIES: u32 = 3;
 
 /// Dopo quanto una copertina non trovata si può richiedere.
 const MISS_FOR: std::time::Duration = std::time::Duration::from_secs(90);
+
+/// Come [MISS_FOR], ma dopo un errore di rete: tornata la rete basta riaprire la pagina.
+const OFFLINE_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Copertina scaricata, o mancante: allora non entra in cache (si ricorda solo in MISSED, a tempo).
 pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
@@ -500,8 +506,15 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
         if n <= RETRIES {
             let (u, tint) = (url.to_string(), done.wants_tint);
             slint::Timer::single_shot(std::time::Duration::from_secs(8 * n as u64), move || {
-                request(&u, size, tint);
+                // Solo il timer può riaprire la richiesta. Il contatore resta fino al risultato.
+                let key = covers::key(&u, size);
+                if RETRY.with(|r| r.borrow().get(&key).copied()) == Some(n) {
+                    enqueue_cover(key, &u, size, tint);
+                }
             });
+        } else {
+            RETRY.with(|r| r.borrow_mut().remove(&done.key));
+            MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), (std::time::Instant::now(), OFFLINE_FOR)));
         }
     } else if found {
         RETRY.with(|r| r.borrow_mut().remove(&done.key));
@@ -509,7 +522,7 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
         COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     } else {
         RETRY.with(|r| r.borrow_mut().remove(&done.key));
-        MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), std::time::Instant::now()));
+        MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), (std::time::Instant::now(), MISS_FOR)));
     }
     (url.to_string(), size, entry)
 }
@@ -517,6 +530,32 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn redraw_cannot_bypass_cover_backoff() {
+        for size in [covers::MEDIUM, covers::HERO] {
+            let key = covers::key("retry", size);
+            RETRY.with(|r| r.borrow_mut().insert(key.clone(), 1));
+            for _ in 0..3 {
+                assert!(!request("retry", size, false));
+                assert!(!IN_FLIGHT.with(|f| f.borrow().contains(&key)));
+            }
+            RETRY.with(|r| r.borrow_mut().insert(key.clone(), RETRIES));
+            store(covers::Loaded { key: key.clone(), pixels: None, tint: None, accent: None, transient: true, wants_tint: false });
+            assert!(!request("retry", size, false));
+            assert!(!IN_FLIGHT.with(|f| f.borrow().contains(&key)));
+            // Un errore di rete si dimentica presto: passata l'attesa la richiesta riparte.
+            MISSED.with(|m| {
+                let mut m = m.borrow_mut();
+                let e = m.get_mut(&key).unwrap();
+                assert_eq!(e.1, OFFLINE_FOR);
+                e.1 = std::time::Duration::ZERO;
+            });
+            assert!(!request("retry", size, false));
+            assert!(IN_FLIGHT.with(|f| f.borrow_mut().remove(&key)));
+            MISSED.with(|m| m.borrow_mut().remove(&key));
+        }
+    }
 
     fn entry() -> CoverEntry {
         CoverEntry { image: Image::default(), tint: None, accent: None }

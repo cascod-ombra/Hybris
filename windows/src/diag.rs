@@ -19,7 +19,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// Schermate automatiche (HYBRIS_SHOTS): i passi mettono ricerche finte e cambiano la vista, quindi
-/// impostazioni e ricerche recenti non si scrivono.
+/// i dati utente restano in memoria. Il log diagnostico continua a scrivere in APPDATA isolato.
 pub fn shots() -> bool {
     std::env::var_os("HYBRIS_SHOTS").is_some()
 }

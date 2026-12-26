@@ -8,6 +8,8 @@
 //! del brano di YouTube Music che sostituisce il videoclip (vedi songswap.rs). Un file "{id}"
 //! salvato prima che lo scambio fosse deciso si scarta appena si scopre che è un videoclip.
 
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -132,6 +134,9 @@ pub fn drop_original(id: &str) -> bool {
             let _ = std::fs::remove_file(cache_dir().join(format!("{id}.{}.{}", qtag(q), ext(opus))));
         }
         offline |= std::fs::remove_file(offline_dir().join(format!("{id}.{}", ext(opus)))).is_ok();
+    }
+    if offline {
+        invalidate_offline();
     }
     offline
 }
@@ -262,19 +267,45 @@ pub fn clear_cache() {
     }
 }
 
-/// ID dei brani offline, dal più recente.
-pub fn offline_ids() -> Vec<String> {
-    let mut all = files(&offline_dir());
+/// Un solo indice per elenco (più recenti prima), righe e download in blocco.
+#[derive(Default)]
+pub struct OfflineIndex {
+    pub ids: Vec<String>,
+    pub set: HashSet<String>,
+}
+
+static OFFLINE: Mutex<Option<Arc<OfflineIndex>>> = Mutex::new(None);
+
+pub fn offline_index() -> Arc<OfflineIndex> {
+    let mut cache = OFFLINE.lock().unwrap();
+    cache.get_or_insert_with(|| Arc::new(scan_offline(&offline_dir()))).clone()
+}
+
+fn invalidate_offline() {
+    *OFFLINE.lock().unwrap() = None;
+}
+
+/// Indice riletto dal disco: un file può essere stato tolto fuori da Hybris.
+pub fn rescan_offline() -> Arc<OfflineIndex> {
+    invalidate_offline();
+    offline_index()
+}
+
+fn scan_offline(dir: &Path) -> OfflineIndex {
+    let mut all = files(dir);
     all.sort_by(|a, b| b.2.cmp(&a.2));
-    let mut ids: Vec<String> = Vec::new();
-    for (p, _, _) in all {
+    let mut index = OfflineIndex::default();
+    for (p, bytes, _) in all {
+        if bytes == 0 || !matches!(p.extension().and_then(|e| e.to_str()), Some("webm" | "m4a")) {
+            continue;
+        }
         let Some(s) = p.file_stem() else { continue };
         let id = s.to_string_lossy().split('~').next().unwrap_or("").to_string();
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
+        if !id.is_empty() && index.set.insert(id.clone()) {
+            index.ids.push(id);
         }
     }
-    ids
+    index
 }
 
 pub fn delete_offline(id: &str) -> bool {
@@ -284,22 +315,25 @@ pub fn delete_offline(id: &str) -> bool {
             any |= std::fs::remove_file(p).is_ok();
         }
     }
+    // Anche se il file non c'era già più: l'indice poteva ancora averlo.
+    invalidate_offline();
     any
 }
 
 const CHUNK: u64 = 1024 * 1024;
 
-static DOWNLOADING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static DOWNLOADING: std::sync::LazyLock<Mutex<HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 
 pub fn is_downloading(id: &str) -> bool {
-    DOWNLOADING.lock().unwrap().iter().any(|x| x == id)
+    DOWNLOADING.lock().unwrap().contains(id)
 }
 
 pub fn set_downloading(id: &str, on: bool) {
     let mut v = DOWNLOADING.lock().unwrap();
-    v.retain(|x| x != id);
     if on {
-        v.push(id.to_string());
+        v.insert(id.to_string());
+    } else {
+        v.remove(id);
     }
 }
 
@@ -307,6 +341,7 @@ pub fn set_downloading(id: &str, on: bool) {
 /// offline. Se è già in cache nella stessa qualità si copia il file, senza rete.
 pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQuality) -> Result<u64, String> {
     if is_offline(id) {
+        invalidate_offline();
         return Ok(0);
     }
     let dir = offline_dir();
@@ -315,6 +350,7 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
         let target = dir.join(format!("{}.{}", stem(id, &c.src), ext(c.opus)));
         let n = std::fs::copy(&c.path, &target).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&c.path);
+        invalidate_offline();
         diag::log(format!("Offline: {id} dalla cache ({n} byte)"));
         return Ok(n);
     }
@@ -347,6 +383,7 @@ pub fn download_offline(ex: &Extractor, http: &ureq::Agent, id: &str, q: AudioQu
         }
     };
     std::fs::rename(&tmp, dir.join(format!("{}.{}", stem(id, &src), ext(opus)))).map_err(|e| e.to_string())?;
+    invalidate_offline();
     diag::log(format!("Offline: {id} scaricato ({n} byte, {})", if opus { "Opus" } else { "AAC" }));
     Ok(n)
 }
@@ -467,6 +504,14 @@ mod tests {
     }
 
     #[test]
+    fn offline_index_reused_until_invalidated() {
+        let first = offline_index();
+        assert!(Arc::ptr_eq(&first, &offline_index()));
+        invalidate_offline();
+        assert!(!Arc::ptr_eq(&first, &offline_index()));
+    }
+
+    #[test]
     fn offline_files_are_found_by_id() {
         let dir = std::env::temp_dir().join(format!("hybris-offline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -474,6 +519,11 @@ mod tests {
         std::fs::write(dir.join("empty.webm"), b"").unwrap();
         assert_eq!(offline_in(&dir, "abc").map(|l| (l.opus, l.offline)), Some((false, true)));
         assert!(offline_in(&dir, "empty").is_none());
+        std::fs::write(dir.join("abc~other.webm"), b"1").unwrap();
+        std::fs::write(dir.join("partial.tmp"), b"1").unwrap();
+        let index = scan_offline(&dir);
+        assert_eq!(index.ids, ["abc"]);
+        assert!(index.set.contains("abc"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

@@ -637,16 +637,27 @@ pub fn tagfilter_block(available: &[String], filter: &TagFilter, open: bool, sho
     }
 }
 
-/// I brani scaricati, letti una volta per pagina (chiedere brano per brano rilegge la cartella).
-fn offline_set() -> std::collections::HashSet<String> {
-    crate::store::offline_ids().into_iter().collect()
-}
-
 /// Segno "scaricato" nella riga.
 fn mark_offline(b: &mut B, offline: &std::collections::HashSet<String>, id: &str) {
     if offline.contains(id) {
         b.icon = Ic::DownloadDone;
     }
+}
+
+/// Il titolo noto del programma ha precedenza sul segnaposto della playlist di YouTube.
+pub(super) fn podcast_name(show: &str, page: &str) -> String {
+    if page.trim().is_empty() || (!show.trim().is_empty() && show != tr("Playlist") && show != "Playlist") {
+        show.to_owned()
+    } else {
+        page.to_owned()
+    }
+}
+
+fn empty_collection(out: &mut Built, saved: Option<String>) {
+    if let Some(uid) = saved {
+        out.strip(vec![button(tr("Salvata nella libreria"), Ic::CheckCircle, 0)], Act::Open(Target::Local(uid)));
+    }
+    out.add(B { kind: K::Empty, title: tr("Nessun brano").into(), subtitle: tr("Questa raccolta non contiene brani riproducibili.").into(), ..Default::default() });
 }
 
 /// Riga di una puntata (EpisodeRow di Android): autore e data, dove eri arrivato, segnalibro.
@@ -670,8 +681,10 @@ pub const EPISODE: i32 = 4;
 
 /// Barra di selezione: le azioni nello stesso ordine di `selection_act` (BulkBar di Android).
 pub fn selection_bar(sel: &BTreeSet<String>, visible: &[Track], is_favorite: impl Fn(&str) -> bool) -> B {
-    let all = !visible.is_empty() && sel.len() == visible.len() && visible.iter().all(|t| sel.contains(&t.id));
-    let all_fav = !sel.is_empty() && sel.iter().all(|id| is_favorite(id));
+    let mut chosen = visible.iter().filter(|t| sel.contains(&t.id));
+    let count = chosen.clone().count();
+    let all = count > 0 && count == visible.len();
+    let all_fav = count > 0 && chosen.all(|t| is_favorite(&t.id));
     let cards = [
         (if all { tr("Nessuno") } else { tr("Seleziona tutti") }, Ic::None),
         (tr("Riproduci"), Ic::Play),
@@ -687,11 +700,11 @@ pub fn selection_bar(sel: &BTreeSet<String>, visible: &[Track], is_favorite: imp
     ];
     B {
         kind: K::Bar,
-        title: tf!("{0} di {1}", sel.len(), count_label(visible.len())),
+        title: tf!("{0} di {1}", count, count_label(visible.len())),
         cards: cards
             .iter()
             .enumerate()
-            .map(|(i, (t, ic))| C { title: (*t).into(), icon: *ic, state: i32::from(!(i == 0 || i == 10 || !sel.is_empty())), ..Default::default() })
+            .map(|(i, (t, ic))| C { title: (*t).into(), icon: *ic, state: i32::from(!(i == 0 || i == 10 || count > 0)), ..Default::default() })
             .collect(),
         ..Default::default()
     }
@@ -706,13 +719,13 @@ impl App {
         let tagmap = self.lib.tag_map();
         let empty = BTreeSet::new();
         let src: Rc<str> = source.into();
-        let offline = offline_set();
+        let offline = crate::store::offline_index();
         for (i, t) in list.iter().enumerate() {
             let mut b = track_block(t, t.id == self.current_id(), self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
             if numbered {
                 b.number = i as i32 + 1;
             }
-            mark_offline(&mut b, &offline, &t.id);
+            mark_offline(&mut b, &offline.set, &t.id);
             out.push(b, Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: origin.clone(), filtered }));
         }
     }
@@ -743,8 +756,8 @@ impl App {
         };
         // Letta come playlist, la pagina di un programma può non avere titolo ("Playlist" è il
         // segnaposto): vale quello già noto, come su Android.
-        let known = !show.title.trim().is_empty() && show.title != tr("Playlist");
-        let name = if known || page.title.is_empty() { show.title.clone() } else { page.title.clone() };
+        let name = podcast_name(&show.title, &page.title);
+        out.back_title = name.clone();
         let followed = self.lib.is_followed_show(&show.id);
         let cover = if page.thumb.is_empty() { show.thumb.clone() } else { page.thumb.clone() };
         let mut lines = Vec::new();
@@ -757,13 +770,18 @@ impl App {
         out.add(B { kind: K::Collection, title: name.clone(), cover, cards: lines, ..Default::default() });
         let mut follow = button(if followed { tr("Seguito") } else { tr("Segui") }, if followed { Ic::Done } else { Ic::Add }, 0);
         follow.selected = followed;
-        out.strip(vec![follow], Act::Key("show-follow"));
+        let source = format!("Podcast: {name}");
+        let mut cards = vec![follow];
+        if !page.tracks.is_empty() {
+            cards.extend(self.page_cards(&source));
+        }
+        out.strip(cards, Act::Key("show-strip"));
         if page.tracks.is_empty() {
             out.add(B { kind: K::Empty, title: tr("Nessuna puntata").into(), subtitle: tr("Questo programma non ha puntate da ascoltare.").into(), ..Default::default() });
             return out;
         }
         out.section(tr("Puntate"));
-        self.episodes_into(&mut out, &page.tracks, &format!("Podcast: {name}"));
+        self.episodes_into(&mut out, &page.tracks, &source);
         out
     }
 
@@ -1495,7 +1513,7 @@ impl App {
         out.backdrop = Some((page.thumb.clone(), false));
         out.push(B { kind: K::Collection, title: page.title.clone(), cover: page.thumb.clone(), cards: lines, ..Default::default() }, Act::Key("collection"));
         if page.tracks.is_empty() {
-            out.add(B { kind: K::Empty, title: tr("Nessun brano").into(), subtitle: tr("Questa raccolta non contiene brani riproducibili.").into(), ..Default::default() });
+            empty_collection(&mut out, self.saved_uid(&album_url(id)));
             return out;
         }
         let mut cards = self.page_cards(&page.title);
@@ -1533,7 +1551,7 @@ impl App {
         out.backdrop = Some((page.thumb.clone(), false));
         out.push(B { kind: K::Collection, title: name.clone(), cover: page.thumb.clone(), cards: lines, ..Default::default() }, Act::Key("collection"));
         if page.tracks.is_empty() {
-            out.add(B { kind: K::Empty, title: tr("Nessun brano").into(), subtitle: tr("Questa raccolta non contiene brani riproducibili.").into(), ..Default::default() });
+            empty_collection(&mut out, self.saved_uid(&playlist_url(id)));
             return out;
         }
         let mut cards = self.page_cards(&name);
@@ -1550,10 +1568,13 @@ impl App {
     pub fn local_visible(&self, v: &LocalView) -> (Vec<Track>, usize) {
         let all = self.lib.playlist_tracks(&v.uid);
         let total = all.len();
+        if v.edit {
+            return (all, total);
+        }
         let state = self.lib.sort_state(&v.uid);
         let extras = self.lib.extras();
         let tagmap = self.lib.tag_map();
-        let mut list = if v.edit { all } else { sort::sort(&all, state, &extras, &tagmap) };
+        let mut list = sort::sort(&all, state, &extras, &tagmap);
         if v.searching && !v.query.trim().is_empty() {
             list = sort::filter(list, &v.query, &extras);
         }
@@ -1573,12 +1594,12 @@ impl App {
         let all = self.lib.playlist_tracks(&v.uid);
         // In cima cerca e menu (le altre azioni sono nel menu: playlist_menu in actions.rs).
         out.back_actions = Vec::new();
-        if !all.is_empty() {
+        if !all.is_empty() && !v.edit {
             out.back_actions.push(icon_card(tr("Cerca nella playlist"), Ic::Search, v.searching));
         }
         out.back_actions.push(icon_card(tr("Altre azioni"), Ic::More, false));
         // Barre fisse: ricerca, modifica, annulla. La selezione sta in basso.
-        if v.searching {
+        if v.searching && !v.edit {
             out.fix(B::new(K::Space), Act::None);
             out.field_at = 0;
             out.field_search = true;
@@ -1606,8 +1627,8 @@ impl App {
         let (visible, total) = self.local_visible(v);
         let skipped = self.lib.skipped(&v.uid);
         let cover = self.lib.playlists().into_iter().find(|p| p.uid == v.uid).map(|p| p.thumb).unwrap_or_default();
-        let offline = offline_set();
-        let downloaded = all.iter().filter(|t| offline.contains(&t.id)).count();
+        let offline = crate::store::offline_index();
+        let downloaded = all.iter().filter(|t| offline.set.contains(&t.id)).count();
         if let Some(sel) = &v.selection {
             out.dock.push(selection_bar(sel, &visible, |id| self.lib.is_favorite(id)));
             out.dock_acts.push(Act::Key("selection-bar"));
@@ -1686,7 +1707,7 @@ impl App {
                 last_group = g;
             }
             let mut b = track_block(t, t.id == self.current_id(), self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
-            mark_offline(&mut b, &offline, &t.id);
+            mark_offline(&mut b, &offline.set, &t.id);
             if let Some(sel) = &v.selection {
                 b.mode = 1;
                 b.flag = sel.contains(&t.id);
@@ -2074,7 +2095,7 @@ impl App {
                 );
                 out.section(tr("Brani offline"));
                 out.text("", tr("Scaricati sul PC: non contano nella cache e non vengono mai eliminati da soli. Si scaricano dal menu di un brano o selezionando i brani di una playlist."));
-                let n = crate::store::offline_ids().len();
+                let n = crate::store::offline_index().ids.len();
                 out.add(B { kind: K::Info, title: tr("Occupano").into(), subtitle: tf!("{:.0} MB · {}", mb(crate::store::offline_bytes()), count_label(n)), ..Default::default() });
                 out.add(B { kind: K::Info, title: tr("Cartella").into(), subtitle: crate::store::offline_dir().display().to_string(), ..Default::default() });
             }
@@ -2360,8 +2381,31 @@ mod tests {
         assert_eq!(full.cards[0].title, tr("Nessuno"));
         assert_eq!(full.cards[7].title, tr("Togli dai preferiti"));
         assert!(full.cards.iter().all(|c| c.state == 0));
+        // Il filtro nasconde una selezione: conta solo ciò che riceveranno le azioni.
+        let filtered = selection_bar(&all, &list[..1], |id| id == "a");
+        assert_eq!(filtered.title, tf!("{0} di {1}", 1, count_label(1)));
+        assert_eq!(filtered.cards[0].title, tr("Nessuno"));
+        assert_eq!(filtered.cards[7].title, tr("Togli dai preferiti"));
+        let hidden = selection_bar(&all, &[song("z", "")], |_| true);
+        assert!(hidden.cards[1..10].iter().all(|c| c.state == 1));
+        assert_eq!(hidden.title, tf!("{0} di {1}", 0, count_label(1)));
         // Lista vuota (filtro senza risultati): niente "Nessuno".
         assert_eq!(selection_bar(&BTreeSet::new(), &[], |_| false).cards[0].title, tr("Seleziona tutti"));
+    }
+
+    #[test]
+    fn podcast_title_and_saved_empty_collection() {
+        assert_eq!(podcast_name("Programma", "Playlist"), "Programma");
+        assert_eq!(podcast_name("Programma", ""), "Programma");
+        assert_eq!(podcast_name("Playlist", "Vero titolo"), "Vero titolo");
+        assert_eq!(podcast_name("", "Vero titolo"), "Vero titolo");
+        for saved in [None, Some("u1".to_owned())] {
+            let mut out = Built::new();
+            empty_collection(&mut out, saved.clone());
+            assert_eq!(out.blocks.last().unwrap().kind, K::Empty);
+            assert_eq!(opens(&out.acts[0], "u1"), saved.is_some());
+            assert_eq!(out.blocks.len(), 1 + usize::from(saved.is_some()));
+        }
     }
 
     #[test]

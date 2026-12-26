@@ -220,9 +220,11 @@ pub(crate) struct App {
     pub rel: ReleaseStore,
     pub settings: Settings,
     pub tab: usize,
-    pub tab_y: [f32; 4],
+    pub tab_y: [Spot; 4],
+    /// Tessera e larghezza della Libreria quando si apre una pagina o si cambia scheda.
+    library_position: Option<(usize, f32)>,
     /// Pagine aperte sopra la scheda, con la posizione di scorrimento di quella sotto.
-    pub stack: Vec<(Page, f32)>,
+    pub stack: Vec<(Page, Spot)>,
     pub search: SearchView,
     pub libv: LibraryView,
     pub page: List,
@@ -309,25 +311,46 @@ fn regrid<T>(ui: &AppWindow, ctx: &mut T, data: fn(&T) -> &[model::B], render: f
     }
 }
 
+/// Dove era scorsa una pagina. `page-y` da solo non basta: uscita la prima riga la ListView lo
+/// ricalcola sull'altezza media, e rifatta la pagina lo stesso numero cade in un altro punto.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Spot {
+    y: f32,
+    /// Riga che attraversava la fascia in cima e la sua posizione nella finestra.
+    row: i32,
+    offset: f32,
+}
+
+impl Spot {
+    /// La riga da rimettere in cima; `None` se basta `y` (in cima, o ancora sulla prima riga).
+    fn target(&self) -> Option<i32> {
+        (self.y > 0.0 && self.row > 0).then_some(self.row)
+    }
+}
+
 /// Posizione, nella griglia, della prima tessera della riga in cima alla pagina scorsa.
 fn top_tile(ui: &AppWindow, data: &[model::B]) -> Option<usize> {
     let row = usize::try_from(ui.get_page_top_row()).ok()?;
     if ui.get_page_y() >= 0.0 || data.get(row)?.kind != BlockKind::LibGrid {
         return None;
     }
-    Some(data[..row].iter().filter(|b| b.kind == BlockKind::LibGrid).map(|b| b.cards.len()).sum())
+    let first = data[..row].iter().filter(|b| b.kind == BlockKind::LibGrid).map(|b| b.cards.len()).sum();
+    // Se è ancora la riga della tessera originale, non arrotondare di nuovo verso sinistra.
+    let anchor = usize::try_from(ui.get_grid_anchor()).ok().filter(|t| (first..first + data[row].cards.len()).contains(t));
+    Some(anchor.unwrap_or(first))
 }
 
 /// Porta a vista la riga che ora contiene quella tessera: la ListView conserva l'indice della
 /// riga, che con un altro numero di colonne mostra tessere diverse.
 fn show_tile(ui: &AppWindow, data: &[model::B], tile: Option<usize>) {
+    ui.set_grid_anchor(tile.map_or(-1, |t| t as i32));
     // La prima tessera sta nella prima riga: il suo indice non cambia.
     let Some(tile) = tile.filter(|&t| t > 0) else { return };
     let mut seen = 0;
     for (row, b) in data.iter().enumerate().filter(|(_, b)| b.kind == BlockKind::LibGrid) {
         seen += b.cards.len();
         if seen > tile {
-            ui.invoke_show_page_row(row as i32);
+            ui.invoke_show_page_row(row as i32, 0.0);
             return;
         }
     }
@@ -470,22 +493,33 @@ impl App {
     }
 
     fn save_y(&mut self) {
-        let y = -self.ui.get_page_y();
-        match self.stack.last_mut() {
-            Some(_) => {
-                // La posizione della pagina in cima si salva quando se ne apre un'altra sopra.
+        if self.stack.is_empty() {
+            self.tab_y[self.tab] = self.spot();
+            if self.tab == 2 {
+                self.library_position = top_tile(&self.ui, &self.page.data).map(|tile| (tile, self.ui.get_page_width()));
             }
-            None => self.tab_y[self.tab] = y,
+        }
+        self.ui.set_grid_anchor(-1);
+    }
+
+    fn restore_position(&mut self, spot: Spot) {
+        let grid = self.library_position.filter(|_| self.stack.is_empty() && self.tab == 2);
+        let changed = grid.is_some_and(|(_, width)| width != self.ui.get_page_width());
+        self.render_at(if changed { Spot::default() } else { spot });
+        if let Some((tile, _)) = grid {
+            if changed {
+                show_tile(&self.ui, &self.page.data, Some(tile));
+            } else {
+                self.ui.set_grid_anchor(tile as i32);
+            }
         }
     }
 
     /// Apre una pagina sopra quella attuale.
     pub fn open(&mut self, p: Page) {
-        let y = -self.ui.get_page_y();
-        if self.stack.is_empty() {
-            self.tab_y[self.tab] = y;
-        }
-        self.stack.push((p, y));
+        let spot = self.spot();
+        self.save_y();
+        self.stack.push((p, spot));
         // Come closeKeyboard() di Android: aprendo una pagina il campo di Cerca non è più attivo.
         self.search.focused = false;
         self.close_overlays();
@@ -504,8 +538,8 @@ impl App {
     }
 
     pub fn back(&mut self) {
-        if let Some((_, y)) = self.stack.pop() {
-            self.render_scrolled(y);
+        if let Some((_, spot)) = self.stack.pop() {
+            self.restore_position(spot);
         }
     }
 
@@ -520,8 +554,7 @@ impl App {
         self.search.focused = false;
         self.tab = t;
         self.ui.set_tab(t as i32);
-        let y = self.tab_y[t];
-        self.render_scrolled(y);
+        self.restore_position(self.tab_y[t]);
         if t == 0 {
             self.home_loads();
         }
@@ -539,8 +572,25 @@ impl App {
     /// riga "caricamento" a decine di righe, senza questo i brani di un album comparivano solo
     /// scorrendo.
     pub(crate) fn relayout_page(&mut self) {
-        let y = -self.ui.get_page_y();
-        self.render_scrolled(y);
+        let spot = self.spot();
+        self.render_at(spot);
+    }
+
+    /// Il punto a cui è scorsa la pagina mostrata.
+    fn spot(&self) -> Spot {
+        Spot { y: -self.ui.get_page_y(), row: self.ui.get_page_top_row(), offset: self.ui.get_page_top_y() }
+    }
+
+    /// Rifà la pagina da capo e la riporta a quel punto.
+    fn render_at(&mut self, spot: Spot) {
+        match spot.target() {
+            None => self.render_scrolled(spot.y),
+            Some(row) => {
+                self.render_scrolled(0.0);
+                let last = self.page.data.len() as i32 - 1;
+                self.ui.invoke_show_page_row(row.min(last), spot.offset);
+            }
+        }
     }
 
     fn render_scrolled(&mut self, y: f32) {
@@ -549,17 +599,22 @@ impl App {
         self.dock.clear();
         self.render();
         self.ui.set_page_y(-y);
+        if y > 0.0 {
+            // Appena create le righe non hanno ancora la loro altezza: la ListView crede la pagina
+            // corta e la riporta in cima. Fatto quel giro, si rimette il punto lasciato.
+            let weak = self.ui.as_weak();
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade().filter(|ui| ui.get_page_y() > -y) {
+                    ui.set_page_y(-y);
+                }
+            });
+        }
     }
 
     /// Rifà la pagina mostrata (solo le righe cambiate arrivano a Slint).
     pub fn render(&mut self) {
         let mut built = self.build();
         built.bottom_inset(self.now.queue.current.is_some());
-        // Spazio anche per la barra di selezione in basso (due righe di azioni se è stretta).
-        if !built.dock.is_empty() {
-            let value = if self.ui.get_page_width() >= 640.0 { 132.0 } else { 198.0 };
-            built.push(model::B { kind: BlockKind::Space, value, ..Default::default() }, pages::Act::None);
-        }
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
         self.ui.set_back_title(built.back_title.as_str().into());
@@ -737,7 +792,7 @@ impl App {
         }
         self.page.cover_arrived(&url, &ui);
         self.fixed.cover_arrived(&url, &ui);
-        if self.backdrop.wants(&url) {
+        if entry.image.size().width > 0 && self.backdrop.wants(&url) {
             self.apply_backdrop();
         }
         self.dialog_list.cover_arrived(&url, &ui);
@@ -751,7 +806,7 @@ impl App {
 
 pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::PlatformError> {
     // Una sola Hybris con gli stessi dati: un secondo avvio porta avanti la finestra già aperta.
-    if !crate::win::single_instance(&diag::data_dir()) {
+    if !diag::shots() && !crate::win::single_instance(&diag::data_dir()) {
         diag::log("Hybris è già aperta: porto avanti la sua finestra e chiudo questa copia");
         return Ok(());
     }
@@ -769,14 +824,30 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
     }
     diag::log(format!("UI: renderer {renderer}"));
-    {
+    if !diag::shots() {
         let (repo, http) = (repo.clone(), http.clone());
         std::thread::spawn(move || {
             repo.refresh(&http, CONFIG_URL);
         });
     }
+    let app = create_app(http.clone(), repo)?;
+    let ui = app.ui.clone_strong();
+    {
+        let weak = ui.as_weak();
+        let loader = Loader::new(http, move |done| {
+            let _ = weak.upgrade_in_event_loop(move |_| with_app(move |app| app.cover_arrived(done)));
+        });
+        model::set_loader(loader);
+    }
+    APP.with(|cell| *cell.borrow_mut() = Some(app));
+    run_window(ui)
+}
+
+fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, slint::PlatformError> {
     let settings = Settings::load_from(&Settings::path());
-    crate::store::set_limit_mb(settings.cache_limit_mb);
+    if !diag::shots() {
+        crate::store::set_limit_mb(settings.cache_limit_mb);
+    }
     let ex = Arc::new(Extractor::new(InnerTube::new(http.clone(), repo.clone())));
     let player = Player::new(ex.clone(), settings.quality());
     player.send(Cmd::Volume(settings.volume));
@@ -805,14 +876,15 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let dir = diag::data_dir();
     let mut app = App {
         ui: ui.clone_strong(),
-        net: Arc::new(Net { http: http.clone(), ex }),
+        net: Arc::new(Net { http, ex }),
         repo,
         player,
         lib: Library::open(&dir),
         rel: ReleaseStore::open(&dir),
         settings,
         tab: 0,
-        tab_y: [0.0; 4],
+        tab_y: [Spot::default(); 4],
+        library_position: None,
         stack: Vec::new(),
         search: SearchView {
             query: String::new(),
@@ -848,7 +920,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         trend_loading: false,
         releases_checking: false,
         now: nowplaying::NowState::new(),
-        connect: connect::ConnectView::new(),
+        connect: if diag::shots() { Default::default() } else { connect::ConnectView::new() },
         cast: Default::default(),
         cloud: cloud_view,
         home_filter: 0,
@@ -868,29 +940,29 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     if let Some(e) = app.lib.save_error.clone() {
         app.toast(e);
     }
-    {
-        let weak = ui.as_weak();
-        let loader = Loader::new(http, move |done| {
-            let _ = weak.upgrade_in_event_loop(move |_| with_app(move |app| app.cover_arrived(done)));
-        });
-        model::set_loader(loader);
-    }
-    APP.with(|cell| *cell.borrow_mut() = Some(app));
+    Ok(app)
+}
+
+fn run_window(ui: AppWindow) -> Result<(), slint::PlatformError> {
     wire(&ui);
     with_app(|app| {
         app.render();
         app.home_loads();
-        app.start_update_checks();
+        if !diag::shots() { app.start_update_checks(); }
     });
     // Barra del titolo del tema e «Segui il sistema»: serve la finestra di Windows, che nasce col
     // ciclo degli eventi.
     hook_window(50);
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
-    crate::win::media_keys(|k| {
-        let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.media_key(k)));
-    });
+    if !diag::shots() {
+        crate::win::media_keys(|k| {
+            let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.media_key(k)));
+        });
+    }
     let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), || with_app(|app| app.tick()));
+    if !diag::shots() || std::env::var_os("HYBRIS_SHOTS_PLAY").is_some() {
+        timer.start(slint::TimerMode::Repeated, Duration::from_millis(200), || with_app(|app| app.tick()));
+    }
     // Playlist importate da YouTube: si allineano a quella online poco dopo l'avvio e poi ogni
     // mezz'ora con l'app aperta (ytsync.rs).
     std::thread::spawn(|| {
@@ -945,7 +1017,9 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         }
     }
     // Collegamento sul desktop al primo avvio (una volta sola, fuori dal thread dell'interfaccia).
-    std::thread::spawn(|| crate::startup::ensure_desktop_shortcut(&crate::diag::data_dir()));
+    if !diag::shots() {
+        std::thread::spawn(|| crate::startup::ensure_desktop_shortcut(&crate::diag::data_dir()));
+    }
     let res = ui.run();
     with_app(|app| app.shutdown());
     res
@@ -956,7 +1030,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("album", 8), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-tag", 2), ("lista-caricamento", 2), ("lista-errore", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("artista-poco", 2), ("album", 8), ("artista-torna", 3), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -977,18 +1051,10 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     // Con HYBRIS_SHOTS_PANEL un brano finto, senza audio: il pannello In riproduzione resta aperto
     // e si vede la pagina più stretta.
     if std::env::var_os("HYBRIS_SHOTS_PANEL").is_some() {
-        // Ripetuto: il primo giro di "In riproduzione" (senza brano) lo richiuderebbe.
-        let weak = ui.as_weak();
-        let fake = Box::leak(Box::new(slint::Timer::default()));
-        fake.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
-            let Some(ui) = weak.upgrade() else { return };
-            let np = ui.global::<NowPlaying>();
-            if !np.get_has_current() {
-                np.set_has_current(true);
-                np.set_title("Canzone di prova".into());
-                np.set_artist("Artista di prova".into());
-            }
-        });
+        let np = ui.global::<NowPlaying>();
+        np.set_has_current(true);
+        np.set_title("Canzone di prova".into());
+        np.set_artist("Artista di prova".into());
     }
     // Con HYBRIS_SHOTS_PLAY si carica l'ultimo brano ascoltato (e si mette subito in pausa), per
     // vedere mini player e colore Adattivo.
@@ -1012,7 +1078,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
         });
     }
     let weak = ui.as_weak();
-    fn go(weak: slint::Weak<AppWindow>, dir: PathBuf, steps: std::rc::Rc<Vec<(&'static str, u64)>>, i: usize) {
+    fn go(weak: slint::Weak<AppWindow>, dir: PathBuf, steps: std::rc::Rc<Vec<(&'static str, u64)>>, i: usize, restore_y: Option<f32>) {
         let Some((name, wait)) = steps.get(i).copied() else { return };
         slint::Timer::single_shot(Duration::from_secs(wait), move || {
             let Some(ui) = weak.upgrade() else { return };
@@ -1048,6 +1114,13 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     });
                 }
             }
+            if let Some(y) = restore_y {
+                with_app(move |app| {
+                    app.ui.set_page_blocks(app.page.rc());
+                    app.ui.set_page_y(y);
+                });
+            }
+            let mut restore_y = None;
             // Prepara la schermata successiva.
             match steps.get(i + 1).map(|s| s.0) {
                 Some("cerca") => with_app(|app| app.set_tab(1)),
@@ -1109,7 +1182,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 // Pulsanti di una playlist: normali, poi Pausa e Casuale accesi mentre suona, poi in pausa.
                 Some("lista") => with_app(|app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
-                        // HYBRIS_SHOTS_COVER=<immagine>: prima la si mette come copertina della playlist.
+                        // Copertina di prova solo in memoria (playlistcover::set).
                         if let Some(img) = std::env::var_os("HYBRIS_SHOTS_COVER") {
                             if let Err(e) = crate::playlistcover::set(&p.uid, std::path::Path::new(&img)) {
                                 diag::log(format!("shots: copertina: {e}"));
@@ -1119,10 +1192,19 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     }
                 }),
                 Some("ordina") => with_app(|app| app.on_menu("page", "sort", 0, 0, 300.0, 250.0)),
-                Some("ordina-inverso") => with_app(|app| app.menu_picked(0)),
+                Some("ordina-inverso") => with_app(|app| {
+                    if let Some(uid) = app.top_local().map(|v| v.uid.clone()) {
+                        let key = app.lib.sort_state(&uid).key;
+                        app.on_menu("page", "sort", 0, 0, 300.0, 250.0);
+                        if let Some(i) = app.menu.iter().position(|m| matches!(&m.action, actions::MenuAction::Sort(_, k) if *k == key)) {
+                            app.menu_picked(i);
+                        }
+                    }
+                }),
                 // La striscia dei pulsanti con il casuale spento e acceso (dati finti, nessun comando).
                 Some(step @ ("casuale-spento" | "casuale-attivo")) => {
                     with_app(|app| app.close_menu());
+                    restore_y = Some(ui.get_page_y());
                     ui.set_page_y(0.0);
                     let icons = ui.global::<Icons>();
                     let on = step == "casuale-attivo";
@@ -1148,6 +1230,21 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("lista-modifica") => with_app(|app| {
                     app.back_action(0);
                     app.back_action(2);
+                }),
+                Some("lista-tag") => with_app(|app| {
+                    app.close_menu();
+                    if let Some(v) = app.top_local() {
+                        v.edit = false;
+                        v.searching = false;
+                        v.tags_open = true;
+                        app.render_scrolled_top();
+                    }
+                }),
+                Some(step @ ("lista-caricamento" | "lista-errore")) => with_app(move |app| {
+                    // Stati ripetibili senza simulare un guasto della rete del PC.
+                    let load = if step == "lista-caricamento" { Load::Loading } else { Load::Failed(friendly("dns")) };
+                    app.stack.push((Page::Album { id: String::new(), title: tr("Album").into(), load }, Spot::default()));
+                    app.render_scrolled(0.0);
                 }),
                 // Playlist di prova con questi nomi (se nei dati ci sono): vuota, un brano, titolo
                 // lunghissimo, mille brani.
@@ -1181,6 +1278,9 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 // Il primo risultato dell'artista, poi il primo album della sua pagina, poi il primo programma.
                 Some("artista") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Artist { .. }))),
                 Some("artista-giu") => ui.set_page_y(-520.0),
+                // Poco sotto la testata, poi un album e indietro: la foto deve tornare al suo posto.
+                Some("artista-poco") => ui.set_page_y(-200.0),
+                Some("artista-torna") => with_app(|app| app.back()),
                 Some("album") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Album { .. }))),
                 Some("podcast") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Podcast(_)))),
                 Some("statistiche") => with_app(|app| {
@@ -1198,13 +1298,26 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     }
                     app.back_action(1);
                 }),
-                Some("lista-attiva") => with_app(|app| {
+                Some(step @ ("lista-attiva" | "lista-pausa")) => with_app(move |app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
                         let list = app.lib.playlist_tracks(&p.uid);
-                        app.list_shuffle(&list, &p.name);
+                        if list.is_empty() { return; }
+                        app.set_tab(2);
+                        app.now.list_playing = step == "lista-attiva";
+                        app.now.current_id = list[0].id.clone();
+                        app.now.queue = crate::audio::QueueView {
+                            source: p.name,
+                            current: Some(0),
+                            shuffle: crate::audio::ShuffleMode::On,
+                            items: list.into_iter().map(|track| crate::queue::QueueItem { track, user_queued: false, order: None }).collect(),
+                            ..Default::default()
+                        };
+                        app.update_track_flags();
+                        app.np().set_has_current(true);
+                        app.np().set_playing(app.now.list_playing);
+                        app.open_target(pages::Target::Local(p.uid));
                     }
                 }),
-                Some("lista-pausa") => with_app(|app| app.player.send(Cmd::Toggle)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
                 Some("aspetto-giu") => ui.set_page_y(-600.0),
@@ -1316,10 +1429,10 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("suono-giu") => ui.set_page_y(-500.0),
                 _ => {}
             }
-            go(weak, dir, steps, i + 1);
+            go(weak, dir, steps, i + 1, restore_y);
         });
     }
-    go(weak, dir, std::rc::Rc::new(steps), 0);
+    go(weak, dir, std::rc::Rc::new(steps), 0, None);
 }
 
 fn hook_window(tries: u32) {
@@ -1389,6 +1502,154 @@ fn wire(ui: &AppWindow) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Processo separato per non cambiare APPDATA o la modalità audio degli altri test.
+    #[test]
+    fn detail_actions_and_shots_are_isolated() {
+        use slint::platform::{self, Platform, WindowAdapter};
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use crate::queue::Track;
+        if std::env::var_os("HYBRIS_DETAIL_TEST").is_none() {
+            let dir = std::env::temp_dir().join(format!("hybris-detail-{}", fastrand::u64(..)));
+            std::fs::create_dir(&dir).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "gui::tests::detail_actions_and_shots_are_isolated", "--nocapture"])
+                .env("HYBRIS_DETAIL_TEST", "1").env("HYBRIS_SHOTS", &dir).env_remove("HYBRIS_SHOTS_PLAY")
+                .env("APPDATA", &dir).env("LOCALAPPDATA", &dir).status().unwrap();
+            assert!(status.success());
+            let data = dir.join("Hybris");
+            let files: Vec<_> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name()).collect();
+            assert_eq!(files, ["diagnostics.log"]);
+            std::fs::remove_file(data.join("diagnostics.log")).unwrap();
+            std::fs::remove_dir(data).unwrap();
+            std::fs::remove_dir(dir).unwrap();
+            return;
+        }
+
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<std::rc::Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        assert!(diag::shots() && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none());
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let repo = ConfigRepository::new(diag::data_dir().join("config.json"), crate::config::CONFIG_PUBLIC_KEY);
+        let mut app = create_app(crate::innertube::http_agent(), Arc::new(repo)).unwrap();
+        let ui = app.ui.clone_strong();
+        ui.show().unwrap();
+        let settle = || {
+            for _ in 0..3 {
+                ui.window().take_snapshot().unwrap();
+                platform::update_timers_and_animations();
+            }
+        };
+        ui.window().set_size(slint::LogicalSize::new(360.0, 660.0));
+        let tracks: Vec<_> = (0..20).map(|i| Track { id: format!("id{i}"), title: format!("Brano {i}"), ..Default::default() }).collect();
+        let uid = app.lib.create_playlist("Test", "local", None, &tracks);
+        let mut filter = TagFilter::default();
+        filter.toggle_include("Rock");
+        app.lib.add_tags(&tracks[1..3], &["Rock".into()]);
+        let view = LocalView {
+            uid: uid.clone(), searching: true, query: "Brano 1".into(), filter, tags_open: true, selection: None,
+            edit: false, undo: None, meta: None, suggest: Some(vec![]), round: 0,
+        };
+        assert_eq!(app.local_visible(&view).0.len(), 1);
+        app.stack.push((Page::Local(view), Spot::default()));
+        app.back_action(2);
+        app.back_action(0);
+        let v = app.top_local().unwrap();
+        assert!(v.edit && !v.searching && v.query.is_empty() && !v.tags_open && !v.filter.is_active());
+        let first = app.page.data.iter().position(|b| b.kind == BlockKind::Track).unwrap();
+        app.on_act("page", "move", first + 1, 1);
+        assert_eq!(&app.lib.playlist(&uid).unwrap().track_ids[..3], ["id0", "id2", "id1"]);
+        app.back_action(2);
+        app.back_action(0);
+        settle();
+        // La riga di ordinamento (44 px) esce prima del fondo dietro Cerca.
+        let mut last = ui.get_head_y();
+        for _ in 0..36 {
+            ui.set_page_y(ui.get_page_y() - 8.0);
+            settle();
+            let y = ui.get_head_y();
+            assert!((y - last).abs() < 12.0, "salto del fondo: {last} → {y}");
+            last = y;
+        }
+        assert!(last < -245.0, "fondo fermo a {last}");
+        app.back_action(1);
+        app.on_act("dock", "button", 0, 0);
+        app.field_edited("Brano 19".into());
+        app.on_act("dock", "button", 0, 7);
+        assert!(app.lib.is_favorite("id19") && !app.lib.is_favorite("id0"));
+        app.on_act("dock", "button", 0, 0);
+        assert!(app.top_local().unwrap().selection.as_ref().unwrap().is_empty());
+        app.field_edited(String::new());
+        app.back_action(0);
+        app.on_menu("page", "sort", 0, 0, 0.0, 0.0);
+        app.menu_picked(0);
+        app.close_menu();
+        // A cavallo di 640 px l'ultima riga resta raggiungibile sopra la barra.
+        let hit = std::rc::Rc::new(std::cell::Cell::new(-1));
+        let target = hit.clone();
+        ui.global::<Bridge>().on_act(move |list, _, block, _| if list == "page" { target.set(block) });
+        let last = app.page.data.iter().rposition(|b| b.kind == BlockKind::Track).unwrap();
+        for width in [640.0, 639.0, 360.0, 700.0] {
+            ui.window().set_size(slint::LogicalSize::new(width, 660.0));
+            settle();
+            ui.set_page_y(-100000.0);
+            settle();
+            hit.set(-1);
+            let position = slint::LogicalPosition::new(120.0, if width >= 640.0 { 411.0 } else { 345.0 });
+            let button = platform::PointerEventButton::Left;
+            ui.window().dispatch_event(platform::WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(platform::WindowEvent::PointerReleased { position, button });
+            assert_eq!(hit.get(), last as i32, "ultima riga a {width} px");
+        }
+        let show = crate::ytmusic::PodcastItem { id: "show".into(), title: "Titolo noto".into(), ..Default::default() };
+        let page = PlaylistPage { title: "Playlist".into(), tracks: tracks[..2].to_vec(), ..Default::default() };
+        app.lib.mark_podcasts(&["id0".into(), "id1".into()]);
+        app.stack.push((Page::Podcast { show, load: Load::Ready(page) }, Spot::default()));
+        app.render_scrolled(0.0);
+        assert_eq!(app.page.data[1].cards.len(), 3);
+        app.on_act("page", "button", 1, 0);
+        assert_eq!(app.lib.podcast_shows()[0].title, "Titolo noto");
+        app.on_act("page", "button", 1, 1);
+        app.on_act("page", "button", 1, 2);
+        assert_eq!(app.player.starts(), 0);
+        app.now.queue.source = "Podcast: Titolo noto".into();
+        app.now.queue.current = Some(0);
+        app.now.list_playing = true;
+        app.render();
+        assert_eq!(app.page.data[1].cards[1].icon, model::Ic::Pause);
+        for on in [true, false] {
+            app.on_menu("page", "track", 3, 0, 0.0, 0.0);
+            let fav = app.menu.iter().position(|m| matches!(m.action, actions::MenuAction::Favorite(_))).unwrap();
+            app.menu_picked(fav);
+            assert_eq!(app.lib.is_favorite("id0"), on);
+            assert!(!app.lib.is_saved_episode("id0"));
+        }
+        // Apri e torna davvero dalla cronologia dopo il cambio di colonne.
+        for n in 0..96 {
+            app.lib.create_playlist(&format!("Lista {n}"), "local", None, &[]);
+        }
+        app.settings.library_grid = true;
+        app.set_tab(2);
+        settle();
+        ui.set_page_y(-1900.0);
+        settle();
+        let tile = top_tile(&ui, &app.page.data).unwrap();
+        app.open_target(pages::Target::History);
+        ui.window().set_size(slint::LogicalSize::new(360.0, 660.0));
+        settle();
+        app.back();
+        settle();
+        assert_eq!(top_tile(&ui, &app.page.data), Some(tile));
+        app.rel.put("artist", vec![], 123);
+        app.save_settings();
+        crate::playlistcover::set(&uid, std::path::Path::new("cover.jpg")).unwrap();
+        assert!(crate::playlistcover::get(&uid).is_some());
+        crate::searchhist::save(&crate::searchhist::path(), &[]).unwrap();
+    }
 
     #[test]
     fn icons_match_android_paths_and_paint() {
@@ -1588,13 +1849,14 @@ mod tests {
             shape(1280.0, false);
             ui.set_page_y(-scroll);
             settle(&ui);
+            let original = top_tile(&ui, &page.borrow().list.data).unwrap();
             // Pannello aperto e chiuso, finestra stretta, di nuovo larga.
             for (width, panel) in [(1280.0, true), (1280.0, false), (360.0, false), (1280.0, false), (1000.0, true), (1000.0, false), (700.0, false), (1520.0, false)] {
                 // La tessera in alto: la prima della riga che passa a 48 px dal bordo.
                 let top = (0..30).find_map(|i| tiles(&[(40.0, 48.0 + 4.0 * i as f32)]).first().copied()).expect("nessuna tessera in alto");
                 shape(width, panel);
                 let seen = visible();
-                assert!(seen.contains(&top), "scorrimento {scroll}, {width} px pannello {panel}: tessera {top} persa, in vista {seen:?}");
+                assert!(seen.contains(&original), "scorrimento {scroll}, {width} px pannello {panel}: tessera {original} persa (ultima riga da {top}), in vista {seen:?}");
                 columns.insert(pages::grid_columns(ui.get_page_width()));
                 checked += 1;
             }

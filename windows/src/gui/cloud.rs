@@ -55,7 +55,8 @@ impl Default for RestoreView {
 
 impl CloudView {
     pub fn new() -> CloudView {
-        let st = CloudState::load(&diag::data_dir());
+        // Le schermate non inizializzano l'identità di backup e non accedono alla cartella.
+        let st = if diag::shots() { CloudState::default() } else { CloudState::load(&diag::data_dir()) };
         // All'avvio si controlla se c'è qualcosa da salvare (es. un salvataggio fallito prima di chiudere).
         let dirty_at = st.linked().then(Instant::now);
         CloudView { st, busy: None, seen_gen: 0, dirty_at, next_daily: Instant::now() + AUTO_DELAY, restore: RestoreView::default() }

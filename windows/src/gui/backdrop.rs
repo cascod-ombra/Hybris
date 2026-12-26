@@ -14,8 +14,8 @@ use crate::covers;
 
 /// Lato della copia piccola su cui si sfoca.
 const SMALL_SIDE: u32 = 64;
-/// Sfocatura sulla copia piccola: circa il 3 % del lato, come i 16 dp di Android su uno schermo.
-const SIGMA: f32 = 2.0;
+/// Circa il 6 % del lato, per una transizione morbida anche su finestre larghe.
+const SIGMA: f32 = 4.0;
 /// Lato dell'immagine consegnata: ingrandita qui con filtro, perché il renderer Leggero ingrandisce
 /// a pixel pieni e da 64 px si vedrebbero i quadretti.
 const OUT_SIDE: u32 = 384;
@@ -33,7 +33,7 @@ pub fn blurred(width: u32, height: u32, rgba: &[u8]) -> Option<RgbaImage> {
     } else {
         imageops::resize(&img, SMALL_SIDE, SMALL_SIDE, FilterType::Triangle)
     };
-    Some(imageops::resize(&imageops::blur(&small, SIGMA), OUT_SIDE, OUT_SIDE, FilterType::Triangle))
+    Some(imageops::resize(&imageops::blur(&small, SIGMA), OUT_SIDE, OUT_SIDE, FilterType::CatmullRom))
 }
 
 /// Il fondo che vuole la pagina mostrata e le copie sfocate già pronte.
@@ -143,7 +143,11 @@ mod tests {
         // Metà rossa e metà blu: i bordi restano dei loro colori, il centro si mescola.
         let (w, h) = (192u32, 192u32);
         let px: Vec<u8> = (0..w * h).flat_map(|i| if i % w < w / 2 { [255, 0, 0, 255] } else { [0, 0, 255, 255] }).collect();
+        let start = std::time::Instant::now();
         let out = blurred(w, h, &px).unwrap();
+        eprintln!("Sfocatura {w}x{h} → {OUT_SIDE}x{OUT_SIDE}: {:?}", start.elapsed());
+        let row: Vec<_> = out.rows().nth(190).unwrap().map(|p| p[2]).collect();
+        assert!(row.windows(2).all(|p| p[0].abs_diff(p[1]) <= 6));
         assert_eq!(out.dimensions(), (OUT_SIDE, OUT_SIDE));
         let left = out.get_pixel(10, 190);
         let right = out.get_pixel(OUT_SIDE - 10, 190);
