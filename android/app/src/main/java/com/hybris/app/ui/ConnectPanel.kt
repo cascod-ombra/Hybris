@@ -1,11 +1,17 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.CardGroup
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.NowPlayingRow
+import com.hybris.app.ui.components.activeDot
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
 import com.hybris.app.ui.components.TextButton
 import android.os.SystemClock
 import android.text.format.DateUtils
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,16 +26,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,7 +48,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -71,10 +66,13 @@ import com.hybris.app.data.connect.RemoteState
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.Danger
+import com.hybris.app.ui.theme.OnAccent
+import com.hybris.app.ui.theme.CardSurface
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hybris.app.i18n.tr
-import com.hybris.app.i18n.I18n
 
 /** Dove abbinare un telefono: lo si spiega una volta sola, uguale ovunque. */
 private val PAIR_HINT: String get() = tr("Sul PC: Impostazioni › Connect › Abbina un telefono. Il PIN vale 60 secondi.")
@@ -85,7 +83,7 @@ private val PAIR_HINT: String get() = tr("Sul PC: Impostazioni › Connect › A
  * la musica del telefono (null dove non ha senso, per esempio nelle impostazioni).
  */
 @Composable
-internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean = true) {
+internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null) {
     val app = LocalContext.current.applicationContext as MusicApp
     val connect = app.connect
     DisposableEffect(Unit) {
@@ -99,19 +97,16 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
     val note by connect.syncNote.collectAsStateWithLifecycle()
     var pairTarget by remember { mutableStateOf<Pair<String, Int>?>(null) }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        if (showTitle) Text("Connect", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Text(tr("Comanda Hybris sul PC e tieni allineate playlist e preferiti, solo sulla rete di casa."), color = TextSecondary, fontSize = 13.sp)
-        Spacer(Modifier.height(12.dp))
-        LinkRow(link, onDisconnect = { connect.disconnect() }, onRetry = { pc -> connect.connect(pc) }, paired = paired)
-        note?.let {
-            Spacer(Modifier.height(4.dp))
-            Text(it, color = TextSecondary, fontSize = 12.sp)
-        }
+    Column(Modifier.fillMaxWidth()) {
+        LinkStatus(link, onDisconnect = { connect.disconnect() }, onRetry = { pc -> connect.connect(pc) }, paired = paired)
+        Text(
+            listOfNotNull(tr("Comanda Hybris sul PC e tieni allineate playlist e preferiti, solo sulla rete di casa."), note).joinToString("\n\n"),
+            color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)
+        )
         if (link is ConnectLink.Online && onHandoff != null) {
             Spacer(Modifier.height(8.dp))
             var failed by remember { mutableStateOf(false) }
-            Button(onClick = { failed = !onHandoff() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
+            Button(onClick = { failed = !onHandoff() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) {
                 Text(tr("Continua sul PC quello che sto ascoltando"))
             }
             if (failed) Text(tr("Niente da passare al PC (i file del telefono non si passano)."), color = TextSecondary, fontSize = 12.sp)
@@ -124,22 +119,18 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
 
         val pairedIds = paired.map { it.pc }.toSet()
         val others = found.values.filter { it.pc !in pairedIds }.sortedByDescending { it.pairingName != null }
-        Spacer(Modifier.height(16.dp))
-        ConnectTitle(tr("PC in rete"))
-        if (others.isEmpty()) {
-            Text(
+        Spacer(Modifier.height(22.dp))
+        CardGroup(tr("PC in rete")) {
+            if (others.isEmpty()) Text(
                 if (found.isEmpty()) tr("Nessun PC trovato. Apri Hybris sul PC nella stessa Wi-Fi, oppure scrivi l'indirizzo qui sotto.") else tr("Nessun PC nuovo da abbinare."),
-                color = TextSecondary, fontSize = 13.sp
+                color = TextSecondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
             )
+            others.forEach { f -> FoundRow(f) { pairTarget = f.host to f.port } }
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                ManualAddress(paired, onPair = { h, p -> pairTarget = h to p }, onConnect = { pc, h, p -> connect.connect(pc, h, p) })
+            }
         }
-        others.forEach { f -> FoundRow(f) { pairTarget = f.host to f.port } }
-
-        Spacer(Modifier.height(12.dp))
-        ManualAddress(paired, onPair = { h, p -> pairTarget = h to p }, onConnect = { pc, h, p -> connect.connect(pc, h, p) })
-
-        if (paired.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            ConnectTitle(tr("PC abbinati"))
+        if (paired.isNotEmpty()) CardGroup(tr("PC abbinati")) {
             paired.forEach { p ->
                 PairedRow(
                     p,
@@ -150,7 +141,6 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
                 )
             }
         }
-        Spacer(Modifier.height(24.dp))
     }
 
     pairTarget?.let { (host, port) ->
@@ -159,18 +149,12 @@ internal fun ConnectPanel(onHandoff: (() -> Boolean)? = null, showTitle: Boolean
 }
 
 @Composable
-private fun ConnectTitle(text: String) {
-    Text(text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-    Spacer(Modifier.height(6.dp))
-}
-
-@Composable
-private fun LinkRow(link: ConnectLink, onDisconnect: () -> Unit, onRetry: (String) -> Unit, paired: List<PairedPc>) {
+private fun LinkStatus(link: ConnectLink, onDisconnect: () -> Unit, onRetry: (String) -> Unit, paired: List<PairedPc>) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(ElevatedSurface).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Outlined.Computer, contentDescription = null, tint = if (link is ConnectLink.Online) Accent else TextSecondary)
+        Icon(HybrisIcons.Computer, contentDescription = null, tint = if (link is ConnectLink.Online) Accent else TextSecondary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             val (title, sub) = when (link) {
@@ -179,7 +163,7 @@ private fun LinkRow(link: ConnectLink, onDisconnect: () -> Unit, onRetry: (Strin
                 is ConnectLink.Failed -> tr("Non collegato a {0}", link.name) to link.reason
                 ConnectLink.Idle -> tr("Non collegato") to if (paired.isEmpty()) tr("Nessun PC abbinato") else tr("Si collega da solo quando vede il PC")
             }
-            Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(title, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(sub, color = TextSecondary, fontSize = 12.sp)
         }
         when (link) {
@@ -210,15 +194,15 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
     var vol by remember { mutableStateOf<Float?>(null) }
     var lastVolSent by remember { mutableLongStateOf(0L) }
 
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ElevatedSurface).padding(14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
                 model = st.thumb.ifEmpty { null }, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF333333))
+                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(ElevatedSurface)
             )
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(if (st.id.isEmpty()) tr("Niente in riproduzione sul PC") else st.title, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (st.id.isEmpty()) tr("Niente in riproduzione sul PC") else st.title, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (st.artists.isNotEmpty()) Text(st.artists, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
                 if (st.loading) Text(tr("Caricamento sul PC…"), color = TextSecondary, fontSize = 12.sp)
             }
@@ -233,7 +217,7 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                     dragging = null
                 },
                 valueRange = 0f..st.dur.toFloat(),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White)
+                colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = TextPrimary)
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(time(pos), color = TextSecondary, fontSize = 12.sp)
@@ -241,29 +225,29 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { connect.shuffle(!st.shuffle) }) {
-                Icon(com.hybris.app.ui.components.ShuffleGlyph, if (st.shuffle) tr("Casuale attivo sul PC") else tr("Casuale disattivato sul PC"), tint = if (st.shuffle) Accent else Color.White)
+            IconButton(onClick = { connect.shuffle(!st.shuffle) }, modifier = Modifier.activeDot(st.shuffle)) {
+                Icon(HybrisIcons.Shuffle, if (st.shuffle) tr("Casuale attivo sul PC") else tr("Casuale disattivato sul PC"), tint = if (st.shuffle) Accent else TextPrimary)
             }
-            IconButton(onClick = connect::previous) { Icon(Icons.Filled.SkipPrevious, tr("Precedente sul PC"), tint = Color.White, modifier = Modifier.size(34.dp)) }
+            IconButton(onClick = connect::previous) { Icon(HybrisIcons.Previous, tr("Precedente sul PC"), tint = TextPrimary, modifier = Modifier.size(34.dp)) }
             Box(
-                Modifier.size(56.dp).clip(RoundedCornerShape(50)).background(Color.White).clickable(onClick = connect::toggle),
+                Modifier.size(56.dp).clip(RoundedCornerShape(50)).background(Accent).clickable(onClick = connect::toggle),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(if (st.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (st.playing) tr("Pausa sul PC") else tr("Riproduci sul PC"), tint = Color.Black, modifier = Modifier.size(32.dp))
+                Icon(if (st.playing) HybrisIcons.Pause else HybrisIcons.Play, if (st.playing) tr("Pausa sul PC") else tr("Riproduci sul PC"), tint = OnAccent, modifier = Modifier.size(32.dp))
             }
-            IconButton(onClick = connect::next) { Icon(Icons.Filled.SkipNext, tr("Successivo sul PC"), tint = Color.White, modifier = Modifier.size(34.dp)) }
+            IconButton(onClick = connect::next) { Icon(HybrisIcons.Next, tr("Successivo sul PC"), tint = TextPrimary, modifier = Modifier.size(34.dp)) }
             IconButton(onClick = {
                 connect.repeat(when (st.repeat) { "off" -> "all"; "all" -> "one"; else -> "off" })
-            }) {
+            }, modifier = Modifier.activeDot(st.repeat != "off")) {
                 Icon(
-                    if (st.repeat == "one") Icons.Filled.RepeatOne else Icons.Filled.Repeat,
+                    if (st.repeat == "one") HybrisIcons.RepeatOne else HybrisIcons.Repeat,
                     when (st.repeat) { "one" -> tr("Ripeti il brano sul PC"); "all" -> tr("Ripeti la coda sul PC"); else -> tr("Ripeti disattivato sul PC") },
-                    tint = if (st.repeat == "off") Color.White else Accent
+                    tint = if (st.repeat == "off") TextPrimary else Accent
                 )
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = tr("Volume del PC"), tint = TextSecondary)
+            Icon(HybrisIcons.Volume, contentDescription = tr("Volume del PC"), tint = TextSecondary)
             Slider(
                 value = vol ?: st.vol,
                 onValueChange = {
@@ -279,12 +263,12 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                     vol = null
                 },
                 modifier = Modifier.weight(1f),
-                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White)
+                colors = SliderDefaults.colors(thumbColor = TextPrimary, activeTrackColor = TextPrimary)
             )
         }
         if (st.queue.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = Color.White.copy(alpha = 0.08f))
-            Text(tr("Coda sul PC ({0})", st.qlen), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = TextPrimary.copy(alpha = 0.08f))
+            Text(tr("Coda sul PC ({0})", st.qlen), color = TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             Spacer(Modifier.height(4.dp))
             st.queue.forEachIndexed { i, t ->
                 val abs = st.qoff + i
@@ -295,11 +279,13 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
                 ) {
                     AsyncImage(
                         model = t.thumb.ifEmpty { null }, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF333333))
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(ElevatedSurface)
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(t.title.ifEmpty { t.id }, color = if (current) Accent else Color.White, maxLines = 1, modifier = Modifier.scrollIfLong(), fontSize = 14.sp)
+                        NowPlayingRow(current) {
+                            Text(t.title.ifEmpty { t.id }, color = if (current) Accent else TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong(), fontSize = 14.sp)
+                        }
                         if (t.artists.isNotEmpty()) Text(t.artists, color = TextSecondary, maxLines = 1, modifier = Modifier.scrollIfLong(), fontSize = 12.sp)
                     }
                 }
@@ -313,23 +299,23 @@ private fun RemotePlayer(connect: ConnectManager, r: RemoteState) {
 
 @Composable
 private fun FoundRow(f: FoundPc, onPair: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Outlined.Computer, contentDescription = null, tint = if (f.pairingName != null) Accent else TextSecondary)
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(HybrisIcons.Computer, contentDescription = null, tint = if (f.pairingName != null) Accent else TextSecondary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(f.pairingName ?: tr("PC con Hybris"), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(f.pairingName ?: tr("PC con Hybris"), color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(if (f.pairingName != null) tr("Aspetta il PIN") else tr("Per abbinarlo apri il PIN sul PC"), color = TextSecondary, fontSize = 12.sp)
         }
-        Button(onClick = onPair, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text(tr("Abbina")) }
+        TextButton(onClick = onPair) { Text(tr("Abbina"), color = Accent, fontWeight = FontWeight.SemiBold) }
     }
 }
 
 @Composable
 private fun PairedRow(p: PairedPc, online: Boolean, visible: Boolean, onConnect: () -> Unit, onRemove: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(p.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(p.name, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())
             val sync = if (p.lastSync > 0) tr("allineato {0}", DateUtils.getRelativeTimeSpanString(p.lastSync).toString().lowercase()) else tr("mai allineato")
             Text((if (online) tr("collegato · ") else if (visible) tr("in rete · ") else "") + sync, color = TextSecondary, fontSize = 12.sp)
         }
@@ -341,7 +327,7 @@ private fun PairedRow(p: PairedPc, online: Boolean, visible: Boolean, onConnect:
             onDismissRequest = { confirm = false },
             title = { Text(tr("Rimuovere {0}?", p.name)) },
             text = { Text(tr("Il telefono dimentica il PC e il suo token. Per ricollegarlo servirà un nuovo PIN. Toglilo anche dal PC (Impostazioni › Connect).")) },
-            confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text(tr("Rimuovi")) } },
+            confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text(tr("Rimuovi"), color = Danger) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Annulla")) } }
         )
     }
@@ -363,7 +349,7 @@ private fun ManualAddress(paired: List<PairedPc>, onPair: (String, Int) -> Unit,
     var open by remember { mutableStateOf(false) }
     var text by remember { mutableStateOf("") }
     if (!open) {
-        TextButton(onClick = { open = true }) { Text(tr("Scrivi l'indirizzo del PC"), color = Accent) }
+        TextButton(onClick = { open = true }, contentPadding = PaddingValues(vertical = 8.dp)) { Text(tr("Scrivi l'indirizzo del PC"), color = Accent) }
         return
     }
     val addr = parseAddress(text)
@@ -375,7 +361,7 @@ private fun ManualAddress(paired: List<PairedPc>, onPair: (String, Int) -> Unit,
         modifier = Modifier.fillMaxWidth()
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Text(tr("Abbina")) }
+        Button(onClick = { addr?.let { onPair(it.first, it.second) } }, enabled = addr != null, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = OnAccent)) { Text(tr("Abbina")) }
         paired.forEach { p ->
             OutlinedButton(onClick = { addr?.let { onConnect(p.pc, it.first, it.second) } }, enabled = addr != null) { Text(tr("Collega a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }

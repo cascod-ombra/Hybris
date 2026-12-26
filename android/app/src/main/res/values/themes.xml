@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Sfondo nero pieno fin dal primo frame: niente flash bianco all'avvio -->
+    <!-- Fondo iniziale prima che l’activity applichi il tema salvato. -->
     <style name="Theme.Hybris" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/app_background</item>
         <item name="android:colorBackground">@color/app_background</item>
         <item name="android:statusBarColor">@color/app_background</item>
         <item name="android:navigationBarColor">@color/app_background</item>
     </style>
-    <color name="app_background">#000000</color>
+    <color name="app_background">#18181A</color>
     <color name="ic_launcher_background">#121212</color>
     <!-- Icona "Oro": il logo originale, oro e nero su bianco -->
 </resources>

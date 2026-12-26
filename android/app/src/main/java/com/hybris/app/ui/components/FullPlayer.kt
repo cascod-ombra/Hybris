@@ -28,31 +28,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.automirrored.rounded.Label
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Devices
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -101,11 +76,16 @@ import com.hybris.app.ui.LyricsUi
 import com.hybris.app.ui.PlayerUiState
 import com.hybris.app.ui.ShuffleMode
 import com.hybris.app.ui.theme.Accent
+import com.hybris.app.ui.theme.Danger
+import com.hybris.app.ui.theme.CardSurface
+import com.hybris.app.ui.theme.CoverPalettes
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.TextSecondary
 import kotlinx.coroutines.delay
 import com.hybris.app.i18n.tr
 
 /** Testo secondario sopra lo sfondo colorato del player: bianco attenuato, leggibile su ogni tinta. */
-private val OnTintMuted = Color.White.copy(alpha = 0.72f)
+private val OnTintMuted = CoverPalettes.PLAYER_SECONDARY
 
 /** Schede sotto il player: un velo chiaro sopra il fondo, come le card di Spotify. */
 private val CardVeil = Color.White.copy(alpha = 0.08f)
@@ -153,7 +133,7 @@ fun FullPlayer(
     onPlayUpNext: (Int) -> Unit = {},
     /** Connect: passa al PC quello che suona (false se non si può). */
     onConnect: () -> Unit = {},
-    tint: Color = Color(0xFF242424)
+    tint: Color = CardSurface
 ) {
     val track = state.currentTrack ?: return
     var showLyrics by rememberSaveable { mutableStateOf(false) }
@@ -269,7 +249,7 @@ private fun PlayerHero(
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onCollapse) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi player"), tint = Color.White)
+                Icon(HybrisIcons.Down, contentDescription = tr("Chiudi player"), tint = Color.White)
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(tr("In riproduzione da"), color = OnTintMuted, style = type.labelSmall)
@@ -321,7 +301,7 @@ private fun PlayerHero(
             }
             // Aggiungi a una playlist con un tocco, come il ⊕ del player di Apple Music.
             IconButton(onClick = { onAddToPlaylist(track) }) {
-                Icon(AddCircleGlyph, contentDescription = tr("Aggiungi a una playlist"), tint = Color.White)
+                Icon(HybrisIcons.AddCircle, contentDescription = tr("Aggiungi a una playlist"), tint = Color.White)
             }
             // Download accanto al cuore: un tocco scarica; se è già offline chiede prima di eliminarlo.
             var confirmDelete by remember { mutableStateOf(false) }
@@ -331,8 +311,8 @@ private fun PlayerHero(
             ) {
                 when {
                     isDownloading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Accent)
-                    track.isOffline -> Icon(Icons.Rounded.DownloadDone, contentDescription = tr("Scaricato: elimina download"), tint = Accent)
-                    else -> Icon(Icons.Rounded.Download, contentDescription = tr("Scarica offline"), tint = Color.White)
+                    track.isOffline -> Icon(HybrisIcons.DownloadDone, contentDescription = tr("Scaricato: elimina download"), tint = Accent)
+                    else -> Icon(HybrisIcons.Download, contentDescription = tr("Scarica offline"), tint = Color.White)
                 }
             }
             if (confirmDelete) {
@@ -341,7 +321,7 @@ private fun PlayerHero(
                     title = { Text(tr("Eliminare il download?")) },
                     text = { Text(tr("\"{0}\" non sarà più disponibile offline.", track.title)) },
                     confirmButton = {
-                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false; onDownload(track) }) { Text(tr("Elimina")) }
+                        com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false; onDownload(track) }) { Text(tr("Elimina"), color = Danger) }
                     },
                     dismissButton = {
                         com.hybris.app.ui.components.TextButton(onClick = { confirmDelete = false }) { Text(tr("Annulla")) }
@@ -350,7 +330,7 @@ private fun PlayerHero(
             }
             IconButton(onClick = { onFavorite(track) }) {
                 Icon(
-                    if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    if (track.isFavorite) HybrisIcons.HeartSolid else HybrisIcons.Heart,
                     contentDescription = if (track.isFavorite) tr("Togli dai preferiti") else tr("Aggiungi ai preferiti"),
                     tint = if (track.isFavorite) Accent else Color.White
                 )
@@ -364,9 +344,9 @@ private fun PlayerHero(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onShuffle) {
+            IconButton(onClick = onShuffle, modifier = Modifier.activeDot(state.shuffleEnabled)) {
                 Icon(
-                    if (state.shuffleMode == ShuffleMode.SMART) Icons.Rounded.AutoAwesome else ShuffleGlyph,
+                    if (state.shuffleMode == ShuffleMode.SMART) HybrisIcons.Smart else HybrisIcons.Shuffle,
                     contentDescription = when (state.shuffleMode) {
                         ShuffleMode.OFF -> tr("Casuale disattivato")
                         ShuffleMode.ON -> tr("Casuale attivo")
@@ -376,19 +356,19 @@ private fun PlayerHero(
                 )
             }
             IconButton(onClick = onPrevious, modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Rounded.SkipPrevious, tr("Precedente"), tint = Color.White, modifier = Modifier.size(40.dp))
+                Icon(HybrisIcons.Previous, tr("Precedente"), tint = Color.White, modifier = Modifier.size(40.dp))
             }
             ExpressivePlayButton(state, onPlayPause, size = 72.dp)
             IconButton(onClick = onNext, enabled = state.hasNext, modifier = Modifier.size(56.dp)) {
                 Icon(
-                    Icons.Rounded.SkipNext, tr("Successivo"),
+                    HybrisIcons.Next, tr("Successivo"),
                     tint = if (state.hasNext) Color.White else OnTintMuted.copy(alpha = 0.4f),
                     modifier = Modifier.size(40.dp)
                 )
             }
-            IconButton(onClick = onRepeat) {
+            IconButton(onClick = onRepeat, modifier = Modifier.activeDot(state.repeatMode != RepeatModeUi.OFF)) {
                 Icon(
-                    if (state.repeatMode == RepeatModeUi.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                    if (state.repeatMode == RepeatModeUi.ONE) HybrisIcons.RepeatOne else HybrisIcons.Repeat,
                     contentDescription = when (state.repeatMode) {
                         RepeatModeUi.OFF -> tr("Ripeti disattivato")
                         RepeatModeUi.ONE -> tr("Ripeti il brano")
@@ -422,9 +402,9 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onShowConnect) {
             val on = connected is com.hybris.app.data.connect.ConnectLink.Online || casting
-            Icon(Icons.Rounded.Devices, contentDescription = if (casting) tr("Suona su un altro dispositivo") else if (on) tr("Connect: collegato al PC") else tr("Connect: dispositivi"), tint = if (on) Accent else OnTintMuted)
+            Icon(HybrisIcons.Devices, contentDescription = if (casting) tr("Suona su un altro dispositivo") else if (on) tr("Connect: collegato al PC") else tr("Connect: dispositivi"), tint = if (on) Accent else OnTintMuted)
         }
-        IconButton(onClick = onShowLyrics) { Icon(Icons.Rounded.Lyrics, contentDescription = tr("Testo a schermo intero"), tint = OnTintMuted) }
+        IconButton(onClick = onShowLyrics) { Icon(HybrisIcons.Lyrics, contentDescription = tr("Testo a schermo intero"), tint = OnTintMuted) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             val active = timer !is SleepTimer.State.Off
             val label = when (val t = timer) {
@@ -440,7 +420,7 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Bedtime, contentDescription = null, tint = if (active) Accent else OnTintMuted)
+                Icon(HybrisIcons.Moon, contentDescription = null, tint = if (active) Accent else OnTintMuted)
                 if (label != null) {
                     Spacer(Modifier.width(6.dp))
                     Text(label, color = Accent, style = MaterialTheme.typography.labelLarge)
@@ -460,8 +440,8 @@ private fun BottomActions(track: Track, onShowLyrics: () -> Unit, onShowTimer: (
             val text = "${track.title} – ${track.artist}\nhttps://music.youtube.com/watch?v=${track.id}"
             val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
             context.startActivity(Intent.createChooser(send, tr("Condividi brano")))
-        }) { Icon(Icons.Rounded.Share, contentDescription = tr("Condividi brano"), tint = OnTintMuted) }
-        IconButton(onClick = onOpenQueue) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = tr("Coda"), tint = OnTintMuted) }
+        }) { Icon(HybrisIcons.Share, contentDescription = tr("Condividi brano"), tint = OnTintMuted) }
+        IconButton(onClick = onOpenQueue) { Icon(HybrisIcons.Queue, contentDescription = tr("Coda"), tint = OnTintMuted) }
     }
 }
 
@@ -479,7 +459,7 @@ private fun PlayerMenu(
     var open by remember { mutableStateOf(false) }
     val speed = rememberSpeed()
     Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreVert, contentDescription = tr("Altre azioni"), tint = Color.White) }
+        IconButton(onClick = { open = true }) { Icon(HybrisIcons.More, contentDescription = tr("Altre azioni"), tint = Color.White) }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
                 text = {
@@ -488,14 +468,15 @@ private fun PlayerMenu(
                             isDownloading -> tr("Download in corso…")
                             track.isOffline -> tr("Elimina download")
                             else -> tr("Scarica offline")
-                        }
+                        },
+                        color = if (track.isOffline && !isDownloading) Danger else Color.Unspecified
                     )
                 },
                 leadingIcon = {
                     when {
                         isDownloading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-                        track.isOffline -> Icon(Icons.Rounded.Delete, null)
-                        else -> Icon(Icons.Rounded.Download, null)
+                        track.isOffline -> Icon(HybrisIcons.Delete, null, tint = Danger)
+                        else -> Icon(HybrisIcons.Download, null)
                     }
                 },
                 enabled = !isDownloading,
@@ -503,22 +484,22 @@ private fun PlayerMenu(
             )
             DropdownMenuItem(
                 text = { Text(tr("Aggiungi a playlist")) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                leadingIcon = { Icon(HybrisIcons.PlaylistAdd, null) },
                 onClick = { open = false; onAddToPlaylist(track) }
             )
             DropdownMenuItem(
                 text = { Text(tr("Modifica tag")) },
-                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) },
+                leadingIcon = { Icon(HybrisIcons.Tag, null) },
                 onClick = { open = false; onEditTags(track) }
             )
             DropdownMenuItem(
                 text = { Text(tr("Vai all'artista o all'album")) },
-                leadingIcon = { Icon(Icons.Rounded.Album, null) },
+                leadingIcon = { Icon(HybrisIcons.Disc, null) },
                 onClick = { open = false; onShowLinks(track) }
             )
             DropdownMenuItem(
                 text = { Text(tr("Velocità: {0}", com.hybris.app.player.PlaybackSpeed.label(speed))) },
-                leadingIcon = { Icon(Icons.Rounded.Speed, null) },
+                leadingIcon = { Icon(HybrisIcons.Speed, null) },
                 onClick = { open = false; onShowSpeed() }
             )
         }
@@ -544,7 +525,7 @@ private fun ExpressivePlayButton(state: PlayerUiState, onClick: () -> Unit, size
             CircularProgressIndicator(Modifier.size(size * 0.45f), strokeWidth = 3.dp, color = Color.Black)
         } else {
             Icon(
-                if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                if (state.isPlaying) HybrisIcons.Pause else HybrisIcons.Play,
                 contentDescription = if (state.isPlaying) tr("Pausa") else tr("Riproduci"),
                 tint = Color.Black,
                 // Un po' più grande (1.22): le icone Material hanno margine interno e a 0.5 sembravano piccole.
@@ -590,7 +571,7 @@ private fun SeekBar(state: PlayerUiState, positionMs: Long, onSeek: (Long) -> Un
 private fun StickyBar(track: Track, state: PlayerUiState, positionMs: Long, tint: Color, onPlayPause: () -> Unit, onCollapse: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(lerp(tint, Color.Black, 0.35f))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onCollapse) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi player"), tint = Color.White) }
+            IconButton(onClick = onCollapse) { Icon(HybrisIcons.Down, contentDescription = tr("Chiudi player"), tint = Color.White) }
             CoverImage(track.lowResThumbUrl, Modifier.size(40.dp), cornerRadius = 8.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -599,7 +580,7 @@ private fun StickyBar(track: Track, state: PlayerUiState, positionMs: Long, tint
             }
             IconButton(onClick = onPlayPause) {
                 Icon(
-                    if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    if (state.isPlaying) HybrisIcons.Pause else HybrisIcons.Play,
                     contentDescription = if (state.isPlaying) tr("Pausa") else tr("Riproduci"), tint = Color.White
                 )
             }
@@ -745,9 +726,9 @@ private fun TagsCard(track: Track, onEdit: () -> Unit) {
 private fun SleepTimerSheet(onDone: () -> Unit) {
     val timer by SleepTimer.state.collectAsState()
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-        Text(tr("Timer di spegnimento"), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Text(tr("Timer di spegnimento"), style = MaterialTheme.typography.titleLarge, color = TextPrimary)
         Spacer(Modifier.height(4.dp))
-        Text(tr("La musica va in pausa allo scadere, anche con l'app chiusa."), style = MaterialTheme.typography.bodyMedium, color = OnTintMuted)
+        Text(tr("La musica va in pausa allo scadere, anche con l'app chiusa."), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         Spacer(Modifier.height(12.dp))
         SleepTimer.PRESETS.forEach { m ->
             TimerOption(SleepTimer.presetLabel(m)) { SleepTimer.startMinutes(m); onDone() }
@@ -774,14 +755,15 @@ private fun SpeedSheet(onDone: () -> Unit) {
 
     val speed = rememberSpeed()
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-        Text(tr("Velocità di riproduzione"), style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Text(tr("Velocità di riproduzione"), style = MaterialTheme.typography.titleLarge, color = TextPrimary)
         Spacer(Modifier.height(4.dp))
-        Text(tr("Vale per tutto quello che ascolti finché non la cambi; il tono della voce resta lo stesso."), style = MaterialTheme.typography.bodyMedium, color = OnTintMuted)
+        Text(tr("Vale per tutto quello che ascolti finché non la cambi; il tono della voce resta lo stesso."), style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
         Spacer(Modifier.height(12.dp))
         com.hybris.app.player.PlaybackSpeed.STEPS.forEach { s ->
             TimerOption(
                 com.hybris.app.player.PlaybackSpeed.label(s) + if (s == 1f) " (" + tr("normale") + ")" else "",
-                color = if (s == speed) Accent else Color.White
+                selected = s == speed,
+                color = if (s == speed) Accent else TextPrimary
             ) {
                 kotlinx.coroutines.MainScope().launch { app.prefsRepository.setSpeed(s) }
                 onDone()
@@ -791,11 +773,14 @@ private fun SpeedSheet(onDone: () -> Unit) {
 }
 
 @Composable
-private fun TimerOption(label: String, color: Color = Color.White, onClick: () -> Unit) {
-    Text(
-        label, color = color, style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 4.dp)
-    )
+private fun TimerOption(label: String, color: Color = TextPrimary, selected: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(vertical = 14.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = color, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        if (selected) Icon(HybrisIcons.Done, contentDescription = tr("Scelto"), tint = Accent, modifier = Modifier.size(22.dp))
+    }
 }
 
 /** Testo a schermo intero, alla Apple Music: righe grandi, comandi essenziali in fondo. */
@@ -813,7 +798,7 @@ private fun FullScreenLyrics(
 ) {
     Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(bottom = 16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi testo"), tint = Color.White) }
+            IconButton(onClick = onClose) { Icon(HybrisIcons.Down, contentDescription = tr("Chiudi testo"), tint = Color.White) }
             Column(Modifier.weight(1f)) {
                 Text(track.title, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))
                 Text(track.artist, color = OnTintMuted, style = MaterialTheme.typography.labelMedium, maxLines = 1, modifier = Modifier.scrollIfLong(forever = true))

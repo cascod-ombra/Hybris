@@ -14,11 +14,16 @@ class CloudHowTest {
         assertTrue(steps[0].startsWith("1. Scegli una cartella"))
     }
 
+    /** Tre gruppi, come in Sumika, e nessuna voce persa: tutte stanno nell'elenco principale. */
     @Test
-    fun onlyHubsHaveChildren() {
-        assertEquals(listOf(SettingsPage.QUALITY, SettingsPage.SOUND), SettingsPage.AUDIO.children)
-        assertEquals(listOf(SettingsPage.BACKUP_FILE, SettingsPage.CLOUD), SettingsPage.BACKUP.children)
-        assertEquals(SettingsPage.BACKUP, SettingsPage.CLOUD.parent)
-        assertTrue(SettingsPage.entries.filter { it.children.isNotEmpty() }.toSet() == setOf(SettingsPage.AUDIO, SettingsPage.BACKUP))
+    fun settingsHaveThreeGroups() {
+        assertEquals(
+            listOf(
+                listOf("QUALITY", "SOUND", "PLAYBACK", "CONNECT"),
+                listOf("STORAGE", "STATS", "BACKUP"),
+                listOf("APPEARANCE", "LANGUAGE", "COUNTRY", "ABOUT")
+            ),
+            SettingsPage.entries.groupBy { it.group }.values.map { g -> g.map { it.name } }
+        )
     }
 }

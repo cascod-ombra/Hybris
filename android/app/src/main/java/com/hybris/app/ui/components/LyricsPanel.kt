@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -179,14 +180,19 @@ private fun SyncControls(offsetMs: Long, onShift: (Long) -> Unit) {
             modifier = Modifier.weight(1f)
         )
         TextButton(onClick = { onShift(-SHIFT_STEP_MS) }) { Text("− 0,5 s", color = Color.White, fontSize = 13.sp) }
-        Text(
-            if (offsetMs == 0L) tr("Sincronia") else "${offsetLabel(offsetMs)}  ↺",
-            color = if (offsetMs == 0L) TextSecondary else Accent,
-            fontSize = 13.sp,
-            modifier = Modifier
-                .clickable(enabled = offsetMs != 0L) { onShift(0L) }
-                .padding(horizontal = 4.dp, vertical = 8.dp)
-        )
+        Row(
+            Modifier
+                .clickable(enabled = offsetMs != 0L, onClickLabel = tr("Azzera")) { onShift(0L) }
+                .padding(horizontal = 4.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                if (offsetMs == 0L) tr("Sincronia") else offsetLabel(offsetMs),
+                color = if (offsetMs == 0L) TextSecondary else Accent,
+                fontSize = 13.sp
+            )
+            if (offsetMs != 0L) Icon(HybrisIcons.Refresh, contentDescription = null, tint = Accent, modifier = Modifier.padding(start = 6.dp).size(15.dp))
+        }
         TextButton(onClick = { onShift(SHIFT_STEP_MS) }) { Text("+ 0,5 s", color = Color.White, fontSize = 13.sp) }
     }
 }

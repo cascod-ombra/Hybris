@@ -3,7 +3,6 @@ package com.hybris.app.ui.components
 import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -14,6 +13,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.hybris.app.ui.theme.CoverPalettes
 
 /**
  * Colore di una copertina per il mini player e lo sfondo del player: l'immagine si legge a
@@ -22,13 +22,13 @@ import kotlinx.coroutines.withContext
  */
 object CoverColors {
     private val cache = LruCache<String, Int>(64)
-    /** Accento per il tema Adattivo (neutro chiaro se la copertina è grigia). */
-    private val accents = LruCache<String, Int>(64)
+    /** Media originale per i due temi Adattivi. */
+    private val averages = LruCache<String, Int>(64)
 
     fun cached(url: String): Color? = cache.get(url)?.let { Color(it) }
 
     /** null = non ancora calcolato. */
-    fun cachedAccent(url: String): Color? = accents.get(url)?.let { Color(it) }
+    fun cachedAverage(url: String): Color? = averages.get(url)?.let { Color(it) }
 
     suspend fun load(context: android.content.Context, url: String): Color? {
         cache.get(url)?.let { return Color(it) }
@@ -36,10 +36,10 @@ object CoverColors {
         return cache.get(url)?.let { Color(it) }
     }
 
-    suspend fun loadAccent(context: android.content.Context, url: String): Color? {
-        cachedAccent(url)?.let { return it }
+    suspend fun loadAverage(context: android.content.Context, url: String): Color? {
+        cachedAverage(url)?.let { return it }
         if (!compute(context, url)) return null
-        return cachedAccent(url)
+        return cachedAverage(url)
     }
 
     /** Legge la copertina una volta e riempie entrambe le cache. */
@@ -50,19 +50,23 @@ object CoverColors {
             .allowHardware(false)
             .build()
         val result = context.imageLoader.execute(request) as? SuccessResult ?: return false
-        val (argb, accent) = withContext(Dispatchers.Default) {
+        val (argb, average) = withContext(Dispatchers.Default) {
             val avg = weightedAverage(result.drawable.toBitmap(24, 24, Bitmap.Config.ARGB_8888))
-            toneOf(avg) to com.hybris.app.ui.theme.AdaptiveAccent.fromAverage(
-                android.graphics.Color.red(avg), android.graphics.Color.green(avg), android.graphics.Color.blue(avg)
-            )
+            toneOf(avg) to avg
         }
         cache.put(url, argb)
-        accents.put(url, accent.toArgb())
+        averages.put(url, average)
         return true
     }
 
-    /** Media dei pixel pesata sulla saturazione, poi luminosità e saturazione limitate. */
-    internal fun tone(bitmap: Bitmap): Int = toneOf(weightedAverage(bitmap))
+    /** Il widget mantiene la tinta delle versioni precedenti. */
+    internal fun tone(bitmap: Bitmap): Int {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(weightedAverage(bitmap), hsv)
+        hsv[1] = hsv[1].coerceAtMost(0.70f)
+        hsv[2] = hsv[2].coerceIn(0.22f, 0.40f)
+        return android.graphics.Color.HSVToColor(hsv)
+    }
 
     private fun weightedAverage(bitmap: Bitmap): Int {
         val w = bitmap.width
@@ -83,13 +87,7 @@ object CoverColors {
         return android.graphics.Color.rgb((r / weight).toInt(), (g / weight).toInt(), (b / weight).toInt())
     }
 
-    private fun toneOf(avg: Int): Int {
-        val hsv = FloatArray(3)
-        android.graphics.Color.colorToHSV(avg, hsv)
-        hsv[1] = hsv[1].coerceAtMost(0.70f)
-        hsv[2] = hsv[2].coerceIn(0.22f, 0.40f)
-        return android.graphics.Color.HSVToColor(hsv)
-    }
+    private fun toneOf(avg: Int): Int = CoverPalettes.playerTone(Color(avg)).toArgb()
 }
 
 /**
@@ -115,21 +113,18 @@ fun rememberCoverColor(url: String?, settleMs: Long = 0): Color? {
     return state.value
 }
 
-/**
- * Accento del tema Adattivo per la copertina [url] (neutro chiaro se la copertina è grigia).
- * Come [rememberCoverColor], mentre si legge la nuova resta l'accento precedente.
- */
+/** Come [rememberCoverColor], conserva la media precedente durante il caricamento. */
 @Composable
-fun rememberCoverAccent(url: String?, settleMs: Long = 0): Color? {
+fun rememberCoverAverage(url: String?, settleMs: Long = 0): Color? {
     val context = LocalContext.current
-    val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(url?.let(CoverColors::cachedAccent)) }
+    val state = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(url?.let(CoverColors::cachedAverage)) }
     androidx.compose.runtime.LaunchedEffect(url) {
         if (url == null) { state.value = null; return@LaunchedEffect }
         // Attesa prima di cambiare colore: la copertina spesso cambia di nuovo subito dopo
         // (miniatura del video, poi copertina del brano dopo lo scambio, o salto veloce di brano).
         // Se l'URL cambia nel frattempo questo effetto si annulla e si riparte dall'ultimo.
         if (settleMs > 0 && state.value != null) kotlinx.coroutines.delay(settleMs)
-        val c = CoverColors.cachedAccent(url) ?: runCatching { CoverColors.loadAccent(context, url) }
+        val c = CoverColors.cachedAverage(url) ?: runCatching { CoverColors.loadAverage(context, url) }
             .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
             .getOrNull()
         if (c != null) state.value = c

@@ -10,9 +10,9 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.hybris.app.data.stats.StatsSummary
-import com.hybris.app.ui.theme.AccentLight
-import com.hybris.app.ui.theme.ElevatedSurface
-import com.hybris.app.ui.theme.StoryColors
+import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.darkOf
+import com.hybris.app.ui.theme.storyOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -32,7 +32,8 @@ internal object WrappedShare {
     suspend fun createFile(context: Context, s: StatsSummary): File = withContext(Dispatchers.Default) {
         val data = wrappedImageData(s)
         val covers = loadCovers(context, data.coverUrls)
-        val bmp = WrappedImageRenderer.render(context, data, StoryColors, AccentLight, ElevatedSurface, covers)
+        val palette = darkOf(HybrisThemeState.palette)
+        val bmp = WrappedImageRenderer.render(context, data, storyOf(palette), palette.accentLight, palette.elevatedSurface, covers)
         writePng(File(context.cacheDir, DIR), bmp)
     }
 

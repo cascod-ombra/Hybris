@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -19,8 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +55,7 @@ import com.hybris.app.data.local.PlaylistSummary
 import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import kotlin.math.abs
 import com.hybris.app.i18n.tr
 
@@ -260,14 +260,14 @@ internal fun ReorderablePlaylists(
                             CustomAccessibilityAction(tr("Sposta giù")) { move(id, 1); true }
                         )
                     }
-                    .padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+                    .padding(start = 16.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoverImage(summary.coverUrl, Modifier.size(56.dp))
+                CoverImage(summary.coverUrl, Modifier.size(52.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        summary.playlist.name, color = Color.White, fontWeight = FontWeight.Medium,
+                        summary.playlist.name, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(
@@ -276,7 +276,7 @@ internal fun ReorderablePlaylists(
                     )
                 }
                 Box(Modifier.size(HandleWidth), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.DragHandle, contentDescription = tr("Trascina per spostare"), tint = TextSecondary)
+                    Icon(HybrisIcons.Drag, contentDescription = tr("Trascina per spostare"), tint = TextSecondary)
                 }
             }
         }

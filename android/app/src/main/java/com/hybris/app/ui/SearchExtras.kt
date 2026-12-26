@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
@@ -16,28 +17,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.Album
-import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.GraphicEq
-import androidx.compose.material.icons.outlined.Favorite
-import androidx.compose.material.icons.outlined.Celebration
-import androidx.compose.material.icons.outlined.Radio
-import androidx.compose.material.icons.outlined.Spa
-import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.FitnessCenter
-import androidx.compose.material.icons.outlined.Nightlife
-import androidx.compose.material.icons.outlined.Piano
-import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -45,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +42,7 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.i18n.tr
 
 /** Voce aperta dai risultati o dai suggerimenti, da salvare tra le ricerche recenti. */
@@ -108,7 +89,8 @@ private fun SearchRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                title, color = if (highlight) Accent else Color.White, fontWeight = FontWeight.Medium,
+                title, color = if (highlight) Accent else TextPrimary,
+                fontWeight = if (highlight) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
             Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
@@ -128,21 +110,21 @@ fun RecentSearchesList(
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("Ricerche recenti"), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(tr("Ricerche recenti"), color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = onClear) { Text(tr("Cancella"), color = TextSecondary) }
             }
         }
         items(list, key = { it.kind.name + it.id }) { r ->
             SearchRow(
                 thumb = r.thumb,
-                fallback = if (r.kind == RecentKind.QUERY) Icons.Outlined.History else Icons.Filled.Search,
+                fallback = if (r.kind == RecentKind.QUERY) HybrisIcons.History else HybrisIcons.Search,
                 round = r.kind == RecentKind.ARTIST,
                 title = r.title,
                 subtitle = r.subtitle,
                 onClick = { onOpen(r) }
             ) {
                 IconButton(onClick = { onRemove(r) }) {
-                    Icon(Icons.Outlined.Close, contentDescription = tr("Togli {0}", r.title), tint = TextSecondary)
+                    Icon(HybrisIcons.Close, contentDescription = tr("Togli {0}", r.title), tint = TextSecondary)
                 }
             }
         }
@@ -164,7 +146,7 @@ fun SearchSuggestionsList(
         items(state.local, key = { "l-" + it.kind.name + it.id }) { s ->
             SearchRow(
                 thumb = s.thumb,
-                fallback = Icons.Filled.Search,
+                fallback = HybrisIcons.Search,
                 round = s.kind == RecentKind.ARTIST,
                 title = s.title,
                 subtitle = s.subtitle,
@@ -176,7 +158,7 @@ fun SearchSuggestionsList(
             val r = recentOf(item) ?: return@items
             SearchRow(
                 thumb = r.thumb,
-                fallback = Icons.Filled.Search,
+                fallback = HybrisIcons.Search,
                 round = r.kind == RecentKind.ARTIST,
                 title = r.title,
                 subtitle = r.subtitle,
@@ -189,10 +171,10 @@ fun SearchSuggestionsList(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Search, null, tint = TextSecondary, modifier = Modifier.size(22.dp))
+                    Icon(HybrisIcons.Search, null, tint = TextSecondary, modifier = Modifier.size(22.dp))
                 }
                 Spacer(Modifier.width(12.dp))
-                Text(text, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
+                Text(text, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 14.dp))
             }
         }
     }

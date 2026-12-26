@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.OnAccent
+import com.hybris.app.ui.theme.TextPrimary
 
 /*
  * Bottoni nello stile di Apple Music (misurati su music.apple.com per dispositivi mobili):
@@ -55,7 +56,7 @@ fun Button(
         shape = Capsule,
         colors = colors ?: ButtonDefaults.buttonColors(
             containerColor = Accent, contentColor = OnAccent,
-            disabledContainerColor = Color.White.copy(alpha = 0.08f), disabledContentColor = Color.White.copy(alpha = 0.35f)
+            disabledContainerColor = TextPrimary.copy(alpha = 0.08f), disabledContentColor = TextPrimary.copy(alpha = 0.35f)
         ),
         elevation = null,
         contentPadding = contentPadding,
@@ -77,12 +78,12 @@ fun OutlinedButton(
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit
 ) {
-    val base = colors ?: ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+    val base = colors ?: ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
     // Il vetro chiaro di Apple al posto del bordo: tiene il colore del testo scelto dalla schermata.
     val glass = base.copy(
-        containerColor = if (base.containerColor.alpha == 0f) Color.White.copy(alpha = 0.12f) else base.containerColor,
-        disabledContainerColor = Color.White.copy(alpha = 0.06f),
-        contentColor = if (base.contentColor == Color.Unspecified) Color.White else base.contentColor
+        containerColor = if (base.containerColor.alpha == 0f) TextPrimary.copy(alpha = 0.12f) else base.containerColor,
+        disabledContainerColor = TextPrimary.copy(alpha = 0.06f),
+        contentColor = if (base.contentColor == Color.Unspecified) TextPrimary else base.contentColor
     )
     androidx.compose.material3.Button(
         onClick = onClick,

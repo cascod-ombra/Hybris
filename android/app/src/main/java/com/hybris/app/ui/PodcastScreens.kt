@@ -1,6 +1,9 @@
 package com.hybris.app.ui
 
-import androidx.compose.foundation.background
+import androidx.compose.runtime.LaunchedEffect
+import com.hybris.app.ui.components.PageHeader
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.NowPlayingRow
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,10 +23,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,7 +38,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -53,6 +51,7 @@ import com.hybris.app.model.Track
 import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 
 /** Etichetta della coda per le puntate: le distingue dalle liste di brani. */
 private fun podcastSource(name: String) = "Podcast: $name"
@@ -98,11 +97,12 @@ internal fun PodcastShowScreen(detail: Detail.Podcast, viewModel: MainViewModel,
     val result by produceState<Result<PlaylistPage>?>(null, detail.id, attempt) { value = viewModel.loadPodcast(show) }
     val shelf by viewModel.podcastLibrary.shelf.collectAsStateWithLifecycle()
     val followed = shelf.shows.any { it.id == show.id }
+    LaunchedEffect(result, followed) {
+        if (followed) result?.getOrNull()?.let { viewModel.podcastLibrary.fixTitle(show.id, it.title) }
+    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(4.dp)) {
-                IconButton(onClick = nav.back) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
-            }
+            PageHeader(null, nav.back)
         }
         val page = result?.getOrNull()
         item {
@@ -112,7 +112,7 @@ internal fun PodcastShowScreen(detail: Detail.Podcast, viewModel: MainViewModel,
         }
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(page?.title?.ifBlank { null } ?: show.title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(page?.title?.ifBlank { null } ?: show.title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 val author = show.author.ifBlank { page?.subtitle.orEmpty() }
                 if (author.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
@@ -122,14 +122,14 @@ internal fun PodcastShowScreen(detail: Detail.Podcast, viewModel: MainViewModel,
                 // Segui: il programma va in Libreria › Podcast.
                 Box(
                     Modifier.clip(RoundedCornerShape(50))
-                        .border(1.dp, if (followed) Color.White else TextSecondary, RoundedCornerShape(50))
+                        .border(1.dp, if (followed) TextPrimary else TextSecondary, RoundedCornerShape(50))
                         .clickable {
                             val title = page?.title?.ifBlank { null } ?: show.title
                             viewModel.podcastLibrary.toggleFollow(show.copy(title = title, thumbUrl = page?.thumbUrl ?: show.thumbUrl))
                         }
                         .padding(horizontal = 16.dp, vertical = 7.dp)
                 ) {
-                    Text(if (followed) tr("Seguito") else tr("Segui"), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(if (followed) tr("Seguito") else tr("Segui"), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -201,10 +201,12 @@ private fun EpisodeRow(ep: Track, isCurrent: Boolean, shelf: PodcastShelf, onTog
         CoverImage(ep.lowResThumbUrl, Modifier.size(56.dp), cornerRadius = 6.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                ep.title, color = if (isCurrent) Accent else Color.White, fontWeight = FontWeight.Medium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 19.sp
-            )
+            NowPlayingRow(isCurrent) {
+                Text(
+                    ep.title, color = if (isCurrent) Accent else TextPrimary, fontWeight = FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 19.sp
+                )
+            }
             val meta = listOfNotNull(ep.artist.ifBlank { null }, ep.plays?.ifBlank { null }).joinToString(" • ")
             if (meta.isNotEmpty()) Text(meta, color = TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (position > 0) {
@@ -214,7 +216,7 @@ private fun EpisodeRow(ep: Track, isCurrent: Boolean, shelf: PodcastShelf, onTog
                     LinearProgressIndicator(
                         progress = { (position.toFloat() / dur).coerceIn(0f, 1f) },
                         modifier = Modifier.width(120.dp).height(3.dp).clip(RoundedCornerShape(2.dp)),
-                        color = Accent, trackColor = Color.White.copy(alpha = 0.15f)
+                        color = Accent, trackColor = TextPrimary.copy(alpha = 0.15f)
                     )
                 } else {
                     Text(tr("Riprende da {0}", formatPosition(position)), color = Accent, fontSize = 11.sp)
@@ -223,7 +225,7 @@ private fun EpisodeRow(ep: Track, isCurrent: Boolean, shelf: PodcastShelf, onTog
         }
         IconButton(onClick = onToggleSave) {
             Icon(
-                if (saved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                if (saved) HybrisIcons.BookmarkSolid else HybrisIcons.Bookmark,
                 contentDescription = if (saved) tr("Togli dalle puntate salvate") else tr("Salva la puntata"),
                 tint = if (saved) Accent else TextSecondary
             )

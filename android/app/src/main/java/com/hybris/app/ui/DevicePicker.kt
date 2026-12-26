@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,11 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Computer
-import androidx.compose.material.icons.outlined.Tv
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -25,8 +21,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,7 +30,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -49,6 +42,7 @@ import com.hybris.app.data.connect.ConnectLink
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.i18n.tr
 
 /**
@@ -84,10 +78,10 @@ internal fun DevicePicker(
     val output by connect.output.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(tr("Dove ascolti"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        Text(tr("Dove ascolti"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(12.dp))
         DeviceRow(
-            icon = Icons.Outlined.Smartphone,
+            icon = HybrisIcons.Phone,
             title = tr("Questo dispositivo"),
             subtitle = when {
                 output != null || castTarget != null -> tr("Tocca per ascoltare qui")
@@ -113,7 +107,7 @@ internal fun DevicePicker(
                 else -> tr("Non trovato: apri Hybris sul PC nella stessa Wi-Fi")
             }
             DeviceRow(
-                icon = Icons.Outlined.Computer,
+                icon = HybrisIcons.Computer,
                 title = p.name,
                 subtitle = sub,
                 selected = output == p.pc,
@@ -125,7 +119,7 @@ internal fun DevicePicker(
             Text(tr("Nessun PC abbinato. Abbinane uno dalle impostazioni di Connect."), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
         }
         DeviceRow(
-            icon = Icons.Outlined.Settings,
+            icon = HybrisIcons.Settings,
             title = tr("Impostazioni Connect"),
             subtitle = tr("Abbina o rimuovi PC"),
             selected = false,
@@ -159,7 +153,7 @@ private fun CastSection(
             else -> tr("Chromecast · tocca per ascoltare qui")
         }
         DeviceRow(
-            icon = Icons.Outlined.Tv,
+            icon = HybrisIcons.Tv,
             title = d.name,
             subtitle = sub,
             selected = chosen,
@@ -212,17 +206,17 @@ private fun DeviceRow(icon: ImageVector, title: String, subtitle: String, select
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Accent else Color.White)
+        Icon(icon, contentDescription = null, tint = if (selected) Accent else TextPrimary)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = if (selected) Accent else Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
-            Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (selected) Accent else TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(subtitle, color = if (selected) TextPrimary else TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         when {
             busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-            selected -> Icon(Icons.Filled.Check, contentDescription = tr("Scelto"), tint = Accent)
+            selected -> Icon(HybrisIcons.Done, contentDescription = tr("Scelto"), tint = Accent)
             onRemove != null -> IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Outlined.Close, contentDescription = tr("Rimuovi"), tint = TextSecondary)
+                Icon(HybrisIcons.Close, contentDescription = tr("Rimuovi"), tint = TextSecondary)
             }
         }
     }

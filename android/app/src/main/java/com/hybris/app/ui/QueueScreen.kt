@@ -1,5 +1,9 @@
 package com.hybris.app.ui
 
+import androidx.compose.foundation.layout.height
+import com.hybris.app.ui.components.HeaderHeight
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.NowPlayingRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -19,10 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -50,6 +50,7 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.i18n.tr
 
 /**
@@ -109,11 +110,11 @@ fun QueueScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(HeaderHeight).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = tr("Chiudi coda"), tint = Color.White)
+                Icon(HybrisIcons.Down, contentDescription = tr("Chiudi coda"), tint = TextPrimary)
             }
-            Text(tr("Coda"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(tr("Coda"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp).weight(1f))
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             queue.current?.let { now ->
@@ -149,7 +150,7 @@ fun QueueScreen(
                         .clickable(enabled = draggingKey == null) { onPlay(entry) },
                     trailing = {
                         IconButton(onClick = { onRemove(entry) }, enabled = draggingKey == null) {
-                            Icon(Icons.Rounded.Close, contentDescription = tr("Togli dalla coda"), tint = TextSecondary)
+                            Icon(HybrisIcons.Close, contentDescription = tr("Togli dalla coda"), tint = TextSecondary)
                         }
                         Box(
                             Modifier
@@ -164,7 +165,7 @@ fun QueueScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.DragHandle, contentDescription = tr("Sposta"), tint = Color.White)
+                            Icon(HybrisIcons.Drag, contentDescription = tr("Sposta"), tint = TextPrimary)
                         }
                     }
                 )
@@ -176,7 +177,7 @@ fun QueueScreen(
 @Composable
 private fun Header(text: String) {
     Text(
-        text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        text, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp)
     )
 }
@@ -196,10 +197,12 @@ private fun QueueRow(
         CoverImage(cover, Modifier.size(48.dp), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(
-                track.title, color = if (highlighted) Accent else Color.White, fontSize = 15.sp,
-                maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
+            NowPlayingRow(highlighted) {
+                Text(
+                    track.title, color = if (highlighted) Accent else TextPrimary, fontSize = 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
             Text(
                 if (track.recommended) tr("{0} · consigliato", track.artist) else track.artist,
                 color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis

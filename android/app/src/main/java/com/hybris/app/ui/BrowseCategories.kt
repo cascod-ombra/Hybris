@@ -1,12 +1,19 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.theme.readableOn
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawBehind
+import com.hybris.app.ui.components.PageHeader
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -16,16 +23,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +47,8 @@ import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.components.LocalBarInset
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.LocalHybrisPalette
 import com.hybris.app.i18n.tr
 
 /** Playlist editoriale di YouTube Music (ID "RDCLAK5uy_…": YouTube la aggiorna da sola). */
@@ -177,7 +181,7 @@ internal val BROWSE_CATEGORIES = listOf(
 internal fun browseCategory(key: String): BrowseCategory? = BROWSE_CATEGORIES.firstOrNull { it.key == key }
 
 /**
- * "Sfoglia tutto" come nell'app Apple Music: due colonne, riquadri 16:9 con angoli da 14 dp,
+ * "Sfoglia tutto" come nell'app Apple Music: due colonne, riquadri larghi il doppio dell'altezza con angoli da 20 dp,
  * nel colore della categoria con la copertina della sua prima playlist in bicromia (grigi
  * moltiplicati per il colore) e il nome in basso a sinistra. Un tocco apre la categoria.
  */
@@ -185,15 +189,16 @@ internal fun browseCategory(key: String): BrowseCategory? = BROWSE_CATEGORIES.fi
 fun BrowseAllGrid(savedCoverOf: (String) -> String?, coverOf: suspend (String) -> String?, onOpenCategory: (String, String) -> Unit) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp + LocalBarInset.current),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + LocalBarInset.current),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(span = { GridItemSpan(2) }) {
-            Text(tr("Sfoglia tutto"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp))
+            Text(tr("Sfoglia tutto"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, modifier = Modifier.padding(top = 14.dp))
         }
         items(BROWSE_CATEGORIES, key = { it.key }) { c ->
-            val base = Color(c.color)
+            // Un po' più scuro dove serve: il nome bianco si deve leggere su ogni colore.
+            val base = readableOn(Color(c.color), Color.White)
             // Subito la copertina salvata; poi, se è vecchia o manca, quella aggiornata.
             val first = c.playlists.firstOrNull()
             val cover by produceState(first?.let { savedCoverOf(it.id) }, c.key) {
@@ -202,8 +207,8 @@ fun BrowseAllGrid(savedCoverOf: (String) -> String?, coverOf: suspend (String) -
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(14.dp))
+                    .aspectRatio(2f)
+                    .clip(RoundedCornerShape(20.dp))
                     .background(base)
                     .clickable { onOpenCategory(c.key, c.title) },
                 contentAlignment = Alignment.BottomStart
@@ -212,8 +217,8 @@ fun BrowseAllGrid(savedCoverOf: (String) -> String?, coverOf: suspend (String) -
                 Text(
                     c.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 20.sp,
-                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.25f), blurRadius = 6f)),
-                    modifier = Modifier.padding(start = 13.dp, end = 10.dp, bottom = 11.dp)
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = if (LocalHybrisPalette.current.light) 0.125f else 0.25f), blurRadius = 6f)),
+                    modifier = Modifier.padding(start = 14.dp, end = 10.dp, bottom = 12.dp)
                 )
             }
         }
@@ -247,7 +252,11 @@ private fun DuotoneArt(url: String?, tint: Color, modifier: Modifier) {
                     drawRect(lerp(tint, Color.White, 0.15f), blendMode = androidx.compose.ui.graphics.BlendMode.Multiply)
                 }
         )
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to tint, 0.2f to tint.copy(alpha = 0.85f), 0.55f to tint.copy(alpha = 0f))))
+        // Tre colori al massimo per sfumatura: con quattro il rendering software dell'emulatore si chiude.
+        Box(
+            Modifier.fillMaxHeight().fillMaxWidth(0.55f)
+                .background(Brush.horizontalGradient(0f to tint, 0.36f to tint.copy(alpha = 0.85f), 1f to tint.copy(alpha = 0f)))
+        )
     }
 }
 
@@ -259,11 +268,21 @@ private fun DuotoneArt(url: String?, tint: Color, modifier: Modifier) {
 @Composable
 internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, nav: BrowseNav) {
     val category = browseCategory(detail.key)
-    val base = Color(category?.color ?: 0xFF444444)
+    val base = category?.let { Color(it.color) } ?: AppBackground
+    val top = lerp(base, AppBackground, if (LocalHybrisPalette.current.light) 0.65f else 0.40f)
+    val ground = AppBackground
+    val statusBar = WindowInsets.statusBars.getTop(LocalDensity.current).toFloat()
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(0f to lerp(base, AppBackground, 0.25f), 0.42f to AppBackground))
+            // Il colore parte da dietro la barra di stato: la pagina comincia sotto, e lì si vedrebbe uno stacco.
+            .drawBehind {
+                val h = size.height + statusBar
+                drawRect(
+                    Brush.verticalGradient(0f to top, 0.42f to ground, startY = -statusBar, endY = size.height),
+                    topLeft = Offset(0f, -statusBar), size = Size(size.width, h)
+                )
+            }
     ) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
@@ -273,16 +292,12 @@ internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, n
         ) {
             item(span = { GridItemSpan(2) }) {
                 Column {
-                    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = nav.back, modifier = Modifier.padding(start = 0.dp)) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White)
-                        }
-                    }
+                    PageHeader(null, nav.back, inset = 16.dp)
                     Text(
-                        detail.title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(top = 18.dp, bottom = 6.dp)
+                        detail.title, color = TextPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp,
+                        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp)
                     )
-                    Text(tr("Playlist"), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                    Text(tr("Playlist"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
                 }
             }
             items(category?.playlists.orEmpty(), key = { it.id }) { p ->
@@ -296,7 +311,7 @@ internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, n
                 ) {
                     CoverImage(page?.thumbUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 8.dp)
                     Text(
-                        p.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        p.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp)
                     )
                     Text(

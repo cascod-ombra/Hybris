@@ -27,6 +27,9 @@ import com.hybris.app.data.ytmusic.YouTubeMusicClient
 import com.hybris.app.player.PlaybackDiagnostics
 import java.io.File
 import java.util.concurrent.TimeUnit
+import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.IdleCover
+import androidx.compose.ui.graphics.Color
 
 class MusicApp : Application(), ImageLoaderFactory {
     private companion object {
@@ -112,6 +115,10 @@ class MusicApp : Application(), ImageLoaderFactory {
         com.hybris.app.i18n.I18n.init(this)
         // Tema salvato prima del primo frame, così non si vede l'altro colore all'avvio.
         com.hybris.app.ui.theme.Appearance.loadAppTheme(this)
+        if (HybrisThemeState.choice.adaptive) {
+            val last = getSharedPreferences("adaptive_accent", MODE_PRIVATE).getInt("last_cover", 0)
+            HybrisThemeState.cover = if (last == 0) IdleCover else Color(last)
+        }
         appUpdater.start()
         cloud.start()
         // I tuoi file: nuovi file nelle cartelle seguite, file spariti.
@@ -230,15 +237,16 @@ class MusicApp : Application(), ImageLoaderFactory {
             log = { PlaybackDiagnostics.log(it) },
             settings = {
                 com.hybris.app.data.cloud.CloudFile.Settings(
-                    theme = com.hybris.app.ui.theme.HybrisThemeState.choice.key,
+                    // Il tema scelto, non quello che si vede: con "Segui il sistema" dipende dall'ora.
+                    theme = HybrisThemeState.picked.key,
                     audioQuality = prefsRepository.getCurrentQuality().name
                 )
             },
             applySettings = { theme, quality ->
                 // true solo se qualcosa cambia davvero: altrimenti il ripristino non dice "impostazioni".
                 var changed = false
-                com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme)
-                    ?.takeIf { it != com.hybris.app.ui.theme.HybrisThemeState.choice }
+                com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme, HybrisThemeState.picked)
+                    ?.takeIf { it != HybrisThemeState.picked }
                     ?.let { c ->
                         kotlinx.coroutines.withContext(Dispatchers.Main) { com.hybris.app.ui.theme.Appearance.setAppTheme(this@MusicApp, c) }
                         changed = true

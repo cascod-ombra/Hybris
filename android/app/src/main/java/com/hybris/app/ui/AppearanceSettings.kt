@@ -1,5 +1,9 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.CardGroup
+import com.hybris.app.ui.components.GroupLabel
+import com.hybris.app.ui.components.SwitchRow
+import com.hybris.app.ui.components.HybrisIcons
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,17 +12,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -36,83 +39,126 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.appwidget.updateAll
-import com.hybris.app.R
-import kotlinx.coroutines.launch
+import com.hybris.app.i18n.tr
+import com.hybris.app.ui.theme.Accent
+import com.hybris.app.ui.theme.AppIcon
 import com.hybris.app.ui.theme.Appearance
 import com.hybris.app.ui.theme.HybrisThemeChoice
 import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.LocalHybrisPalette
+import com.hybris.app.ui.theme.OnAccent
+import com.hybris.app.ui.theme.OutlineColor
+import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.TextSecondary
-import com.hybris.app.i18n.tr
+import com.hybris.app.ui.theme.darkOf
+import com.hybris.app.ui.theme.paletteOf
+import kotlinx.coroutines.launch
 
-/** Tema dell'app e icona del launcher, scelti separatamente (Adattivo più sei colori). */
 @Composable
-internal fun AppearanceSettingsSection() {
+internal fun AppearanceSettingsSection(cover: Color?) {
     val context = LocalContext.current
-    var icon by remember { mutableStateOf(Appearance.iconTheme(context)) }
+    var icon by remember { mutableStateOf(Appearance.icon(context)) }
+    val follow = HybrisThemeState.followSystem
+    CardGroup {
+        SwitchRow(tr("Segui il sistema"), tr("Un tema di giorno e uno di notte"), follow) { Appearance.setFollowSystem(context, it) }
+    }
 
-    Text(tr("Colore dell'app"), color = Color.White, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(4.dp))
-    Text(
-        tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Cremisi se non suona niente)."),
-        color = TextSecondary, fontSize = 12.sp
+    val groups = listOf(
+        tr("Dalla copertina che suona") to listOf(HybrisThemeChoice.ADATTIVO_PIENO, HybrisThemeChoice.ADATTIVO),
+        tr("Scuri") to listOf(HybrisThemeChoice.SCURO, HybrisThemeChoice.INDIGO, HybrisThemeChoice.PRUGNA),
+        tr("Chiari") to listOf(HybrisThemeChoice.BIANCO, HybrisThemeChoice.ROSA, HybrisThemeChoice.VERDE)
     )
-    Spacer(Modifier.height(12.dp))
-    ChoiceGrid(HybrisThemeChoice.appChoices, selected = HybrisThemeState.effective, onPick = {
-        Appearance.setAppTheme(context, it)
-    }) { choice, isSel ->
-        // Solo il colore: un cerchio pieno, con la spunta su quello scelto.
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .then(
-                    // Adattivo: un cerchio a sfumatura, perché il colore cambia con la copertina.
-                    if (choice == HybrisThemeChoice.ADATTIVO) Modifier.background(
-                        androidx.compose.ui.graphics.Brush.sweepGradient(
-                            listOf(Color(0xFF7C3AED), Color(0xFFEC4899), Color(0xFFF97316), Color(0xFFFACC15), Color(0xFF1DB954), Color(0xFF7C3AED))
-                        )
-                    ) else Modifier.background(choice.base)
-                )
-                .border(if (isSel) 3.dp else 0.dp, if (isSel) Color.White else Color.Transparent, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isSel) Icon(Icons.Filled.Check, contentDescription = null, tint = choice.onBase, modifier = Modifier.size(24.dp))
+    groups.forEach { (title, themes) ->
+        GroupLabel(title)
+        ChoiceGrid(
+            choices = themes,
+            columns = themes.size,
+            selected = {
+                if (follow) it == HybrisThemeState.darkPick || it == HybrisThemeState.lightPick
+                else it == HybrisThemeState.picked
+            },
+            label = { it.label },
+            onPick = { Appearance.setAppTheme(context, it) }
+        ) { choice, selected ->
+            val p = remember(choice, cover) { paletteOf(choice, cover) }
+            val shape = RoundedCornerShape(18.dp)
+            val background = p.halo?.let {
+                Modifier.background(Brush.verticalGradient(0f to it, 0.7f to p.background))
+            } ?: Modifier.background(p.background)
+            Box(
+                Modifier.fillMaxWidth().height(116.dp).clip(shape).then(background)
+                    .border(if (selected) 2.5.dp else 1.dp, if (selected) Accent else OutlineColor, shape)
+            ) {
+                Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                    Box(Modifier.size(38.dp, 7.dp).background(p.textPrimary, CircleShape))
+                    Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight().background(p.accent, RoundedCornerShape(6.dp)))
+                        Box(Modifier.weight(1f).fillMaxHeight().background(p.elevatedSurface, RoundedCornerShape(6.dp)))
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().height(16.dp).background(p.cardSurface, CircleShape).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(4) { i -> Box(Modifier.size(5.dp).background(if (i == 0) p.accent else p.textSecondary, CircleShape)) }
+                    }
+                }
+                if (selected) {
+                    Box(
+                        Modifier.align(Alignment.TopEnd).padding(8.dp).size(22.dp).background(Accent, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(HybrisIcons.Done, contentDescription = null, tint = OnAccent, modifier = Modifier.size(15.dp))
+                    }
+                }
+            }
         }
     }
-    Spacer(Modifier.height(20.dp))
-    Text(tr("Icona"), color = Color.White, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(12.dp))
-    ChoiceGrid(HybrisThemeChoice.iconChoices, selected = icon, label = { it.iconLabel }, onPick = { choice ->
-        val activity = context as? android.app.Activity ?: return@ChoiceGrid
-        Appearance.setIconTheme(activity, choice)
-        icon = Appearance.iconTheme(context)
-    }) { choice, isSel ->
-        // L'icona com'è sul telefono: fondo e simbolo; il simbolo si ingrandisce come fa il launcher (108/72).
-        Box(
-            Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(IconBackground)
-                .border(if (isSel) 3.dp else 1.dp, if (isSel) choice.base else Color.White.copy(alpha = 0.12f), CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painterResource(foregroundOf(choice)), contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }
-            )
+    CardGroup(
+        tr("Icona"),
+        note = tr("Cambiando icona l'app si riapre (la musica continua). Su alcuni telefoni l'icona sulla schermata Home sparisce e va rimessa dall'elenco delle app.")
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
+            AppIcon.entries.forEach { choice ->
+                val sel = choice == icon
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                        .selectable(sel, role = Role.RadioButton) {
+                            val activity = context as? android.app.Activity ?: return@selectable
+                            Appearance.setIcon(activity, choice)
+                            icon = Appearance.icon(context)
+                        }
+                        .padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(Modifier.border(2.dp, if (sel) Accent else Color.Transparent, RoundedCornerShape(18.dp)).padding(4.dp)) { AppIconTile(choice, 46.dp) }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        choice.label, color = if (sel) TextPrimary else TextSecondary, fontSize = 12.sp, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal
+                    )
+                }
+            }
         }
     }
-    Spacer(Modifier.height(8.dp))
-    Text(
-        tr("Cambiando icona l'app si riapre (la musica continua). Su alcuni telefoni l'icona sulla schermata Home sparisce e va rimessa dall'elenco delle app."),
-        color = TextSecondary, fontSize = 12.sp
-    )
-    Spacer(Modifier.height(20.dp))
     WidgetStyleSection()
+}
+
+/** L'icona dell'app disegnata come sul telefono; il simbolo si ingrandisce come fa il launcher (108/72). */
+@Composable
+internal fun AppIconTile(icon: AppIcon, size: Dp) {
+    val shape = RoundedCornerShape(size * 0.28f)
+    Box(Modifier.size(size).clip(shape).background(IconBackground).border(1.dp, TextPrimary.copy(alpha = 0.12f), shape), contentAlignment = Alignment.Center) {
+        Image(
+            painterResource(icon.foreground), contentDescription = null, contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.5f; scaleY = 1.5f }
+        )
+    }
 }
 
 /** Stile del widget "In ascolto". */
@@ -121,14 +167,11 @@ private fun WidgetStyleSection() {
     val context = LocalContext.current
     var style by remember { mutableStateOf(com.hybris.app.widget.WidgetStyle.saved(context)) }
     val shown = style
-    Text(tr("Stile del widget"), color = Color.White, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(4.dp))
-    Text(
-        tr("Il widget si adatta alla grandezza che gli dai sulla schermata Home: barra, quadrato piccolo, medio con gli ascoltati di recente o grande."),
-        color = TextSecondary, fontSize = 12.sp
-    )
-    Spacer(Modifier.height(10.dp))
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    CardGroup(
+        tr("Stile del widget"),
+        note = tr("Il widget si adatta alla grandezza che gli dai sulla schermata Home: barra, quadrato piccolo, medio con gli ascoltati di recente o grande.")
+    ) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         com.hybris.app.widget.WidgetStyle.entries.forEach { s ->
             val sel = s == shown
             Column(
@@ -148,11 +191,12 @@ private fun WidgetStyleSection() {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     s.label, fontSize = 12.sp,
-                    color = if (sel) Color.White else TextSecondary,
+                    color = if (sel) TextPrimary else TextSecondary,
                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal
                 )
             }
         }
+    }
     }
 }
 
@@ -168,59 +212,48 @@ private fun WidgetStylePreview(style: com.hybris.app.widget.WidgetStyle, selecte
     }
     Box(
         Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(12.dp)).then(bg)
-            .border(if (selected) 2.dp else 1.dp, if (selected) Color.White else Color.White.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+            .border(if (selected) 2.dp else 1.dp, if (selected) Accent else OutlineColor, RoundedCornerShape(12.dp))
             .padding(8.dp)
     ) {
         if (style != com.hybris.app.widget.WidgetStyle.COPERTINA) Box(Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).background(cover))
         Box(
             Modifier.align(Alignment.TopEnd).size(18.dp).clip(CircleShape)
-                .background(if (style == com.hybris.app.widget.WidgetStyle.NOTTE) com.hybris.app.ui.theme.Accent else Color.White)
+                .background(if (style == com.hybris.app.widget.WidgetStyle.NOTTE) darkOf(LocalHybrisPalette.current).accent else Color.White)
         )
     }
-}
-
-private fun foregroundOf(choice: HybrisThemeChoice) = when (choice) {
-    // Verde e Oro: icone tolte nella 1.26, i loro alias mostrano la Cromatica.
-    HybrisThemeChoice.ADATTIVO, HybrisThemeChoice.VERDE, HybrisThemeChoice.ORO -> R.mipmap.ic_launcher_foreground_adattivo
-    HybrisThemeChoice.EMERALD -> R.mipmap.ic_launcher_foreground_emerald
-    HybrisThemeChoice.INDIGO -> R.mipmap.ic_launcher_foreground_indigo
-    HybrisThemeChoice.CYAN -> R.mipmap.ic_launcher_foreground_cyan
-    HybrisThemeChoice.AMBER -> R.mipmap.ic_launcher_foreground_amber
-    // Colori solo per l'app: non sono tra le icone.
-    HybrisThemeChoice.CORALLO, HybrisThemeChoice.LAVANDA, HybrisThemeChoice.CREMISI -> R.mipmap.ic_launcher_foreground_adattivo
 }
 
 /** Fondo delle icone adattive (ic_launcher_background), uguale per tutte. */
 private val IconBackground = Color(0xFF121212)
 
-/** Griglia a tre colonne: anteprima e nome sotto; il nome della scelta attiva è in grassetto. */
 @Composable
-private fun ChoiceGrid(
-    choices: List<HybrisThemeChoice>,
-    selected: HybrisThemeChoice,
-    label: (HybrisThemeChoice) -> String = { it.label },
-    onPick: (HybrisThemeChoice) -> Unit,
-    preview: @Composable (HybrisThemeChoice, Boolean) -> Unit
+private fun <T> ChoiceGrid(
+    choices: List<T>,
+    columns: Int,
+    selected: (T) -> Boolean,
+    label: (T) -> String,
+    onPick: (T) -> Unit,
+    preview: @Composable (T, Boolean) -> Unit
 ) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { choice ->
-                    val isSel = choice == selected
+                    val isSel = selected(choice)
                     Column(
                         Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(RoundedCornerShape(20.dp))
                             .selectable(selected = isSel, role = Role.RadioButton, onClick = { onPick(choice) })
-                            .padding(vertical = 8.dp),
+                            .padding(4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         preview(choice, isSel)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            label(choice), fontSize = 12.sp,
-                            color = if (isSel) Color.White else TextSecondary,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+                            label(choice), fontSize = 14.sp, textAlign = TextAlign.Center,
+                            color = if (isSel) TextPrimary else TextSecondary,
+                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
                 }

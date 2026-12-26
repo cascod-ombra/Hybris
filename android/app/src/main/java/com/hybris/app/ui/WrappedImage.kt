@@ -173,7 +173,7 @@ internal object WrappedImageRenderer {
 
         val titleP = paint(84f, true)
         val titleLines = wrapText(titleP, data.title, inner, 2)
-        val minutesP = paint(150f, true).apply { color = mix(colors.getOrNull(1) ?: Color.White, Color.White, 0.55f) }
+        val minutesP = paint(150f, true)
         val minutesText = fitText(minutesP, data.minutes, inner)
         val topY = 250
         val bottomY = WRAPPED_IMAGE_H - 140
@@ -235,11 +235,6 @@ internal object WrappedImageRenderer {
         list(tr("I tuoi artisti top"), data.artistRows, true)
         list(tr("Le tue canzoni top"), data.trackRows, false)
         return bmp
-    }
-
-    private fun mix(a: Color, b: Color, t: Float): Int {
-        val m = { x: Float, y: Float -> x + (y - x) * t }
-        return Color(m(a.red, b.red), m(a.green, b.green), m(a.blue, b.blue)).toArgb()
     }
 
     private fun drawCover(c: Canvas, x: Float, y: Float, size: Float, round: Boolean, title: String, cover: Bitmap?, surface: Color, accentLight: Color, initialPaint: TextPaint) {

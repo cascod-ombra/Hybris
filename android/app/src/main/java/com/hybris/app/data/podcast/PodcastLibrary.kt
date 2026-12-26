@@ -58,6 +58,12 @@ class PodcastLibrary private constructor(private val prefs: SharedPreferences) {
         else s.copy(shows = listOf(show) + s.shows)
     }
 
+    /** Corregge il nome di un programma seguito (fino alla 1.37 si salvava "Playlist"). */
+    fun fixTitle(id: String, title: String) {
+        val fixed = withTitle(_shelf.value.shows, id, title)
+        if (fixed != _shelf.value.shows) change { it.copy(shows = withTitle(it.shows, id, title)) }
+    }
+
     fun isSaved(id: String): Boolean = _shelf.value.episodes.any { it.id == id }
 
     fun toggleSaved(track: Track) = change { s ->
@@ -90,6 +96,9 @@ class PodcastLibrary private constructor(private val prefs: SharedPreferences) {
         private const val MIN_RESUME_MS = 10_000L
         /** Negli ultimi 30 secondi la puntata conta come finita. */
         private const val END_MARGIN_MS = 30_000L
+
+        internal fun withTitle(shows: List<PodcastItem>, id: String, title: String): List<PodcastItem> =
+            if (title.isBlank() || title == com.hybris.app.data.ytmusic.YouTubeMusicClient.NO_TITLE) shows else shows.map { if (it.id == id) it.copy(title = title) else it }
 
         /** Quanto conservare: 0 se appena iniziata o praticamente finita. */
         internal fun keepPosition(positionMs: Long, durationMs: Long): Long = when {

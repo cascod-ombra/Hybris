@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -22,51 +20,17 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Devices
-import androidx.compose.material.icons.outlined.DragHandle
-import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.collectAsState
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.material.icons.automirrored.rounded.Label
-import androidx.compose.material.icons.rounded.Lyrics
-import androidx.compose.material.icons.rounded.RemoveCircle
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -82,13 +46,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
-import com.hybris.app.model.RepeatModeUi
 import com.hybris.app.model.Track
 import com.hybris.app.ui.PlayerUiState
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.Danger
+import com.hybris.app.ui.theme.CoverPalettes
+import com.hybris.app.ui.theme.COVER_FADE_MS
+import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.i18n.tr
 
 /** Copertina ridimensionata da Coil alla dimensione esatta del componente. */
@@ -129,7 +97,7 @@ fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 1
 @Composable
 private fun CoverPlaceholder() {
     Box(Modifier.background(ElevatedSurface), contentAlignment = Alignment.Center) {
-        Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = TextSecondary)
+        Icon(HybrisIcons.Note, contentDescription = null, tint = TextSecondary)
     }
 }
 
@@ -195,7 +163,6 @@ fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(com.hybris.app.ui.theme.AppBackground)
             // Tenendo premuto si apre lo stesso menu dei tre puntini (non in modalità selezione).
             .combinedClickable(
                 onClick = if (elsewhere && plain) {
@@ -220,7 +187,7 @@ fun TrackRow(
     ) {
         if (onRemove != null) {
             IconButton(onClick = onRemove) {
-                Icon(Icons.Rounded.RemoveCircle, contentDescription = tr("Togli {0}", track.title), tint = com.hybris.app.ui.ExcludeRed)
+                Icon(HybrisIcons.RemoveCircleSolid, contentDescription = tr("Togli {0}", track.title), tint = Danger)
             }
         }
         if (selected != null) {
@@ -243,17 +210,19 @@ fun TrackRow(
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(
-                track.title,
-                color = if (isCurrent) Accent else Color.White,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                modifier = Modifier.scrollIfLong()
-            )
+            NowPlayingRow(isCurrent) {
+                Text(
+                    track.title,
+                    color = if (isCurrent) Accent else TextPrimary,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.scrollIfLong()
+                )
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (track.isOffline) {
                     Icon(
-                        Icons.Rounded.DownloadDone, contentDescription = tr("Offline"),
+                        HybrisIcons.DownloadDone, contentDescription = tr("Offline"),
                         tint = Accent, modifier = Modifier.size(14.dp)
                     )
                     Spacer(Modifier.width(4.dp))
@@ -274,33 +243,33 @@ fun TrackRow(
         }
         if (showHandle) {
             Icon(
-                Icons.Outlined.DragHandle, contentDescription = tr("Trascina per spostare"),
+                HybrisIcons.Drag, contentDescription = tr("Trascina per spostare"),
                 tint = TextSecondary, modifier = Modifier.padding(start = 8.dp).size(28.dp)
             )
         }
         if (!plain) return@Row
         IconButton(onClick = { actions.onToggleFavorite(track) }) {
             Icon(
-                if (track.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                if (track.isFavorite) HybrisIcons.HeartSolid else HybrisIcons.Heart,
                 contentDescription = tr("Preferito"),
                 tint = if (track.isFavorite) Accent else TextSecondary
             )
         }
         Box {
             IconButton(onClick = { menuOpen = true }) {
-                Icon(Icons.Rounded.MoreVert, contentDescription = tr("Altre azioni"), tint = TextSecondary)
+                Icon(HybrisIcons.More, contentDescription = tr("Altre azioni"), tint = TextSecondary)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 if (track.isOffline) {
                     DropdownMenuItem(
-                        text = { Text(tr("Elimina download")) },
-                        leadingIcon = { Icon(Icons.Rounded.Delete, null) },
+                        text = { Text(tr("Elimina download"), color = Danger) },
+                        leadingIcon = { Icon(HybrisIcons.Delete, null, tint = Danger) },
                         onClick = { menuOpen = false; actions.onDeleteDownload(track) }
                     )
                 } else {
                     DropdownMenuItem(
                         text = { Text(if (isDownloading) tr("Download in corso…") else tr("Scarica offline")) },
-                        leadingIcon = { Icon(Icons.Rounded.Download, null) },
+                        leadingIcon = { Icon(HybrisIcons.Download, null) },
                         enabled = !isDownloading,
                         onClick = { menuOpen = false; actions.onDownload(track) }
                     )
@@ -308,21 +277,21 @@ fun TrackRow(
                 actions.onPlayNext?.let { next ->
                     DropdownMenuItem(
                         text = { Text(tr("Riproduci dopo")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistPlay, null) },
+                        leadingIcon = { Icon(HybrisIcons.PlayNext, null) },
                         onClick = { menuOpen = false; next(track) }
                     )
                 }
                 actions.onAddToQueue?.let { add ->
                     DropdownMenuItem(
                         text = { Text(tr("Aggiungi in coda")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                        leadingIcon = { Icon(HybrisIcons.Queue, null) },
                         onClick = { menuOpen = false; add(track) }
                     )
                 }
                 actions.onShowLinks?.let { show ->
                     DropdownMenuItem(
                         text = { Text(tr("Vai all'artista o all'album")) },
-                        leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                        leadingIcon = { Icon(HybrisIcons.Person, null) },
                         onClick = { menuOpen = false; show(track) }
                     )
                 }
@@ -332,14 +301,14 @@ fun TrackRow(
                     if (names.size <= 1) {
                         DropdownMenuItem(
                             text = { Text(tr("Vai all'artista")) },
-                            leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                            leadingIcon = { Icon(HybrisIcons.Person, null) },
                             onClick = { menuOpen = false; open(track, names.firstOrNull()?.name ?: track.artist, null) }
                         )
                     } else {
                         names.forEach { p ->
                             DropdownMenuItem(
                                 text = { Text(tr("Vai a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                                leadingIcon = { Icon(HybrisIcons.Person, null) },
                                 onClick = { menuOpen = false; open(track, p.name, null) }
                             )
                         }
@@ -348,19 +317,19 @@ fun TrackRow(
                 actions.onEditTags?.let { edit ->
                     DropdownMenuItem(
                         text = { Text(tr("Tag…")) },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Label, null) },
+                        leadingIcon = { Icon(HybrisIcons.Tag, null) },
                         onClick = { menuOpen = false; edit(track) }
                     )
                 }
                 DropdownMenuItem(
                     text = { Text(tr("Aggiungi a playlist")) },
-                    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) },
+                    leadingIcon = { Icon(HybrisIcons.PlaylistAdd, null) },
                     onClick = { menuOpen = false; actions.onAddToPlaylist(track) }
                 )
                 actions.onRemoveFromPlaylist?.let { remove ->
                     DropdownMenuItem(
-                        text = { Text(tr("Rimuovi dalla playlist")) },
-                        leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, null) },
+                        text = { Text(tr("Rimuovi dalla playlist"), color = Danger) },
+                        leadingIcon = { Icon(HybrisIcons.RemoveCircle, null, tint = Danger) },
                         onClick = { menuOpen = false; remove(track) }
                     )
                 }
@@ -441,16 +410,17 @@ fun SwipeToQueue(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = if (isRight) Arrangement.Start else Arrangement.End
             ) {
-                val tint = if (reached) com.hybris.app.ui.theme.OnAccent else Color.White
+                val tint = if (reached) com.hybris.app.ui.theme.OnAccent else TextPrimary
                 Icon(
-                    if (isRight) Icons.AutoMirrored.Rounded.QueueMusic else Icons.AutoMirrored.Rounded.PlaylistPlay,
+                    if (isRight) HybrisIcons.Queue else HybrisIcons.PlayNext,
                     contentDescription = null, tint = tint
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(if (isRight) tr("In coda") else tr("Riproduci dopo"), color = tint, fontWeight = FontWeight.Medium)
             }
         }
-        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(offset.value.roundToInt(), 0) }) {
+        Box(Modifier.offset { androidx.compose.ui.unit.IntOffset(offset.value.roundToInt(), 0) }
+            .then(if (v != 0f) Modifier.background(AppBackground) else Modifier)) {
             content()
         }
     }
@@ -459,6 +429,7 @@ fun SwipeToQueue(
 @Composable
 fun MiniPlayer(
     state: PlayerUiState,
+    hazeState: dev.chrisbanes.haze.HazeState,
     positionMs: Long,
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
@@ -471,21 +442,19 @@ fun MiniPlayer(
     val connected = (androidx.compose.ui.platform.LocalContext.current.applicationContext as com.hybris.app.MusicApp)
         .connect.link.collectAsState().value is com.hybris.app.data.connect.ConnectLink.Online ||
         com.hybris.app.data.cast.CastHub.status.collectAsState().value is com.hybris.app.data.cast.CastStatus.On
-    // Fondo del colore della copertina (scurito), come nei player moderni; grigio finché non è pronto.
-    val tint = rememberCoverColor(track.lowResThumbUrl, settleMs = com.hybris.app.ui.MINI_PLAYER_SETTLE_MS)
-    val background by androidx.compose.animation.animateColorAsState(tint ?: CardSurface, androidx.compose.animation.core.tween(com.hybris.app.ui.MINI_PLAYER_TINT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "miniTint")
+    val shape = RoundedCornerShape(20.dp)
+    Box {
+    MiniGlass(track.lowResThumbUrl, hazeState, shape, Modifier.matchParentSize())
     Column(
         Modifier
-            .shadow(20.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black.copy(alpha = 0.2f), spotColor = Color.Black.copy(alpha = 0.2f))
-            .clip(RoundedCornerShape(16.dp))
-            .background(background)
+            .clip(shape)
             .clickable(onClick = onOpen)
     ) {
         Row(
             Modifier.padding(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            CoverImage(track.lowResThumbUrl, Modifier.size(44.dp))
+            CoverImage(track.lowResThumbUrl, Modifier.size(44.dp), cornerRadius = 12.dp)
             Spacer(Modifier.width(10.dp))
             // Come su Spotify: titolo e artista scorrono col dito ed entra il brano accanto.
             TrackSwipe(
@@ -505,27 +474,39 @@ fun MiniPlayer(
                 }
                 Column(Modifier.fillMaxWidth()) {
                     Text(t?.title.orEmpty(), color = Color.White, maxLines = 1, modifier = if (page == SwipePage.CURRENT) Modifier.scrollIfLong(forever = true) else Modifier, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(t?.artist.orEmpty(), color = Color.White.copy(alpha = 0.72f), maxLines = 1, modifier = if (page == SwipePage.CURRENT) Modifier.scrollIfLong(forever = true) else Modifier, fontSize = 12.sp)
+                    Text(t?.artist.orEmpty(), color = CoverPalettes.MINI_SECONDARY, maxLines = 1, modifier = if (page == SwipePage.CURRENT) Modifier.scrollIfLong(forever = true) else Modifier, fontSize = 12.sp)
                 }
             }
             // Connect come in Spotify: apre i dispositivi; col colore del tema quando collegato al PC.
-            IconButton(onClick = onConnect) {
-                Icon(Icons.Outlined.Devices, contentDescription = "Connect", tint = if (connected) Accent else Color.White)
+            IconButton(onClick = onConnect, modifier = Modifier.activeDot(connected)) {
+                Icon(HybrisIcons.Devices, contentDescription = "Connect", tint = if (connected) Accent else Color.White)
             }
             PlayPauseIcon(state, onPlayPause, size = 40.dp, filled = false)
             IconButton(onClick = onNext, enabled = state.hasNext) {
-                Icon(Icons.Rounded.SkipNext, contentDescription = tr("Successivo"), tint = Color.White)
+                Icon(HybrisIcons.Next, contentDescription = tr("Successivo"), tint = Color.White)
             }
         }
         val progress = if (state.durationMs > 0) (positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
         LinearProgressIndicator(
             progress = { progress },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp).padding(bottom = 3.dp).height(2.dp).clip(CircleShape),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 3.dp).height(2.dp).clip(CircleShape),
             color = Color.White,
             trackColor = Color.White.copy(alpha = 0.22f),
             drawStopIndicator = {}
         )
     }
+    }
+}
+
+/**
+ * Vetro del mini player: come la barra delle schede, ma tinto dalla copertina; grigio finché il colore
+ * non è pronto. Sta da solo perché mentre il colore si dissolve si ridisegni questo e non tutto il mini player.
+ */
+@Composable
+private fun MiniGlass(coverUrl: String?, hazeState: dev.chrisbanes.haze.HazeState, shape: RoundedCornerShape, modifier: Modifier) {
+    val tint = rememberCoverColor(coverUrl, settleMs = com.hybris.app.ui.MINI_PLAYER_SETTLE_MS)
+    val color by androidx.compose.animation.animateColorAsState(tint ?: CardSurface, androidx.compose.animation.core.tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "miniTint")
+    Box(modifier.appleGlass(hazeState, shape, CoverPalettes.miniTone(color).copy(alpha = CoverPalettes.MINI_VEIL)))
 }
 
 @Composable
@@ -536,7 +517,7 @@ private fun PlayPauseIcon(state: PlayerUiState, onClick: () -> Unit, size: Dp, f
         }
         return
     }
-    val icon = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow
+    val icon = if (state.isPlaying) HybrisIcons.Pause else HybrisIcons.Play
     val label = if (state.isPlaying) tr("Pausa") else tr("Riproduci")
     if (filled) {
         Box(

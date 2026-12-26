@@ -60,6 +60,7 @@ import com.hybris.app.MusicApp
 import com.hybris.app.R
 import com.hybris.app.player.PlaybackStateStore
 import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.darkOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -77,7 +78,7 @@ class HybrisWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val style = WidgetStyle.effective(WidgetStyle.saved(context), HybrisThemeState.premiumUnlocked)
+        val style = WidgetStyle.saved(context)
         provideContent {
             val source by NowPlayingWidgetState.source.collectAsState()
             // Senza servizio si legge l'ultima coda salvata (file su disco: fuori dal main thread).
@@ -218,8 +219,9 @@ class HybrisWidget : GlanceAppWidget() {
     /** Play/Pausa in un cerchio pieno: bianco con icona nera (Notte: colore dell'app). */
     @Composable
     private fun PlayCircle(b: Buttons, style: WidgetStyle, side: Dp) {
-        val fill = if (style == WidgetStyle.NOTTE) com.hybris.app.ui.theme.Accent else Color.White
-        val ink = if (style == WidgetStyle.NOTTE) com.hybris.app.ui.theme.OnAccent else Color.Black
+        val night = if (style == WidgetStyle.NOTTE) darkOf(HybrisThemeState.palette) else null
+        val fill = night?.accent ?: Color.White
+        val ink = night?.onAccent ?: Color.Black
         Box(
             modifier = GlanceModifier.size(side).cornerRadius(side / 2).background(fill).clickable(b.play),
             contentAlignment = Alignment.Center

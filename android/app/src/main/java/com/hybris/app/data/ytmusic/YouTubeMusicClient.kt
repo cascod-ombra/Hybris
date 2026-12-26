@@ -249,7 +249,20 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
     suspend fun podcastEpisodes(show: PodcastItem): PlaylistPage {
         val page = playlist(show.id)
         page.tracks.forEach { com.hybris.app.data.extractor.Podcasts.add(it.id) }
-        return page
+        // Letta come playlist, la pagina di un programma non ha titolo: vale quello già noto. Se manca,
+        // o se è il segnaposto salvato per errore fino alla 1.37, si legge dalla pagina del programma.
+        val title = show.title.takeUnless { it.isBlank() || it == NO_TITLE } ?: showTitle(show.id) ?: page.title
+        return page.copy(title = title)
+    }
+
+    private suspend fun showTitle(id: String): String? = withContext(Dispatchers.IO) {
+        try {
+            post("browse") { put("browseId", "MPSP" + id.removePrefix("VL")) }
+                .path("contents", "twoColumnBrowseResultsRenderer")?.let(::playlistHeader)
+                ?.let { runsText(it.obj("title")) }?.ifBlank { null }
+        } catch (e: IOException) {
+            null
+        }
     }
 
     suspend fun artist(browseId: String): ArtistPage = withContext(Dispatchers.IO) {
@@ -422,7 +435,7 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         val visitor = json.obj("responseContext").strOrNull("visitorData")
         val header = playlistHeader(two)
         val thumb = bestThumb(header?.obj("thumbnail"), preferWidth = 544)
-        val title = runsText(header?.obj("title")).ifBlank { "Playlist" }
+        val title = runsText(header?.obj("title")).ifBlank { NO_TITLE }
         val firstItems = two.path("secondaryContents", "sectionListRenderer")
             ?.arr("contents").objects()
             .flatMap { sec ->
@@ -893,6 +906,8 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         private const val PAGE_ARTIST = "MUSIC_PAGE_TYPE_ARTIST"
         private const val PAGE_ALBUM = "MUSIC_PAGE_TYPE_ALBUM"
         private const val PAGE_PLAYLIST = "MUSIC_PAGE_TYPE_PLAYLIST"
+        /** Titolo quando YouTube non lo manda. */
+        const val NO_TITLE = "Playlist"
         private const val PAGE_PODCAST_SHOW = "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
         private const val PAGE_EPISODE = "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
         private const val VIDEO_EPISODE = "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"

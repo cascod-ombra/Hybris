@@ -94,7 +94,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
 
     // Media3: tutte e quattro allineate alla stessa versione
     val media3 = "1.5.1"

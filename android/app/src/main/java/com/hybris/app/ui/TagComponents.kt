@@ -1,5 +1,7 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.theme.pageBackgroundHere
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
@@ -19,11 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Block
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -55,13 +52,12 @@ import com.hybris.app.data.tags.Tags
 import com.hybris.app.model.Track
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
-import com.hybris.app.ui.theme.ElevatedSurface
-import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.Danger
+import com.hybris.app.ui.theme.OnDanger
+import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.i18n.tr
-
-/** Rosso per i tag esclusi. */
-val ExcludeRed = Color(0xFFE5484D)
 
 /** Filtro per lista, conservato anche ruotando lo schermo; [key] separa le liste. */
 @Composable
@@ -87,16 +83,16 @@ fun TagFilterBar(
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val lit = open || filter.isActive
-    Column(Modifier.fillMaxWidth().background(AppBackground)) {
+    Column(Modifier.fillMaxWidth().pageBackgroundHere()) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = { open = !open }) {
                 Icon(
-                    if (lit) Icons.Outlined.LocalOffer else Icons.Outlined.LocalOffer,
+                    HybrisIcons.Tag,
                     contentDescription = if (open) tr("Chiudi filtro per tag") else tr("Filtra per tag"),
-                    tint = if (lit) Accent else Color.White,
+                    tint = if (lit) Accent else TextPrimary,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -108,11 +104,11 @@ fun TagFilterBar(
                         count.isEmpty() -> filter.describe()
                         else -> "${filter.describe()} · $count"
                     },
-                    color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onChange(TagFilter()) }) {
-                    Text(tr("Azzera"), color = Color.White, fontSize = 13.sp)
+                    Text(tr("Azzera"), color = TextPrimary, fontSize = 13.sp)
                 }
             }
         }
@@ -126,7 +122,7 @@ fun TagFilterBar(
             return@Column
         }
         TagChipRow(tr("Includi"), available, filter.include, Accent, com.hybris.app.ui.theme.OnAccent, null) { onChange(filter.toggleInclude(it)) }
-        TagChipRow(tr("Escludi"), available, filter.exclude, ExcludeRed, Color.White, Icons.Outlined.Block) { onChange(filter.toggleExclude(it)) }
+        TagChipRow(tr("Escludi"), available, filter.exclude, Danger, OnDanger, HybrisIcons.Block) { onChange(filter.toggleExclude(it)) }
         if (filter.include.size >= 2) {
             TextButton(
                 onClick = { onChange(filter.copy(matchAll = !filter.matchAll)) },
@@ -167,7 +163,7 @@ private fun TagChipRow(
                     } else null,
                     colors = FilterChipDefaults.filterChipColors(
                         containerColor = CardSurface,
-                        labelColor = Color.White,
+                        labelColor = TextPrimary,
                         selectedContainerColor = selectedColor,
                         selectedLabelColor = selectedText,
                         selectedLeadingIconColor = selectedText
@@ -185,7 +181,7 @@ fun TagLine(tags: Set<String>, modifier: Modifier = Modifier, fontSize: Int = 12
     if (tags.isEmpty()) return
     Text(
         tags.sorted().joinToString("  ") { Tags.label(it) },
-        color = Accent.copy(alpha = 0.85f), fontSize = fontSize.sp,
+        color = Accent, fontSize = fontSize.sp,
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier
     )
 }
@@ -226,7 +222,7 @@ fun TagEditorDialog(
                                 selected = true,
                                 onClick = { onRemove(tag) },
                                 label = { Text(Tags.label(tag)) },
-                                trailingIcon = { Icon(Icons.Outlined.Close, tr("Togli {0}", Tags.label(tag)), Modifier.size(16.dp)) },
+                                trailingIcon = { Icon(HybrisIcons.Close, tr("Togli {0}", Tags.label(tag)), Modifier.size(16.dp)) },
                                 colors = InputChipDefaults.inputChipColors(
                                     selectedContainerColor = Accent,
                                     selectedLabelColor = com.hybris.app.ui.theme.OnAccent,
@@ -242,15 +238,15 @@ fun TagEditorDialog(
                     onValueChange = { text = it },
                     singleLine = true,
                     label = { Text(tr("Nuovo tag")) },
-                    placeholder = { Text(tr("es. corsa chill"), color = TextSecondary.copy(alpha = 0.6f)) },
+                    placeholder = { Text(tr("es. corsa chill"), color = TextSecondary) },
                     isError = invalid,
                     supportingText = if (invalid) {
-                        { Text(tr("Usa lettere, numeri, - o _"), color = ExcludeRed) }
+                        { Text(tr("Usa lettere, numeri, - o _"), color = Danger) }
                     } else null,
                     trailingIcon = {
                         val canAdd = text.isNotBlank() && !invalid
                         IconButton(onClick = submit, enabled = canAdd) {
-                            Icon(Icons.Outlined.Add, tr("Aggiungi tag"), tint = if (canAdd) Accent else TextSecondary)
+                            Icon(HybrisIcons.Add, tr("Aggiungi tag"), tint = if (canAdd) Accent else TextSecondary)
                         }
                     },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -267,7 +263,7 @@ fun TagEditorDialog(
                                 onClick = { onAdd(tag) },
                                 label = { Text(Tags.label(tag)) },
                                 colors = SuggestionChipDefaults.suggestionChipColors(
-                                    containerColor = CardSurface, labelColor = Color.White
+                                    containerColor = CardSurface, labelColor = TextPrimary
                                 )
                             )
                         }

@@ -1,5 +1,11 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.theme.LocalHybrisPalette
+import com.hybris.app.ui.theme.CoverPalettes
+import com.hybris.app.ui.components.PageHeader
+import com.hybris.app.ui.components.HybrisIcons
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.hybris.app.ui.components.NowPlayingRow
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
 import androidx.compose.foundation.background
@@ -28,11 +34,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AddCircleOutline
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -72,6 +73,7 @@ import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import kotlinx.coroutines.launch
 import com.hybris.app.i18n.tr
 
@@ -82,6 +84,7 @@ sealed interface Detail {
     data class Playlist(val id: String, val title: String) : Detail
     data class Discography(val browseId: String, val params: String?, val title: String) : Detail
     data object Stats : Detail
+    data object History : Detail
     data class Category(val key: String, val title: String) : Detail
     /** Programma podcast: [id] è la sua playlist di puntate. */
     data class Podcast(val id: String, val title: String, val author: String, val thumbUrl: String) : Detail
@@ -92,6 +95,7 @@ sealed interface Detail {
         is Playlist -> listOf("playlist", id, title, "")
         is Discography -> listOf("disco", browseId, title, params.orEmpty())
         Stats -> listOf("stats", "", "", "")
+        History -> listOf("history", "", "", "")
         is Category -> listOf("category", key, title, "")
         is Podcast -> listOf("podcast", id, title, author, thumbUrl)
     }.joinToString(SEP)
@@ -107,6 +111,7 @@ sealed interface Detail {
                 "playlist" -> Playlist(p[1], p[2])
                 "disco" -> Discography(p[1], p[3].ifEmpty { null }, p[2])
                 "stats" -> Stats
+                "history" -> History
                 "category" -> Category(p[1], p[2])
                 "podcast" -> Podcast(p[1], p[2], p[3], p.getOrElse(4) { "" })
                 else -> null
@@ -139,6 +144,7 @@ fun DetailScreen(
         is Detail.Playlist -> YtPlaylistScreen(detail, viewModel, nav, currentId, downloading, actions)
         is Detail.Discography -> DiscographyScreen(detail, viewModel, nav)
         Detail.Stats -> StatsScreen(viewModel, nav)
+        Detail.History -> HistoryScreen(viewModel, nav, currentId, downloading, actions)
         is Detail.Category -> CategoryScreen(detail, viewModel, nav)
         is Detail.Podcast -> PodcastShowScreen(detail, viewModel, nav, currentId)
     }
@@ -158,7 +164,7 @@ private fun <T> LoadingOr(
     val result by produceState<Result<T>?>(null, key, attempt) { value = load() }
     when (val r = result) {
         null -> Column(Modifier.fillMaxSize()) {
-            BackBar(onBack)
+            PageHeader(null, onBack)
             Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
             }
@@ -167,7 +173,7 @@ private fun <T> LoadingOr(
             onSuccess = { content(it) },
             onFailure = { e ->
                 Column(Modifier.fillMaxSize()) {
-                    BackBar(onBack)
+                    PageHeader(null, onBack)
                     EmptyState(tr("Impossibile caricare la pagina"), viewModel.error(e))
                     TextButton(onClick = { attempt++ }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text(tr("Riprova"), color = Accent)
@@ -175,16 +181,6 @@ private fun <T> LoadingOr(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun BackBar(onBack: () -> Unit, title: String? = null) {
-    Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
-        if (title != null) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
-        }
     }
 }
 
@@ -234,17 +230,18 @@ private fun ArtistContent(
             Box(Modifier.fillMaxWidth().height(300.dp)) {
                 CoverImage(page.imageUrl, Modifier.fillMaxSize(), cornerRadius = 0.dp)
                 Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.verticalGradient(0.35f to Color.Transparent, 1f to AppBackground)
+                    // Tre colori al massimo per sfumatura: con quattro il rendering software dell'emulatore si chiude.
+                    Modifier.fillMaxWidth().fillMaxHeight(0.65f).align(Alignment.BottomCenter).background(
+                        Brush.verticalGradient(0f to AppBackground.copy(alpha = 0f), 0.51f to AppBackground.copy(alpha = 0.85f), 1f to AppBackground)
                     )
                 )
                 IconButton(
                     onClick = nav.back,
                     modifier = Modifier.statusBarsPadding().padding(4.dp)
                         .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-                ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White) }
+                ) { Icon(HybrisIcons.Back, tr("Indietro"), tint = Color.White) }
                 Text(
-                    page.name, color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black,
+                    page.name, color = TextPrimary, fontSize = 40.sp, fontWeight = FontWeight.Black,
                     lineHeight = 44.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp)
                 )
@@ -268,7 +265,7 @@ private fun ArtistContent(
                     ) {
                         Text(
                             if (following) tr("Segui già") else tr("Segui"),
-                            color = if (following) Accent else Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                            color = if (following) Accent else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold
                         )
                     }
                 }
@@ -455,7 +452,7 @@ private fun AboutCard(page: ArtistPage, description: String) {
         CoverImage(page.imageUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), cornerRadius = 0.dp)
         Column(Modifier.padding(16.dp)) {
             page.monthlyListeners?.let {
-                Text(it, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(it, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 Spacer(Modifier.height(8.dp))
             }
             Text(
@@ -558,7 +555,7 @@ private fun CollectionContent(
     onOwnerArtist: ((name: String, id: String?) -> Unit)? = null
 ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
-        item { BackBar(nav.back) }
+        item { PageHeader(null, nav.back) }
         item {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 CoverImage(coverUrl, Modifier.size(240.dp), cornerRadius = 22.dp)
@@ -566,18 +563,18 @@ private fun CollectionContent(
         }
         item {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (ownerLabel.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))
                     if (onOwnerArtist != null && ownerArtists.size > 1) {
                         // Album di più artisti: ogni nome apre la sua pagina.
                         com.hybris.app.ui.components.ArtistLinks(
                             text = ownerLabel, known = ownerArtists, onArtist = onOwnerArtist,
-                            color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold
+                            color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold
                         )
                     } else {
                         Text(
-                            ownerLabel, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                            ownerLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = if (onOwnerClick != null) Modifier.clickable(onClick = onOwnerClick) else Modifier
                         )
@@ -630,12 +627,12 @@ private fun DiscographyScreen(detail: Detail.Discography, viewModel: MainViewMod
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }) { BackBar(nav.back, detail.title) }
+            item(span = { GridItemSpan(maxLineSpan) }) { PageHeader(detail.title, nav.back, inset = 16.dp) }
             items(albums, key = { it.id }) { album ->
                 Column(Modifier.clickable { nav.album(album) }) {
                     CoverImage(album.thumbUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 16.dp)
                     Spacer(Modifier.height(6.dp))
-                    Text(album.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(album.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(album.subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 }
             }
@@ -651,7 +648,7 @@ fun GreenPlayButton(description: String, size: Dp = 56.dp, onClick: () -> Unit) 
         Modifier.size(size).clip(CircleShape).background(Accent).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Filled.PlayArrow, description, tint = com.hybris.app.ui.theme.OnAccent, modifier = Modifier.size(size * 0.55f))
+        Icon(HybrisIcons.Play, description, tint = com.hybris.app.ui.theme.OnAccent, modifier = Modifier.size(size * 0.55f))
     }
 }
 
@@ -663,7 +660,7 @@ fun ArtistCircle(artist: ArtistItem, onClick: () -> Unit) {
     ) {
         CoverImage(artist.thumbUrl, Modifier.size(130.dp), cornerRadius = 65.dp)
         Spacer(Modifier.height(6.dp))
-        Text(artist.name, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
+        Text(artist.name, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
         Text(tr("Artista"), color = TextSecondary, fontSize = 12.sp)
     }
 }
@@ -678,7 +675,7 @@ fun BrowseRow(thumbUrl: String?, title: String, subtitle: String, round: Boolean
         CoverImage(thumbUrl, Modifier.size(56.dp), cornerRadius = if (round) 28.dp else 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(title, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
     }
@@ -693,24 +690,29 @@ fun TopResultCard(top: TopResult, isCurrent: Boolean, onOpen: () -> Unit, onPlay
         is TopResult.Playlist -> Quad(top.item.thumbUrl, top.item.title, top.item.subtitle, false)
         is TopResult.Song -> Quad(top.track.highResThumbUrl, top.track.title, tr("Brano • {0}", top.track.artist), false)
     }
-    Box(
+    // La card prende un velo del colore della copertina, che sfuma verso destra.
+    val palette = LocalHybrisPalette.current
+    val cover = com.hybris.app.ui.components.rememberCoverColor(thumb)
+    val start by androidx.compose.animation.animateColorAsState(cover?.let { CoverPalettes.cardTint(palette, it) } ?: palette.cardSurface, label = "topTint")
+    Row(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp)).background(CardSurface)
+            .clip(RoundedCornerShape(20.dp))
+            .background(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(start, palette.cardSurface)))
             .clickable(onClick = onOpen)
-            .padding(16.dp)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column {
-            CoverImage(thumb, Modifier.size(96.dp), cornerRadius = if (round) 48.dp else 14.dp)
-            Spacer(Modifier.height(14.dp))
-            Text(
-                title, color = if (isCurrent) Accent else Color.White, fontSize = 26.sp,
-                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 64.dp)
-            )
+        CoverImage(thumb, Modifier.size(92.dp), cornerRadius = if (round) 46.dp else 12.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            NowPlayingRow(isCurrent) {
+                Text(title, color = TextPrimary, fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
             Spacer(Modifier.height(4.dp))
-            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 64.dp).scrollIfLong())
+            Text(subtitle, color = TextPrimary.copy(alpha = CoverPalettes.CARD_SECONDARY), fontSize = 14.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
-        Box(Modifier.align(Alignment.BottomEnd)) { GreenPlayButton(tr("Riproduci {0}", title), 48.dp, onPlay) }
+        Spacer(Modifier.width(12.dp))
+        GreenPlayButton(tr("Riproduci {0}", title), 48.dp, onPlay)
     }
 }
 

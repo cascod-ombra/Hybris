@@ -1,10 +1,15 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.ActionValueRow
+import com.hybris.app.ui.components.CardGroup
+import com.hybris.app.ui.components.InfoRow
+import com.hybris.app.ui.components.LinkRow
+import com.hybris.app.ui.components.SwitchRow
+import com.hybris.app.ui.components.HybrisIcons
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -12,7 +17,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,19 +24,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.CloudUpload
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,11 +39,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,15 +48,14 @@ import com.hybris.app.MusicApp
 import com.hybris.app.data.cloud.CloudCopy
 import com.hybris.app.data.cloud.FolderTarget
 import com.hybris.app.data.cloud.Part
-import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.GlassAlertDialog
-import com.hybris.app.ui.components.OutlinedButton
 import com.hybris.app.ui.components.TextButton
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.Danger
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 import com.hybris.app.i18n.tr
 import com.hybris.app.i18n.I18n
 
@@ -100,55 +92,34 @@ internal fun CloudSettingsSection() {
         }
     }
 
-    Text(tr("Le tue playlist al sicuro"), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-    Spacer(Modifier.height(4.dp))
-    Text(CLOUD_WHAT, color = TextSecondary, fontSize = 13.sp)
-    Spacer(Modifier.height(14.dp))
-    Section(tr("Come funziona"))
-    Text(cloudHow(), color = Color.White, fontSize = 14.sp)
-    Spacer(Modifier.height(10.dp))
-    ui.busy?.let { b ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(b, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        }
-        Spacer(Modifier.height(10.dp))
-    }
     val busy = ui.busy != null
-
-    Section(tr("Cartella del backup"))
-    if (!ui.linked) {
-        Info(tr("Nessuna cartella"), tr("Scegli dove salvare i file del backup."))
-        CloudButton(tr("Scegli la cartella"), Icons.Outlined.Folder, enabled = !busy) { picker.launch(null) }
-    } else {
-        Info(tr("Cartella"), ui.state.folderName.ifEmpty { tr("(senza nome)") })
-        Info(tr("Ultimo backup riuscito"), stamp(ui.state.lastBackupAt))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            CloudButton(tr("Salva ora"), Icons.Outlined.CloudUpload, enabled = !busy) { cloud.backupNow() }
-            CloudButton(tr("Ripristina"), Icons.Outlined.CloudDownload, enabled = !busy) { dialog = "restore" }
-            CloudButton(tr("Cambia cartella"), Icons.Outlined.Folder, enabled = !busy) { picker.launch(null) }
+    CardGroup(tr("Backup in una cartella"), note = CLOUD_WHAT) {
+        if (!ui.linked) ActionValueRow(tr("Cartella del backup"), tr("Nessuna cartella"), tr("Scegli"), enabled = !busy) { picker.launch(null) }
+        else {
+            ActionValueRow(tr("Cartella"), ui.state.folderName.ifEmpty { tr("(senza nome)") }, tr("Cambia"), enabled = !busy) { picker.launch(null) }
+            ActionValueRow(tr("Ultimo backup riuscito"), stamp(ui.state.lastBackupAt), tr("Salva ora"), enabled = !busy) { cloud.backupNow() }
+            SwitchRow(
+                tr("Dopo ogni modifica"),
+                tr("30 secondi dopo l'ultima modifica a playlist o preferiti, e una copia al giorno anche senza modifiche"),
+                ui.state.auto
+            ) { cloud.setAuto(it) }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            tr("Ripristinare aggiunge solo quello che manca: non cancella niente di quello che hai qui. Puoi scegliere la copia (la più recente di ogni dispositivo, o quella di un giorno degli ultimi 30) e cosa ripristinare. Non è una sincronizzazione: ogni dispositivo salva il suo file."),
-            color = TextSecondary, fontSize = 12.sp
-        )
-        Section(tr("Salvataggio automatico"))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(tr("Dopo ogni modifica"), color = Color.White, fontSize = 15.sp)
-                Text(tr("30 secondi dopo l'ultima modifica a playlist o preferiti, e una copia al giorno anche senza modifiche"), color = TextSecondary, fontSize = 12.sp)
+        ui.busy?.let { b ->
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(color = Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(b, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
             }
-            Switch(
-                checked = ui.state.auto, onCheckedChange = { cloud.setAuto(it) },
-                colors = SwitchDefaults.colors(checkedTrackColor = Accent, checkedThumbColor = com.hybris.app.ui.theme.OnAccent)
-            )
         }
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(onClick = { dialog = "unlink" }, enabled = !busy) { Text(tr("Smetti di usare la cartella"), color = Color.White) }
+        if (ui.state.lastError.isNotEmpty()) InfoRow(tr("Errore del {0}", stamp(ui.state.lastErrorAt)), ui.state.lastError)
     }
-    Footer(ui)
+    if (ui.linked) CardGroup(note = tr("Ripristinare aggiunge solo quello che manca: non cancella niente di quello che hai qui. Puoi scegliere la copia (la più recente di ogni dispositivo, o quella di un giorno degli ultimi 30) e cosa ripristinare. Non è una sincronizzazione: ogni dispositivo salva il suo file.")) {
+        LinkRow(HybrisIcons.Restore, tr("Ripristina"), enabled = !busy) { dialog = "restore" }
+        ActionValueRow(tr("Smetti di usare la cartella"), null, tr("Smetti"), enabled = !busy, danger = true) { dialog = "unlink" }
+    }
+    CardGroup(tr("Come funziona")) {
+        Text(cloudHow(), color = TextPrimary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+    }
 
     when (dialog) {
         "restore" -> RestoreDialog(onDismiss = { dialog = "" })
@@ -156,40 +127,9 @@ internal fun CloudSettingsSection() {
             onDismissRequest = { dialog = "" },
             title = { Text(tr("Smettere di usare la cartella?")) },
             text = { Text(tr("Hybris smette di salvare e dimentica la cartella. I file già salvati restano dove sono e puoi cancellarli da lì.")) },
-            confirmButton = { TextButton(onClick = { dialog = ""; cloud.unlink() }) { Text(tr("Smetti"), color = Color(0xFFFF6B6B)) } },
+            confirmButton = { TextButton(onClick = { dialog = ""; cloud.unlink() }) { Text(tr("Smetti"), color = Danger) } },
             dismissButton = { TextButton(onClick = { dialog = "" }) { Text(tr("Annulla"), color = Accent) } }
         )
-    }
-}
-
-@Composable
-private fun Footer(ui: com.hybris.app.data.cloud.CloudUi) {
-    if (ui.state.lastError.isNotEmpty()) {
-        Spacer(Modifier.height(12.dp))
-        Info(tr("Errore del {0}", stamp(ui.state.lastErrorAt)), ui.state.lastError)
-    }
-}
-
-@Composable
-private fun Section(title: String) {
-    Spacer(Modifier.height(18.dp))
-    Text(title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-    Spacer(Modifier.height(6.dp))
-}
-
-@Composable
-private fun Info(title: String, body: String) {
-    Text(title, color = TextSecondary, fontSize = 12.sp)
-    Text(body, color = Color.White, fontSize = 14.sp)
-    Spacer(Modifier.height(8.dp))
-}
-
-@Composable
-private fun CloudButton(label: String, icon: ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled) {
-        Icon(icon, contentDescription = null, tint = if (enabled) Accent else TextSecondary, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = if (enabled) Color.White else TextSecondary)
     }
 }
 
@@ -309,7 +249,7 @@ internal fun CloudFirstRestoreDialog() {
         title = { Text(tr("Ripristinare il backup?")) },
         text = {
             Text(
-                tr("Nella cartella c'è il backup di un altro dispositivo: {0}.\n\nRipristinarlo aggiunge a questo telefono le playlist, i preferiti, la cronologia e le impostazioni che mancano. Niente di quello che hai qui viene cancellato.\n\nPuoi farlo anche dopo da Impostazioni › Backup › Backup nella cartella.", copyLabel(copy)),
+                tr("Nella cartella c'è il backup di un altro dispositivo: {0}.\n\nRipristinarlo aggiunge a questo telefono le playlist, i preferiti, la cronologia e le impostazioni che mancano. Niente di quello che hai qui viene cancellato.\n\nPuoi farlo anche dopo da Impostazioni › Backup › Ripristina.", copyLabel(copy)),
                 fontSize = 14.sp
             )
         },

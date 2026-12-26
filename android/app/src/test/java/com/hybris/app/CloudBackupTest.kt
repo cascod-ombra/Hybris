@@ -582,7 +582,7 @@ class CloudBackupTest {
         val st = CloudFile.settings(bytes)!!
         assertEquals("lavanda", st.theme)
         assertEquals("DATA_SAVER", st.audioQuality)
-        assertEquals(com.hybris.app.ui.theme.HybrisThemeChoice.LAVANDA, com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(st.theme))
+        assertEquals(com.hybris.app.ui.theme.HybrisThemeChoice.PRUGNA, com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(st.theme))
         val snap = BackupRepository.decodeBytes(bytes)
         assertEquals("ascolti dal più vecchio", listOf("a", "d"), snap.plays.map { it.trackId })
         assertEquals(listOf("Viaggio", "Creata sul PC"), snap.playlists.map { it.name })

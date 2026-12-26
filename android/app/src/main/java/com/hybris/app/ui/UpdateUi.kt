@@ -1,26 +1,22 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.ActionValueRow
+import com.hybris.app.ui.components.CardGroup
+import com.hybris.app.ui.components.LinkRow
+import com.hybris.app.ui.components.HybrisIcons
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,12 +27,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -48,6 +40,8 @@ import com.hybris.app.MusicApp
 import com.hybris.app.data.update.AppUpdater
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.Danger
 import com.hybris.app.i18n.tr
 
 @Composable
@@ -78,7 +72,7 @@ internal fun CheckUpdatesButton() {
         },
         enabled = !state.checking && state.progress == null && !state.installing
     ) {
-        Text(if (state.checking) tr("Controllo…") else tr("Verifica aggiornamenti"), color = Color.White)
+        Text(if (state.checking) tr("Controllo…") else tr("Verifica aggiornamenti"), color = TextPrimary)
     }
     result?.let { Text(it, color = TextSecondary, fontSize = 13.sp) }
 }
@@ -89,20 +83,8 @@ internal fun UpdateRow() {
     val updater = rememberUpdater()
     val state by updater.state.collectAsStateWithLifecycle()
     val info = state.available ?: return
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = updater::openDialog)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(Icons.Outlined.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(18.dp))
-        Column(Modifier.weight(1f)) {
-            Text(tr("Installa nuova versione"), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(tr("Hybris {0} è disponibile", info.version), color = TextSecondary, fontSize = 13.sp)
-        }
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
+    CardGroup(modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)) {
+        LinkRow(HybrisIcons.Download, tr("Installa nuova versione"), info.version) { updater.openDialog() }
     }
 }
 
@@ -135,7 +117,7 @@ internal fun AppUpdateDialog() {
             Column {
                 Text(
                     tr("Ora hai la {0}.", BuildConfig.VERSION_NAME) + if (info.important) tr(" È un aggiornamento importante.") else "",
-                    color = Color.White, fontSize = 14.sp
+                    color = TextPrimary, fontSize = 14.sp
                 )
                 if (info.notes.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
@@ -150,13 +132,13 @@ internal fun AppUpdateDialog() {
                     }
                     state.progress != null -> {
                         Spacer(Modifier.height(14.dp))
-                        Text(tr("Scarico la nuova versione… {0} %", state.progress), color = Color.White, fontSize = 13.sp)
+                        Text(tr("Scarico la nuova versione… {0} %", state.progress), color = TextPrimary, fontSize = 13.sp)
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(progress = { (state.progress ?: 0) / 100f }, color = Accent, modifier = Modifier.fillMaxWidth())
                     }
                     state.installing -> {
                         Spacer(Modifier.height(14.dp))
-                        Text(tr("Conferma l'installazione nella finestra di Android. La libreria e le impostazioni restano."), color = Color.White, fontSize = 13.sp)
+                        Text(tr("Conferma l'installazione nella finestra di Android. La libreria e le impostazioni restano."), color = TextPrimary, fontSize = 13.sp)
                     }
                     !canInstall -> {
                         Spacer(Modifier.height(10.dp))
@@ -168,7 +150,7 @@ internal fun AppUpdateDialog() {
                 }
                 state.error?.let {
                     Spacer(Modifier.height(10.dp))
-                    Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                    Text(it, color = Danger, fontSize = 13.sp)
                 }
             }
         },
@@ -210,9 +192,9 @@ internal fun AppUpdateDialog() {
 
 /** Licenze di Hybris e dei componenti, dal file nell'APK (assets/THIRD_PARTY_LICENSES.txt). */
 @Composable
-internal fun LicensesButton() {
+internal fun LicensesRow() {
     var open by remember { mutableStateOf(false) }
-    androidx.compose.material3.OutlinedButton(onClick = { open = true }) { Text(tr("Licenze open source"), color = Color.White) }
+    ActionValueRow(tr("Licenze open source"), null, tr("Apri")) { open = true }
     if (!open) return
     val context = LocalContext.current
     val blocks = remember {
@@ -228,7 +210,7 @@ internal fun LicensesButton() {
                 item {
                     Text(
                         tr("Hybris è software libero: GNU General Public License, versione 3 o successiva. Codice: github.com/cascod-ombra/Hybris. Sotto, i componenti di terze parti e le loro licenze."),
-                        color = Color.White, fontSize = 13.sp
+                        color = TextPrimary, fontSize = 13.sp
                     )
                     Spacer(Modifier.height(10.dp))
                 }

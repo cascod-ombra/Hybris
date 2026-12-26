@@ -1,5 +1,6 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -34,9 +35,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +49,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -73,6 +70,7 @@ import com.hybris.app.ui.components.glassColor
 import com.hybris.app.ui.components.rememberBlurAvailable
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.hybris.app.i18n.tr
@@ -151,7 +149,7 @@ private fun SheetBody(
             .fillMaxWidth()
             .clip(shape)
             .background(glassColor(blur))
-            .border(1.dp, Glass.edge, shape)
+            .border(0.8.dp, Glass.edge, shape)
             // Tocchi dentro il pannello: non lo chiudono.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
             .draggable(
@@ -164,7 +162,7 @@ private fun SheetBody(
             .padding(bottom = 14.dp)
     ) {
         Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(width = 38.dp, height = 4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.35f)))
+            Box(Modifier.size(width = 38.dp, height = 4.dp).clip(CircleShape).background(TextPrimary.copy(alpha = 0.35f)))
         }
         TrackLinksList(track, viewModel, onArtist, onAlbum)
     }
@@ -238,9 +236,9 @@ fun TrackLinksList(
                     ) {
                         IconButton(onClick = { if (!saved) viewModel.saveAlbum(album) }) {
                             Icon(
-                                if (saved) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
+                                if (saved) HybrisIcons.CheckCircleSolid else HybrisIcons.AddCircle,
                                 contentDescription = if (saved) tr("Album già in libreria") else tr("Salva l'album in libreria"),
-                                tint = if (saved) Accent else Color.White,
+                                tint = if (saved) Accent else TextPrimary,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -271,7 +269,7 @@ private fun LinkRow(
         CoverImage(imageUrl, Modifier.size(56.dp), cornerRadius = if (round) 28.dp else 10.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
@@ -282,9 +280,9 @@ private fun LinkRow(
 @Composable
 private fun FollowPill(following: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val color = when {
-        !enabled -> Color.White.copy(alpha = 0.35f)
+        !enabled -> TextPrimary.copy(alpha = 0.35f)
         following -> Accent
-        else -> Color.White
+        else -> TextPrimary
     }
     Box(
         Modifier

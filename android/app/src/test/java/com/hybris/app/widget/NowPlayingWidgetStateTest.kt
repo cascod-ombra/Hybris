@@ -64,10 +64,7 @@ class NowPlayingWidgetStateTest {
     }
 
     @Test
-    fun proWidgetStylesFallBackToAdaptiveWithoutLicence() {
-        assertEquals(WidgetStyle.ADATTIVO, WidgetStyle.effective(WidgetStyle.COPERTINA, unlocked = false))
-        assertEquals(WidgetStyle.COPERTINA, WidgetStyle.effective(WidgetStyle.COPERTINA, unlocked = true))
-        assertEquals(WidgetStyle.ADATTIVO, WidgetStyle.effective(WidgetStyle.ADATTIVO, unlocked = false))
-        assertEquals(listOf(false, true, true, true), WidgetStyle.entries.map { it.premium })
+    fun allWidgetStylesKeepTheirSavedKeys() {
+        assertEquals(listOf("adattivo", "copertina", "notte", "vetro"), WidgetStyle.entries.map { it.key })
     }
 }

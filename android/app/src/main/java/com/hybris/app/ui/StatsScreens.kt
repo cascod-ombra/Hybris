@@ -1,5 +1,7 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.PageHeader
+import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.OutlinedButton
@@ -16,7 +18,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,10 +26,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -36,15 +35,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.KeyboardArrowLeft
-import androidx.compose.material.icons.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.LibraryAdd
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -81,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.hybris.app.data.local.TopArtistRow
 import com.hybris.app.data.local.TopTrackRow
 import com.hybris.app.data.stats.StatsPeriod
@@ -94,13 +85,15 @@ import com.hybris.app.ui.theme.CtaInk
 import com.hybris.app.ui.theme.StoryColors
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.ElevatedSurface
-import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.HybrisDarkTheme
 import kotlinx.coroutines.delay
 import java.time.format.TextStyle
 import java.util.Locale
 import com.hybris.app.i18n.tr
 import com.hybris.app.i18n.I18n
+import androidx.core.view.WindowCompat
 
 private val IT: Locale get() = I18n.locale
 
@@ -160,17 +153,9 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
         value = runCatching { viewModel.statsSummary(period, offset) }.getOrNull()
     }
 
-    LazyColumn(Modifier.fillMaxSize().background(AppBackground), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = nav.back) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, tr("Indietro"), tint = Color.White)
-                }
-                Text(tr("Le tue statistiche"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            }
+            PageHeader(tr("Le tue statistiche"), nav.back)
         }
         item {
             LazyRow(
@@ -191,19 +176,19 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (period != StatsPeriod.ALL) {
                     IconButton(onClick = { offset-- }) {
-                        Icon(Icons.Outlined.KeyboardArrowLeft, tr("Periodo precedente"), tint = Color.White)
+                        Icon(HybrisIcons.Back, tr("Periodo precedente"), tint = TextPrimary)
                     }
                 }
                 Text(
                     summary?.range?.label ?: " ",
-                    color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold,
+                    color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center, modifier = Modifier.weight(1f)
                 )
                 if (period != StatsPeriod.ALL) {
                     IconButton(onClick = { offset++ }, enabled = offset < 0) {
                         Icon(
-                            Icons.Outlined.KeyboardArrowRight, tr("Periodo successivo"),
-                            tint = if (offset < 0) Color.White else ElevatedSurface
+                            HybrisIcons.Chevron, tr("Periodo successivo"),
+                            tint = if (offset < 0) TextPrimary else ElevatedSurface
                         )
                     }
                 }
@@ -218,7 +203,7 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
             }
             s.isEmpty -> item {
                 Column(Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(tr("Nessun ascolto in questo periodo"), color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(tr("Nessun ascolto in questo periodo"), color = TextPrimary, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(
                         tr("Come su Spotify conta un brano ascoltato per almeno 30 secondi. I dati restano solo sul telefono."),
@@ -247,14 +232,14 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                                 onClick = { viewModel.playWrapped(s) },
                                 colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent)
                             ) {
-                                Icon(Icons.Filled.PlayArrow, null)
+                                Icon(HybrisIcons.Play, null)
                                 Spacer(Modifier.width(6.dp))
                                 Text(tr("Riproduci"), fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(onClick = { viewModel.saveWrapped(s) }) {
-                                Icon(Icons.Outlined.LibraryAdd, null, tint = Color.White)
+                                Icon(HybrisIcons.PlaylistAdd, null, tint = TextPrimary)
                                 Spacer(Modifier.width(6.dp))
-                                Text(tr("Salva playlist"), color = Color.White)
+                                Text(tr("Salva playlist"), color = TextPrimary)
                             }
                         }
                     }
@@ -304,7 +289,7 @@ private fun Kpi(label: String, value: String, note: String?, modifier: Modifier,
         modifier.clip(RoundedCornerShape(16.dp)).background(CardSurface).padding(12.dp)
     ) {
         Text(label, color = TextSecondary, fontSize = 12.sp)
-        Text(value, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(value, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         if (note != null) Text(note, color = noteColor, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -327,13 +312,13 @@ private fun WrappedCta(s: StatsSummary, onClick: () -> Unit) {
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Filled.AutoAwesome, null, tint = CtaInk, modifier = Modifier.size(32.dp))
+        Icon(HybrisIcons.Smart, null, tint = CtaInk, modifier = Modifier.size(32.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = CtaInk, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(tr("Guarda la storia dei tuoi ascolti"), color = CtaInk.copy(alpha = 0.75f), fontSize = 13.sp)
+            Text(tr("Guarda la storia dei tuoi ascolti"), color = CtaInk.copy(alpha = 0.8f), fontSize = 13.sp)
         }
-        Icon(Icons.Outlined.KeyboardArrowRight, null, tint = CtaInk)
+        Icon(HybrisIcons.Chevron, null, tint = CtaInk)
     }
 }
 
@@ -416,7 +401,7 @@ private fun TopTrackLine(rank: Int, row: TopTrackRow, onClick: () -> Unit) {
         CoverImage(row.thumbUrl, Modifier.size(48.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(row.title, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(row.title, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(row.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
         Text("${row.plays}×", color = TextSecondary, fontSize = 13.sp)
@@ -433,7 +418,7 @@ private fun TopArtistLine(rank: Int, row: TopArtistRow) {
         CoverImage(row.thumbUrl, Modifier.size(48.dp).clip(CircleShape), cornerRadius = 24.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(row.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+            Text(row.name, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(
                 tr("{0} · {1} brani", minutesLabel((row.listenedMs / 60_000L).toInt()), row.tracks),
                 color = TextSecondary, fontSize = 13.sp
@@ -454,35 +439,31 @@ fun WrappedBanners(viewModel: MainViewModel) {
     weekly?.let { w ->
         WrappedBannerCard(
             if (w.range.offset == 0) tr("La tua settimana finora") else tr("Il tuo Wrapped settimanale"),
-            "${w.range.label} · ${minutesLabel(w.minutes)}",
-            CtaColors,
-            ink = CtaInk
+            "${w.range.label} · ${minutesLabel(w.minutes)}"
         ) { open = w }
     }
     open?.let { s -> WrappedStory(s, viewModel) { open = null } }
 }
 
 @Composable
-private fun WrappedBannerCard(title: String, subtitle: String, colors: List<Color>, ink: Color = Color.White, onClick: () -> Unit) {
-    // Striscia compatta (1.21): una riga sola, alta circa la metà di prima.
+private fun WrappedBannerCard(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.horizontalGradient(colors))
+            .padding(start = 16.dp, end = 16.dp, top = 18.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(CardSurface)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Filled.AutoAwesome, null, tint = ink, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(title, color = ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-        Text(
-            "  ·  $subtitle", color = ink.copy(alpha = 0.8f), fontSize = 12.sp, maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-        )
-        Icon(Icons.Outlined.KeyboardArrowRight, null, tint = ink, modifier = Modifier.size(18.dp))
+        Icon(HybrisIcons.Smart, null, tint = Accent, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = TextPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Icon(HybrisIcons.Chevron, null, tint = TextSecondary, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -491,7 +472,7 @@ private fun WrappedBannerCard(title: String, subtitle: String, colors: List<Colo
 private class WrappedCard(val colors: List<Color>, val content: @Composable () -> Unit)
 
 @Composable
-fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Unit) {
+fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Unit) = HybrisDarkTheme(fullScreen = true) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var shareMenu by remember { mutableStateOf(false) }
@@ -519,7 +500,8 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
             }
         }
     }
-    val cards = remember(s) { buildCards(s) }
+    val story = StoryColors
+    val cards = remember(s, story) { buildCards(s, story) }
     var page by remember(s) { mutableIntStateOf(0) }
     var paused by remember { mutableStateOf(false) }
 
@@ -542,6 +524,16 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
     ) {
         val card = cards[page]
         val dialogView = LocalView.current
+        // Il dialog a tutto schermo ha una finestra propria.
+        LaunchedEffect(dialogView) {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window ?: return@LaunchedEffect
+            // La finestra non arriva sotto l'orologio: lì si vede la pagina, che nei temi chiari farebbe una striscia.
+            window.setDimAmount(1f)
+            WindowCompat.getInsetsController(window, dialogView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        }
         var topPad by remember { mutableStateOf(0.dp) }
         var bottomPad by remember { mutableStateOf(0.dp) }
         Box(
@@ -596,7 +588,7 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                         color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, tr("Chiudi"), tint = Color.White) }
+                    IconButton(onClick = onDismiss) { Icon(HybrisIcons.Close, tr("Chiudi"), tint = Color.White) }
                 }
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp), contentAlignment = Alignment.Center) {
                     card.content()
@@ -613,7 +605,7 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                         OutlinedButton(onClick = { viewModel.saveWrapped(s) }) { Text(tr("Salva"), color = Color.White) }
                         Box {
                             OutlinedButton(onClick = { shareMenu = true }) {
-                                Icon(Icons.Outlined.Share, tr("Condividi"), tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(HybrisIcons.Share, tr("Condividi"), tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                             DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
                                 DropdownMenuItem(text = { Text(tr("Condividi come immagine")) }, onClick = {
@@ -645,12 +637,11 @@ private const val STORY_MS = 6_000L
 
 private val PURPLE = listOf(Color(0xFF2D0B59), Color(0xFF7B2FF7))
 private val PINK = listOf(Color(0xFF5B0632), Color(0xFFF107A3))
-private val THEMED: List<Color> get() = StoryColors
 private val ORANGE = listOf(Color(0xFF5A1A00), Color(0xFFFF6B1A))
 private val BLUE = listOf(Color(0xFF041C4A), Color(0xFF2F6BFF))
 private val DARK = listOf(Color(0xFF000000), Color(0xFF282828))
 
-private fun buildCards(s: StatsSummary): List<WrappedCard> {
+private fun buildCards(s: StatsSummary, themed: List<Color>): List<WrappedCard> {
     if (s.isEmpty) {
         return listOf(WrappedCard(DARK) {
             BigText(tr("Ancora niente da raccontare"), tr("Ascolta qualche brano: il Wrapped si crea dai tuoi ascolti, solo sul telefono."))
@@ -666,7 +657,7 @@ private fun buildCards(s: StatsSummary): List<WrappedCard> {
     cards += WrappedCard(PURPLE) {
         BigText(tr("Il tuo Wrapped"), tr("{0}. Ecco com'è andata, tocca per andare avanti.", s.range.label))
     }
-    cards += WrappedCard(THEMED) {
+    cards += WrappedCard(themed) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(tr("Hai ascoltato"), color = Color.White, fontSize = 20.sp)
             Text(num(s.minutes), color = Color.White, fontSize = 72.sp, fontWeight = FontWeight.Black)
@@ -736,7 +727,7 @@ private fun buildCards(s: StatsSummary): List<WrappedCard> {
             }
         }
     }
-    cards += WrappedCard(THEMED) {
+    cards += WrappedCard(themed) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(tr("Esploratore"), color = Color.White, fontSize = 20.sp)
             Spacer(Modifier.height(12.dp))

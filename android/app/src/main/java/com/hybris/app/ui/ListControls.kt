@@ -1,5 +1,7 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.activeDot
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -15,11 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
@@ -27,7 +24,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hybris.app.i18n.tr
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
 
 /** Stato della lista nel player: suona proprio questa lista? È in casuale? */
 internal data class ListPlayback(val mine: Boolean, val playing: Boolean, val shuffled: Boolean)
@@ -75,7 +72,7 @@ internal fun ListPlayButton(
             label = "play-icon"
         ) { playing ->
             Icon(
-                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                if (playing) HybrisIcons.Pause else HybrisIcons.Play,
                 if (playing) tr("Pausa") else description,
                 tint = com.hybris.app.ui.theme.OnAccent,
                 modifier = Modifier.size(size * 0.55f)
@@ -88,14 +85,15 @@ internal fun ListPlayButton(
 @Composable
 internal fun ListShuffleButton(viewModel: MainViewModel, state: ListPlayback, enabled: Boolean = true, onShuffle: () -> Unit) {
     val tint by androidx.compose.animation.animateColorAsState(
-        if (state.shuffled) Accent else Color.White, tween(200), label = "shuffle-tint"
+        if (state.shuffled) Accent else TextPrimary, tween(200), label = "shuffle-tint"
     )
     IconButton(
         onClick = { if (state.mine) viewModel.setNormalShuffle(!state.shuffled) else onShuffle() },
+        modifier = Modifier.activeDot(state.shuffled),
         enabled = enabled
     ) {
         Icon(
-            com.hybris.app.ui.components.ShuffleGlyph,
+            HybrisIcons.Shuffle,
             if (state.shuffled) tr("Casuale attivo") else tr("Riproduzione casuale"),
             tint = tint, modifier = Modifier.size(28.dp)
         )
@@ -114,7 +112,7 @@ internal fun ListSaveButton(saved: Boolean, enabled: Boolean, onSave: () -> Unit
             label = "save-icon"
         ) { isSaved ->
             Icon(
-                if (isSaved) Icons.Filled.CheckCircle else Icons.Outlined.AddCircleOutline,
+                if (isSaved) HybrisIcons.CheckCircleSolid else HybrisIcons.AddCircle,
                 if (isSaved) tr("Salvata nella libreria") else tr("Salva nella libreria"),
                 tint = if (isSaved) Accent else TextSecondary,
                 modifier = Modifier.size(28.dp)

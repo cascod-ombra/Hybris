@@ -1,8 +1,12 @@
 package com.hybris.app.ui.components
 
+import com.hybris.app.ui.theme.panelDim
+import com.hybris.app.ui.theme.panelVeil
 import android.os.Build
 import android.view.WindowManager
+import androidx.compose.foundation.border
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -10,16 +14,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
-import com.hybris.app.ui.theme.ElevatedSurface
+import com.hybris.app.ui.theme.LocalHybrisPalette
 
 /**
- * Effetto vetro dei pannelli e delle finestre: fondo scuro semitrasparente con la schermata
+ * Effetto vetro dei pannelli e delle finestre: fondo semitrasparente con la schermata
  * sotto sfocata. La sfocatura la fa il sistema (Android 12+, "blur behind" della finestra):
  * costa poco perché è il compositore a farla, non l'app. Dove non c'è (Android 11 o meno,
  * risparmio energetico, alcuni telefoni) il fondo diventa quasi pieno, così il testo resta leggibile.
@@ -28,9 +33,15 @@ object Glass {
     /** Raggio della sfocatura dietro i pannelli. */
     val blurRadius = 48.dp
     /** Oscuramento della schermata sotto (0 = niente, 1 = nero). */
-    const val dim = 0.35f
-    /** Bordo sottile chiaro, come il riflesso sul bordo di un vetro. */
-    val edge = Color.White.copy(alpha = 0.09f)
+    val dim: Float @Composable get() = LocalHybrisPalette.current.panelDim
+    val edge: Brush
+        @Composable get() {
+            val p = LocalHybrisPalette.current
+            return Brush.verticalGradient(
+                if (p.light) listOf(Color.White.copy(alpha = 0.95f), p.textPrimary.copy(alpha = 0.10f), p.textPrimary.copy(alpha = 0.14f))
+                else listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.06f))
+            )
+        }
 }
 
 /** true se in questo momento il sistema sfoca davvero dietro le finestre. Si aggiorna da solo. */
@@ -50,8 +61,11 @@ fun rememberBlurAvailable(): Boolean {
 }
 
 /** Colore di fondo del vetro: più trasparente dove c'è la sfocatura. */
-fun glassColor(blur: Boolean, base: Color = Color(0xFF1C1C1E)): Color =
-    if (blur) base.copy(alpha = 0.62f) else base.copy(alpha = 0.97f)
+@Composable
+fun glassColor(blur: Boolean): Color {
+    val p = LocalHybrisPalette.current
+    return p.cardSurface.copy(alpha = if (blur) p.panelVeil else 0.98f)
+}
 
 /**
  * Da chiamare dentro il contenuto di un Dialog: accende la sfocatura e l'oscuramento della
@@ -61,7 +75,7 @@ fun glassColor(blur: Boolean, base: Color = Color(0xFF1C1C1E)): Color =
 fun BlurBehindWindow(dim: Float = Glass.dim) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window ?: return
     val radiusPx = with(LocalDensity.current) { Glass.blurRadius.roundToPx() }
-    DisposableEffect(window) {
+    DisposableEffect(window, dim, radiusPx) {
         window.setDimAmount(dim)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -89,11 +103,12 @@ fun GlassAlertDialog(
             BlurBehindWindow()
             confirmButton()
         },
-        modifier = modifier,
+        modifier = modifier.border(0.8.dp, Glass.edge, MaterialTheme.shapes.extraLarge),
         dismissButton = dismissButton,
         icon = icon,
         title = title,
         text = text,
-        containerColor = glassColor(blur, ElevatedSurface)
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = glassColor(blur)
     )
 }

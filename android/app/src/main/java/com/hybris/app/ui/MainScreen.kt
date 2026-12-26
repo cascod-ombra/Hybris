@@ -1,5 +1,20 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.SearchField
+import com.hybris.app.ui.components.SegmentedSwitch
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.border
+import com.hybris.app.ui.components.HybrisIcons
+import androidx.compose.ui.draw.drawBehind
+import com.hybris.app.ui.theme.barIcon
+import com.hybris.app.ui.theme.barPill
+import com.hybris.app.ui.components.NowPlayingRow
 import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -39,37 +54,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.material.icons.outlined.FileUpload
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.outlined.BarChart
-import androidx.compose.material.icons.outlined.Clear
-import androidx.compose.material.icons.outlined.Checklist
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.CloudDownload
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.filled.DownloadDone
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -140,33 +125,41 @@ import com.hybris.app.ui.components.FullPlayer
 import com.hybris.app.ui.components.MiniPlayer
 import com.hybris.app.ui.components.TrackActions
 import com.hybris.app.ui.components.TrackRow
+import com.hybris.app.ui.components.rememberCoverAverage
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
 import com.hybris.app.ui.theme.DarkSurface
 import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.HybrisDarkTheme
+import com.hybris.app.ui.theme.IdleCover
+import com.hybris.app.ui.theme.COVER_FADE_MS
+import com.hybris.app.ui.theme.LocalHybrisPalette
+import com.hybris.app.ui.theme.Danger
+import com.hybris.app.ui.theme.pageBackground
 import java.util.Locale
 import com.hybris.app.i18n.tr
 
-/** Schede in basso: icona a contorno, piena quando la scheda è aperta (come Spotify). */
-/** Schede in basso: icona a contorno e icona piena (scheda aperta), disegnate come quelle di Apple Music. */
+/** Schede in basso: icona a linea, piena quando la scheda è aperta. */
 private enum class Tab(
     private val labelIt: String,
-    val icon: @Composable () -> androidx.compose.ui.graphics.painter.Painter,
-    val selectedIcon: @Composable () -> androidx.compose.ui.graphics.painter.Painter
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val selectedIcon: androidx.compose.ui.graphics.vector.ImageVector
 ) {
-    HOME("Home", { rememberVectorPainter(com.hybris.app.ui.components.HomeGlyph) }, { rememberVectorPainter(com.hybris.app.ui.components.HomeGlyphFilled) }),
-    SEARCH("Cerca", { rememberVectorPainter(com.hybris.app.ui.components.SearchGlyph) }, { rememberVectorPainter(com.hybris.app.ui.components.SearchGlyphBold) }),
-    LIBRARY("La tua libreria", { remember { com.hybris.app.ui.components.LibraryGlyphPainter(false) } }, { remember { com.hybris.app.ui.components.LibraryGlyphPainter(true) } }),
-    SETTINGS("Impostazioni", { rememberVectorPainter(Icons.Outlined.Settings) }, { rememberVectorPainter(Icons.Filled.Settings) });
+    HOME("Home", HybrisIcons.Home, HybrisIcons.HomeSolid),
+    SEARCH("Cerca", HybrisIcons.Search, HybrisIcons.SearchSolid),
+    LIBRARY("Libreria", HybrisIcons.Library, HybrisIcons.LibrarySolid),
+    SETTINGS("Impostazioni", HybrisIcons.Settings, HybrisIcons.SettingsSolid);
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
     val label: String get() = tr(labelIt)
 }
 
 private enum class LibrarySection(private val labelIt: String) {
-    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), PODCAST("Podcast"), FILES("I tuoi file"), HISTORY("Cronologia");
+    PLAYLISTS("Playlist"), FAVORITES("Preferiti"), OFFLINE("Offline"), PODCAST("Podcast"), FILES("I tuoi file");
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
     val label: String get() = tr(labelIt)
@@ -195,51 +188,26 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
     val tagsByTrack = com.hybris.app.ui.components.LocalTrackTags.current
     val position by viewModel.positionMs.collectAsStateWithLifecycle()
-    // Tema Adattivo: l'accento di tutta l'app segue la copertina in riproduzione, con un passaggio
-    // morbido a ogni cambio brano; senza brano torna il Cremisi (fino alla 1.30 il Verde). Con una copertina grigia l'accento è
-    // un grigio chiaro come il mini player (dalla 1.23: mai Verde se il mini player non lo è).
-    // La copertina deve essere "ferma" da 0,7 s prima che il colore cambi: dopo lo scambio
-    // videoclip → brano la copertina arriva in ritardo, e senza attesa il colore cambiava due volte.
-    // Attesa e passaggio sono gli stessi del mini player (1.23): fino alla 1.22 il tema aspettava
-    // 0,9 s e sfumava in 1,8 s, e arrivava quasi un secondo dopo il mini player.
-    val coverAccent = com.hybris.app.ui.components.rememberCoverAccent(player.currentTrack?.lowResThumbUrl, settleMs = MINI_PLAYER_SETTLE_MS)
-    val adaptiveBase = com.hybris.app.ui.theme.HybrisThemeChoice.ADATTIVO.base
-    val rawAccent = coverAccent?.takeIf { player.currentTrack != null }
-        ?: adaptiveBase
-    // L'ultimo accento resta salvato: alla riapertura l'app parte già col colore del brano nel
-    // mini player (anche in pausa), senza passare dal Cremisi mentre brano e copertina si ricaricano.
-    val accentContext = androidx.compose.ui.platform.LocalContext.current
-    val accentPrefs = remember { accentContext.getSharedPreferences("adaptive_accent", android.content.Context.MODE_PRIVATE) }
-    val savedAccent = remember { accentPrefs.getInt("last", 0).takeIf { it != 0 }?.let { androidx.compose.ui.graphics.Color(it) } }
-    var accentTarget by remember { mutableStateOf(savedAccent ?: rawAccent) }
+    // La miniatura del video può essere sostituita subito dalla copertina del brano.
+    val average = rememberCoverAverage(player.currentTrack?.lowResThumbUrl, settleMs = MINI_PLAYER_SETTLE_MS)
+        ?.takeIf { player.currentTrack != null }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val coverPrefs = remember { context.getSharedPreferences("adaptive_accent", android.content.Context.MODE_PRIVATE) }
+    val savedCover = remember { coverPrefs.getInt("last_cover", 0).takeIf { it != 0 }?.let { Color(it) } }
+    var cover by remember { mutableStateOf(savedCover ?: average ?: IdleCover) }
     var coverSeen by remember { mutableStateOf(false) }
-    val coverKnown = coverAccent != null && player.currentTrack != null
-    LaunchedEffect(rawAccent) {
-        if (rawAccent == adaptiveBase) {
-            // Verso il Cremisi si aspetta (1,5 s): tra un brano e l'altro il brano corrente è null per
-            // un attimo. All'avvio, col colore salvato, si aspetta di più: il brano ripristinato e
-            // la sua copertina arrivano dopo qualche secondo.
-            kotlinx.coroutines.delay(if (savedAccent != null && !coverSeen && !coverKnown) 12_000 else 1500)
+    LaunchedEffect(average) {
+        if (average == null) {
+            // Al riavvio il ripristino può durare più della pausa fra due brani.
+            kotlinx.coroutines.delay(if (savedCover != null && !coverSeen) 12_000 else 1500)
         } else {
             coverSeen = true
         }
-        accentTarget = rawAccent
-        accentPrefs.edit().putInt("last", if (rawAccent == adaptiveBase) 0 else rawAccent.toArgb()).apply()
+        cover = average ?: IdleCover
+        coverPrefs.edit().putInt("last_cover", average?.toArgb() ?: 0).apply()
     }
-    // Passaggio morbido, con la stessa durata del fondo del mini player: tutta l'app scivola verso
-    // il nuovo colore insieme a lui, anche verso il Cremisi quando non c'è più un brano.
-    val animatedAccent = androidx.compose.animation.animateColorAsState(
-        accentTarget, tween(MINI_PLAYER_TINT_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "adaptiveAccent"
-    )
-    val adaptive = com.hybris.app.ui.theme.HybrisThemeState.effective == com.hybris.app.ui.theme.HybrisThemeChoice.ADATTIVO
-    // Ogni fotogramma dell'animazione va al tema. Fino alla 1.22 il valore si leggeva in un
-    // SideEffect, che non viene seguito da Compose: il tema si aggiornava solo quando questa
-    // schermata si ridisegnava per altri motivi, e spesso restava sul colore del brano prima
-    // (o a metà strada) mentre il mini player era già cambiato.
-    LaunchedEffect(adaptive) {
-        androidx.compose.runtime.snapshotFlow { if (adaptive) animatedAccent.value else null }
-            .collect { com.hybris.app.ui.theme.HybrisThemeState.coverAccent = it }
-    }
+    // Anche nei temi fissi, che non la guardano: passando a un Adattivo il colore è già quello giusto.
+    LaunchedEffect(cover) { HybrisThemeState.cover = cover }
     val downloading by viewModel.downloading.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
@@ -266,6 +234,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
             restore = { saved -> saved.mapNotNull(Detail::decode).toMutableStateList() }
         )
     ) { mutableStateListOf<Detail>() }
+    // Filtro, sezione e scorrimento delle schede restano dov'erano dopo aver aperto un'altra pagina.
+    val pages = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     val nav = remember(detailStack) {
         BrowseNav(
             open = { d -> if (detailStack.lastOrNull() != d) detailStack.add(d) },
@@ -342,8 +312,11 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     var showMiniConnect by remember { mutableStateOf(false) }
     /** Aperture delle impostazioni Connect da "Dove ascolti": riapre Impostazioni su quella pagina. */
     var connectSettings by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var openConnect by remember { mutableStateOf(false) }
     Scaffold(
-        containerColor = AppBackground,
+        containerColor = Color.Transparent,
+        // Con un fondo trasparente Material non sa scegliere e userebbe il nero (onde al tocco invisibili).
+        contentColor = TextPrimary,
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets.statusBars
     ) { padding ->
       Box(Modifier.fillMaxSize()) {
@@ -352,7 +325,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
             Modifier
                 .fillMaxSize()
                 .haze(hazeState)
-                .background(AppBackground)
+                .pageBackground()
                 .padding(top = padding.calculateTopPadding())
         ) {
             val detail = detailStack.lastOrNull()
@@ -362,7 +335,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                     DetailScreen(detail, viewModel, nav, currentId, downloading, actions)
                 }
             } else when (tab) {
-                Tab.HOME -> HomeScreen(
+                Tab.HOME -> pages.SaveableStateProvider("home") { HomeScreen(
                     viewModel = viewModel,
                     playlists = playlists,
                     currentId = currentId,
@@ -370,9 +343,10 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                     onOpenPlaylist = { openPlaylistId = it; tab = Tab.LIBRARY },
                     onSearch = { tab = Tab.SEARCH },
                     onOpenAlbum = nav::album,
-                    onOpenYtPlaylist = nav::playlist
-                )
-                Tab.SEARCH -> SearchScreen(viewModel, currentId, downloading, actions, nav)
+                    onOpenYtPlaylist = nav::playlist,
+                    onOpenHistory = { nav.open(Detail.History) }
+                ) }
+                Tab.SEARCH -> pages.SaveableStateProvider("search") { SearchScreen(viewModel, currentId, downloading, actions, nav) }
                 Tab.LIBRARY -> {
                     val selected = openPlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
                     if (openPlaylistId != null && selected != null) {
@@ -385,7 +359,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                             actions = actions,
                             onBack = { openPlaylistId = null }
                         )
-                    } else {
+                    } else pages.SaveableStateProvider("library") {
                         LibraryScreen(
                             viewModel = viewModel,
                             playlists = playlists,
@@ -402,12 +376,16 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 }
                 Tab.SETTINGS -> androidx.compose.runtime.key(connectSettings) {
                     SettingsScreen(
-                        viewModel,
+                        viewModel, cover = cover,
                         // Riaperta dopo il cambio d'icona: si torna nella pagina Aspetto.
                         initialPage = when {
-                            connectSettings > 0 -> SettingsPage.CONNECT
+                            openConnect -> SettingsPage.CONNECT
                             launchIntent?.getBooleanExtra(com.hybris.app.ui.theme.Appearance.EXTRA_OPEN_SETTINGS, false) == true -> SettingsPage.APPEARANCE
                             else -> null
+                        },
+                        onOpened = {
+                            openConnect = false
+                            launchIntent?.removeExtra(com.hybris.app.ui.theme.Appearance.EXTRA_OPEN_SETTINGS)
                         }
                     )
                 }
@@ -433,16 +411,19 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 .padding(start = 20.dp, end = 20.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MiniPlayer(
-                state = player,
-                positionMs = position,
-                onOpen = { showFullPlayer = true },
-                onPlayPause = viewModel::togglePlayPause,
-                onNext = viewModel::skipNext,
-                onPrevious = viewModel::skipToPreviousTrack,
-                onConnect = { showMiniConnect = true },
-                neighbors = neighbors
-            )
+            HybrisDarkTheme(fullScreen = false) {
+                MiniPlayer(
+                    state = player,
+                    hazeState = hazeState,
+                    positionMs = position,
+                    onOpen = { showFullPlayer = true },
+                    onPlayPause = viewModel::togglePlayPause,
+                    onNext = viewModel::skipNext,
+                    onPrevious = viewModel::skipToPreviousTrack,
+                    onConnect = { showMiniConnect = true },
+                    neighbors = neighbors
+                )
+            }
             GlassTabBar(hazeState, tab) { t ->
                 if (tab == t && t == Tab.LIBRARY) openPlaylistId = null
                 detailStack.clear()
@@ -469,6 +450,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                         showMiniConnect = false
                         showFullPlayer = false
                         connectSettings++
+                        openConnect = true
+                        detailStack.clear()
                         tab = Tab.SETTINGS
                     }
                 )
@@ -482,26 +465,27 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         enter = slideInVertically(tween(250)) { it },
         exit = slideOutVertically(tween(200)) { it }
     ) {
-        BackHandler(enabled = !showQueue) { showFullPlayer = false }
-        // Sfumatura dal colore della copertina al fondo dell'app.
-        val coverTint = com.hybris.app.ui.components.rememberCoverColor(player.currentTrack?.lowResThumbUrl, settleMs = 700)
-        val topTint by androidx.compose.animation.animateColorAsState(coverTint ?: AppBackground, tween(1200, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint")
-        // La scheda "In coda" del player legge la coda solo mentre il player è aperto.
-        androidx.compose.runtime.DisposableEffect(Unit) {
-            viewModel.setQueueVisible(true)
-            onDispose { viewModel.setQueueVisible(false) }
-        }
-        val playerQueue by viewModel.queue.collectAsStateWithLifecycle()
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to topTint, 0.85f to androidx.compose.ui.graphics.lerp(topTint, AppBackground, 0.8f), 1f to AppBackground))
-                // assorbe i tocchi, così non passano alla schermata sotto
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            FullPlayer(
+        HybrisDarkTheme(fullScreen = true) {
+            BackHandler(enabled = !showQueue) { showFullPlayer = false }
+            // Sfumatura dal colore della copertina al fondo dell'app.
+            val coverTint = com.hybris.app.ui.components.rememberCoverColor(player.currentTrack?.lowResThumbUrl, settleMs = MINI_PLAYER_SETTLE_MS)
+            val topTint by androidx.compose.animation.animateColorAsState(coverTint ?: AppBackground, tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint")
+            // La scheda "In coda" del player legge la coda solo mentre il player è aperto.
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                viewModel.setQueueVisible(true)
+                onDispose { viewModel.setQueueVisible(false) }
+            }
+            val playerQueue by viewModel.queue.collectAsStateWithLifecycle()
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to topTint, 0.85f to androidx.compose.ui.graphics.lerp(topTint, AppBackground, 0.8f), 1f to AppBackground))
+                    // assorbe i tocchi, così non passano alla schermata sotto
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                FullPlayer(
                     state = player,
                     positionMs = position,
                     coverUrl = player.currentTrack?.let(viewModel::playerCoverFor),
@@ -533,6 +517,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                     onConnect = { showMiniConnect = true },
                     tint = topTint
                 )
+            }
         }
     }
 
@@ -542,28 +527,30 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         enter = slideInVertically(tween(250)) { it },
         exit = slideOutVertically(tween(200)) { it }
     ) {
-        BackHandler { showQueue = false }
-        androidx.compose.runtime.DisposableEffect(Unit) {
-            viewModel.setQueueVisible(true)
-            onDispose { viewModel.setQueueVisible(false) }
-        }
-        val queue by viewModel.queue.collectAsStateWithLifecycle()
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(AppBackground)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            QueueScreen(
-                queue = queue,
-                coverFor = { it.lowResThumbUrl },
-                onClose = { showQueue = false },
-                onMove = viewModel::moveInQueue,
-                onRemove = viewModel::removeFromQueue,
-                onPlay = viewModel::playFromQueue
-            )
+        HybrisDarkTheme(fullScreen = true) {
+            BackHandler { showQueue = false }
+            androidx.compose.runtime.DisposableEffect(Unit) {
+                viewModel.setQueueVisible(true)
+                onDispose { viewModel.setQueueVisible(false) }
+            }
+            val queue by viewModel.queue.collectAsStateWithLifecycle()
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(AppBackground)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+            ) {
+                QueueScreen(
+                    queue = queue,
+                    coverFor = { it.lowResThumbUrl },
+                    onClose = { showQueue = false },
+                    onMove = viewModel::moveInQueue,
+                    onRemove = viewModel::removeFromQueue,
+                    onPlay = viewModel::playFromQueue
+                )
+            }
         }
     }
 
@@ -600,7 +587,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         contentAlignment = if (playerOpen) Alignment.TopCenter else Alignment.BottomCenter
     ) {
         SnackbarHost(snackbarHostState) { data ->
-            Snackbar(data, containerColor = ElevatedSurface, contentColor = Color.White)
+            Snackbar(data, containerColor = ElevatedSurface, contentColor = TextPrimary)
         }
     }
 
@@ -664,7 +651,8 @@ private fun HomeScreen(
     onOpenPlaylist: (Long) -> Unit,
     onSearch: () -> Unit,
     onOpenAlbum: (com.hybris.app.data.ytmusic.AlbumItem) -> Unit,
-    onOpenYtPlaylist: (com.hybris.app.data.ytmusic.PlaylistItem) -> Unit
+    onOpenYtPlaylist: (com.hybris.app.data.ytmusic.PlaylistItem) -> Unit,
+    onOpenHistory: () -> Unit
 ) {
     val followedIds by viewModel.followedIds.collectAsStateWithLifecycle()
     val releases by viewModel.newReleases.collectAsStateWithLifecycle()
@@ -683,7 +671,7 @@ private fun HomeScreen(
         item { HomeHeader(filter) { filter = it } }
         if (shortcuts.isNotEmpty() && showPlaylists) {
             item {
-                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shortcuts.chunked(2).forEach { pair ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             pair.forEach { summary ->
@@ -699,16 +687,15 @@ private fun HomeScreen(
         }
         if (filter == HomeFilter.ALL) item { WrappedBanners(viewModel) }
         if (recent.isNotEmpty() && showTracks) {
-            item { SectionTitle(tr("Ascoltati di recente")) }
+            item { SectionTitle(tr("Ascoltati di recente"), onMore = onOpenHistory) }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(recent, key = { _, t -> t.id }) { index, track ->
                         CoverCard(
                             imageUrl = track.lowResThumbUrl,
                             title = track.title,
                             subtitle = track.artist,
-                            highlighted = track.id == currentId,
-                            size = 148.dp
+                            highlighted = track.id == currentId
                         ) { viewModel.playTracks(recent, index, tr("Ascoltati di recente")) }
                     }
                 }
@@ -746,7 +733,7 @@ private fun HomeScreen(
         if (others.isNotEmpty() && showPlaylists) {
             item { SectionTitle(tr("Le tue playlist")) }
             item {
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(others, key = { it.playlist.id }) { summary ->
                         CoverCard(
                             imageUrl = summary.coverUrl,
@@ -774,7 +761,7 @@ private fun HomeScreen(
                         )
                     ) { Text(tr("Cerca un brano"), fontWeight = FontWeight.Bold) }
                     com.hybris.app.ui.components.OutlinedButton(onClick = onImport) {
-                        Text(tr("Importa playlist"), color = Color.White)
+                        Text(tr("Importa playlist"), color = TextPrimary)
                     }
                 }
             }
@@ -867,12 +854,12 @@ private fun TrendRow(
     viewModel: MainViewModel,
     onOpen: (com.hybris.app.data.ytmusic.PlaylistItem) -> Unit
 ) {
-    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(trends, key = { it.id }) { t ->
             val cover by androidx.compose.runtime.produceState<String?>(null, t.id) {
                 value = viewModel.loadPlaylist(t.id).getOrNull()?.thumbUrl
             }
-            CoverCard(imageUrl = cover, title = t.title, subtitle = t.subtitle, size = 156.dp) {
+            CoverCard(imageUrl = cover, title = t.title, subtitle = t.subtitle) {
                 onOpen(com.hybris.app.data.ytmusic.PlaylistItem(t.id, t.title, t.subtitle, cover))
             }
         }
@@ -885,72 +872,38 @@ private enum class HomeFilter(private val labelIt: String) { ALL("Tutto"), PLAYL
     val label: String get() = tr(labelIt)
 }
 
-/**
- * In alto: il logo a sinistra (cromatico nel tema Adattivo) e poi i filtri a pillola.
- * Niente saluto: tolto (1.07).
- */
+/** In alto: il logo a sinistra (nel colore del tema) e il selettore dei filtri esattamente al centro. */
 @Composable
 private fun HomeHeader(filter: HomeFilter, onFilter: (HomeFilter) -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 14.dp),
-        contentAlignment = Alignment.CenterStart
+    Row(
+        Modifier.fillMaxWidth().padding(top = 8.dp).height(com.hybris.app.ui.components.HeaderHeight).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Logo a sinistra, dove Spotify mette la foto profilo (1.21).
-        com.hybris.app.ui.components.HybrisLogo(30.dp, Modifier.padding(start = 16.dp))
-        // "Playlist" esattamente al centro dello schermo, Tutto e Brani ai lati (1.23).
-        CenteredRow(gap = 8.dp, minStart = 58.dp, modifier = Modifier.fillMaxWidth()) {
-            HomeFilter.entries.forEach { f -> PillChip(f.label, filter == f) { onFilter(if (filter == f && f != HomeFilter.ALL) HomeFilter.ALL else f) } }
+        // Stesso spazio ai due lati: il selettore resta al centro dello schermo.
+        Box(Modifier.width(44.dp)) { com.hybris.app.ui.components.HybrisLogo(30.dp) }
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+            SegmentedSwitch(HomeFilter.entries.map { it.label }, filter.ordinal, { onFilter(HomeFilter.entries[it]) }, Modifier.widthIn(max = 264.dp).fillMaxWidth())
         }
-    }
-}
-
-/**
- * Fila con l'elemento di mezzo esattamente al centro della larghezza, gli altri ai lati a
- * distanza [gap]. Se a sinistra non c'è posto (schermi stretti), la fila si sposta a destra
- * quanto basta per non scendere sotto [minStart], dove finisce il logo.
- */
-@Composable
-private fun CenteredRow(gap: androidx.compose.ui.unit.Dp, minStart: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    androidx.compose.ui.layout.Layout(content, modifier) { measurables, constraints ->
-        val items = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
-        val width = constraints.maxWidth
-        val height = items.maxOfOrNull { it.height } ?: 0
-        if (items.isEmpty()) return@Layout layout(width, 0) {}
-        val g = gap.roundToPx()
-        val mid = items.size / 2
-        val leftSpan = (0 until mid).sumOf { items[it].width + g }
-        val midX = maxOf(width / 2 - items[mid].width / 2, minStart.roundToPx() + leftSpan)
-        layout(width, height) {
-            var x = midX
-            for (i in mid - 1 downTo 0) {
-                x -= g + items[i].width
-                items[i].placeRelative(x, (height - items[i].height) / 2)
-            }
-            items[mid].placeRelative(midX, (height - items[mid].height) / 2)
-            x = midX + items[mid].width
-            for (i in mid + 1 until items.size) {
-                x += g
-                items[i].placeRelative(x, (height - items[i].height) / 2)
-                x += items[i].width
-            }
-        }
+        Spacer(Modifier.width(44.dp))
     }
 }
 
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
 @Composable
 internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else Color.White.copy(alpha = 0.10f), label = "pill")
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else TextPrimary.copy(alpha = 0.08f), label = "pill")
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(bg)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp)
+            // Bordo sottile su quelle spente: si leggono come tasti su ogni sfondo.
+            .then(if (selected) Modifier else Modifier.border(1.dp, TextPrimary.copy(alpha = 0.14f), RoundedCornerShape(50)))
+            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
         Text(
             label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            color = if (selected) com.hybris.app.ui.theme.OnAccent else Color.White
+            color = if (selected) com.hybris.app.ui.theme.OnAccent else TextPrimary
         )
     }
 }
@@ -961,48 +914,70 @@ private fun ShortcutCard(coverUrl: String?, title: String, modifier: Modifier = 
     Row(
         modifier
             .height(56.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color.White.copy(alpha = 0.09f))
+            .clip(RoundedCornerShape(14.dp))
+            .background(CardSurface)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         CoverImage(coverUrl, Modifier.size(56.dp), cornerRadius = 0.dp)
         Spacer(Modifier.width(10.dp))
         Text(
-            title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+            title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
             modifier = Modifier.weight(1f).padding(end = 8.dp)
         )
     }
 }
 
+/** Copertina con titolo e sottotitolo: larga [size] nelle file, quanto la colonna nelle griglie (null). */
 @Composable
 internal fun CoverCard(
     imageUrl: String?,
     title: String,
     subtitle: String,
     highlighted: Boolean = false,
-    size: androidx.compose.ui.unit.Dp = 140.dp,
+    size: androidx.compose.ui.unit.Dp? = 136.dp,
     onClick: () -> Unit
 ) {
-    Column(Modifier.width(size).clickable(onClick = onClick)) {
-        CoverImage(imageUrl, Modifier.size(size), cornerRadius = 12.dp)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            title, color = if (highlighted) Accent else Color.White, fontSize = 14.sp,
-            fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
-        Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
+    Column((if (size != null) Modifier.width(size) else Modifier.fillMaxWidth()).clickable(onClick = onClick)) {
+        CoverImage(imageUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 12.dp)
+        CoverCaption(title, subtitle, highlighted)
     }
 }
 
 @Composable
-internal fun SectionTitle(text: String) {
-    Text(
-        text, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp,
-        modifier = Modifier.padding(start = 16.dp, top = 26.dp, bottom = 12.dp)
-    )
+private fun CoverCaption(title: String, subtitle: String, highlighted: Boolean = false) {
+    Spacer(Modifier.height(6.dp))
+    NowPlayingRow(highlighted) {
+        Text(
+            title, color = if (highlighted) Accent else TextPrimary, fontSize = 13.sp, lineHeight = 16.sp,
+            fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+    }
+    Text(subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
 }
+
+/** Titolo di sezione. Con [onMore] tutta la riga si tocca e a destra c'è "Vedi tutto". */
+@Composable
+internal fun SectionTitle(text: String, onMore: (() -> Unit)? = null) {
+    if (onMore == null) {
+        SectionText(text, Modifier.padding(start = 16.dp, top = 26.dp, bottom = 12.dp))
+        return
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(top = 14.dp).clickable(role = Role.Button, onClick = onMore)
+            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SectionText(text, Modifier.weight(1f))
+        Text(tr("Vedi tutto"), color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Icon(HybrisIcons.Chevron, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun SectionText(text: String, modifier: Modifier) =
+    Text(text, color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, modifier = modifier)
 
 @Composable
 internal fun EmptyState(title: String, body: String) {
@@ -1010,7 +985,7 @@ internal fun EmptyState(title: String, body: String) {
         Modifier.fillMaxWidth().padding(32.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(body, color = TextSecondary, fontSize = 14.sp)
     }
@@ -1041,48 +1016,23 @@ private fun SearchScreen(
     var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         com.hybris.app.ui.components.ScreenHeader(tr("Cerca"))
-        // Campo bianco a pillola con testo nero, come su Spotify.
-        androidx.compose.material3.TextField(
-            value = state.query,
-            onValueChange = viewModel::onQueryChange,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                .onFocusChanged { focused = it.isFocused },
-            placeholder = { Text(tr("Cosa vuoi ascoltare?"), color = Color(0xFF535353), fontWeight = FontWeight.Medium) },
-            leadingIcon = { Icon(Icons.Filled.Search, null, tint = Color(0xFF121212)) },
-            trailingIcon = {
-                if (state.query.isNotEmpty()) {
-                    IconButton(onClick = { viewModel.onQueryChange("") }) {
-                        Icon(Icons.Outlined.Clear, contentDescription = tr("Cancella"), tint = Color(0xFF121212))
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(8.dp),
-            textStyle = androidx.compose.ui.text.TextStyle(color = Color(0xFF121212), fontSize = 16.sp, fontWeight = FontWeight.Medium),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                keyboard?.hide()
-                focusManager.clearFocus()
-                viewModel.search()
-            }),
-            colors = androidx.compose.material3.TextFieldDefaults.colors(
-                focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
-                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                cursorColor = Color(0xFF121212), focusedTextColor = Color(0xFF121212), unfocusedTextColor = Color(0xFF121212)
-            )
+        SearchField(
+            value = state.query, onValueChange = viewModel::onQueryChange, hint = tr("Cosa vuoi ascoltare?"),
+            onSearch = { closeKeyboard(); viewModel.search() },
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).onFocusChanged { focused = it.hasFocus }
         )
-        if (typed.isNotEmpty()) LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        if (typed.isNotEmpty()) {
             // Musica o Podcast: due ricerche separate, mai mescolate.
-            items(SearchMode.entries) { m -> PillChip(m.label, state.mode == m) { viewModel.setSearchMode(m) } }
-            if (state.mode == SearchMode.MUSIC) {
-                item { Box(Modifier.padding(horizontal = 2.dp).size(width = 1.dp, height = 20.dp).background(Color.White.copy(alpha = 0.2f))) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                SegmentedSwitch(SearchMode.entries.map { it.label }, state.mode.ordinal, { viewModel.setSearchMode(SearchMode.entries[it]) }, Modifier.widthIn(max = 264.dp).fillMaxWidth())
+            }
+            if (state.mode == SearchMode.MUSIC) LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 items(SearchFilter.entries) { f -> PillChip(f.label, state.filter == f) { viewModel.setSearchFilter(f) } }
             }
-        } else Spacer(Modifier.height(10.dp))
+        }
         when {
             state.isLoading -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Accent)
@@ -1235,13 +1185,27 @@ private fun LibraryScreen(
     var section by rememberSaveable { mutableStateOf(LibrarySection.PLAYLISTS) }
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val offline by viewModel.offline.collectAsStateWithLifecycle()
-    val recent by viewModel.recent.collectAsStateWithLifecycle()
+    // Griglia o elenco: la scelta resta anche dopo aver chiuso l'app.
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var grid by remember { mutableStateOf(LibraryView.isGrid(context)) }
+    fun show(asGrid: Boolean) { grid = asGrid; LibraryView.save(context, asGrid) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberSaveable { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        com.hybris.app.ui.components.ScreenHeader(tr("La tua libreria")) {
-            IconButton(onClick = onOpenStats) { Icon(Icons.Outlined.BarChart, contentDescription = tr("Statistiche"), tint = Color.White) }
-            IconButton(onClick = onImport) { Icon(Icons.Outlined.Link, contentDescription = tr("Importa playlist"), tint = Color.White) }
-            IconButton(onClick = onCreatePlaylist) { Icon(Icons.Outlined.Add, contentDescription = tr("Nuova playlist"), tint = Color.White) }
+        com.hybris.app.ui.components.ScreenHeader(tr("Libreria")) {
+            IconButton(onClick = { adding = true }) { Icon(HybrisIcons.Add, contentDescription = tr("Aggiungi"), tint = TextPrimary) }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(HybrisIcons.More, contentDescription = tr("Altre azioni"), tint = TextPrimary) }
+                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    LibraryMenuItem(HybrisIcons.History, tr("Cronologia")) { menu = false; nav.open(Detail.History) }
+                    LibraryMenuItem(HybrisIcons.Chart, tr("Statistiche")) { menu = false; onOpenStats() }
+                    // Si riordina trascinando, e le maniglie sono nell'elenco.
+                    if (playlists.size > 1 && (grid || section != LibrarySection.PLAYLISTS)) {
+                        LibraryMenuItem(HybrisIcons.Drag, tr("Riordina a mano")) { menu = false; section = LibrarySection.PLAYLISTS; show(false) }
+                    }
+                }
+            }
         }
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
@@ -1258,24 +1222,26 @@ private fun LibraryScreen(
                 if (playlists.isEmpty() && favorites.isEmpty() && offline.isEmpty()) {
                     EmptyState(tr("Nessuna playlist"), tr("Crea una playlist con + oppure importala da un link YouTube o Spotify."))
                 } else {
-                    ReorderablePlaylists(playlists, onOpen = onOpenPlaylist, onReorder = viewModel::reorderPlaylists) {
-                        // Righe fisse in cima, come "Brani che ti piacciono" e "Download" su Spotify.
-                        item(key = "pinned_favorites") {
-                            PinnedLibraryRow(
-                                icon = Icons.Filled.Favorite,
-                                colors = listOf(Color(0xFF4F2BD9), Color(0xFF9BB8F0)),
-                                title = tr("Brani preferiti"),
-                                subtitle = tr("Playlist • {0}", countLabel(favorites.size))
-                            ) { section = LibrarySection.FAVORITES }
+                    // Riquadri fissi in cima, come "Brani che ti piacciono" e "Download" su Spotify.
+                    val pinned = listOf(
+                        PinnedItem("pinned_favorites", HybrisIcons.HeartSolid, listOf(Color(0xFF4F2BD9), Color(0xFF7F8FF0)), tr("Brani preferiti"), countLabel(favorites.size)) { section = LibrarySection.FAVORITES },
+                        PinnedItem("pinned_offline", HybrisIcons.DownloadDone, listOf(Color(0xFF0B6B45), Color(0xFF168A4C)), tr("Download"), countLabel(offline.size)) { section = LibrarySection.OFFLINE }
+                    )
+                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (playlists.size == 1) tr("1 playlist") else tr("{0} playlist", playlists.size),
+                            color = TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { show(!grid) }) {
+                            Icon(
+                                if (grid) HybrisIcons.ListLines else HybrisIcons.Grid, tint = TextSecondary, modifier = Modifier.size(22.dp),
+                                contentDescription = if (grid) tr("Mostra a elenco") else tr("Mostra a griglia")
+                            )
                         }
-                        item(key = "pinned_offline") {
-                            PinnedLibraryRow(
-                                icon = Icons.Filled.DownloadDone,
-                                colors = listOf(Color(0xFF0B6B45), Color(0xFF1DB954)),
-                                title = tr("Download"),
-                                subtitle = tr("Offline • {0}", countLabel(offline.size))
-                            ) { section = LibrarySection.OFFLINE }
-                        }
+                    }
+                    if (grid) PlaylistGrid(playlists, pinned, onOpenPlaylist)
+                    else ReorderablePlaylists(playlists, onOpen = onOpenPlaylist, onReorder = viewModel::reorderPlaylists) {
+                        items(pinned, key = { it.key }) { PinnedLibraryRow(it) }
                     }
                 }
             }
@@ -1297,30 +1263,96 @@ private fun LibraryScreen(
             }
             LibrarySection.PODCAST -> PodcastLibrarySection(viewModel, nav, currentId)
             LibrarySection.FILES -> PersonalFilesSection(viewModel, currentId, downloading, actions)
-            LibrarySection.HISTORY -> TrackList(
-                recent, tr("Cronologia"), tr("Cronologia vuota"), tr("I brani che ascolti compariranno qui."),
-                viewModel, currentId, downloading, actions
-            )
+        }
+    }
+    if (adding) com.hybris.app.ui.components.ActionSheet(
+        tr("Aggiungi"),
+        listOf(
+            com.hybris.app.ui.components.SheetAction(HybrisIcons.Add, tr("Nuova playlist"), onCreatePlaylist),
+            com.hybris.app.ui.components.SheetAction(HybrisIcons.Link, tr("Importa da YouTube o Spotify"), onImport),
+            com.hybris.app.ui.components.SheetAction(HybrisIcons.Folder, tr("Aggiungi i tuoi file")) { section = LibrarySection.FILES }
+        ),
+        onDismiss = { adding = false }
+    )
+}
+
+@Composable
+private fun LibraryMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) =
+    androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = onClick)
+
+/** Vista scelta per le playlist della libreria; di base la griglia. */
+private object LibraryView {
+    private fun prefs(context: android.content.Context) = context.getSharedPreferences("library_view", android.content.Context.MODE_PRIVATE)
+    fun isGrid(context: android.content.Context) = prefs(context).getBoolean("grid", true)
+    fun save(context: android.content.Context, grid: Boolean) = prefs(context).edit().putBoolean("grid", grid).apply()
+}
+
+/** Cronologia: si apre dalla Home e dal menu della Libreria. */
+@Composable
+internal fun HistoryScreen(viewModel: MainViewModel, nav: BrowseNav, currentId: String?, downloading: Set<String>, actions: TrackActions) {
+    val recent by viewModel.recent.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize()) {
+        com.hybris.app.ui.components.PageHeader(tr("Cronologia"), nav.back)
+        TrackList(
+            recent, tr("Cronologia"), tr("Cronologia vuota"), tr("I brani che ascolti compariranno qui."),
+            viewModel, currentId, downloading, actions
+        )
+    }
+}
+
+/** Riquadro fisso della libreria (Brani preferiti, Download): sfumatura, icona, titolo e conteggio. */
+private class PinnedItem(val key: String, val icon: ImageVector, val colors: List<Color>, val title: String, val subtitle: String, val onClick: () -> Unit)
+
+/** Playlist a griglia: tre copertine per riga sui telefoni, di più sugli schermi larghi. */
+@Composable
+private fun PlaylistGrid(playlists: List<PlaylistSummary>, pinned: List<PinnedItem>, onOpen: (Long) -> Unit) {
+    val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    // Playlist appena creata o importata (compare in cima): la mostra, invece di lasciarla nascosta sopra.
+    val known = remember { mutableStateOf(playlists.map { it.playlist.id }.toSet()) }
+    LaunchedEffect(playlists) {
+        val isNew = playlists.firstOrNull()?.let { it.playlist.id !in known.value } == true
+        known.value = playlists.map { it.playlist.id }.toSet()
+        if (isNew) state.scrollToItem(0)
+    }
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(100.dp),
+        state = state,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        gridItems(pinned, key = { it.key }) { p ->
+            Column(Modifier.clickable(onClick = p.onClick)) {
+                PinnedTile(p, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp, icon = 34.dp)
+                CoverCaption(p.title, p.subtitle)
+            }
+        }
+        gridItems(playlists, key = { it.playlist.id }) { s ->
+            CoverCard(s.coverUrl, s.playlist.name, countLabel(s.trackCount), size = null) { onOpen(s.playlist.id) }
         }
     }
 }
 
-/** Riga fissa della libreria: riquadro a gradiente con l'icona, titolo e conteggio. */
 @Composable
-private fun PinnedLibraryRow(icon: ImageVector, colors: List<Color>, title: String, subtitle: String, onClick: () -> Unit) {
+private fun PinnedTile(item: PinnedItem, modifier: Modifier, corner: androidx.compose.ui.unit.Dp, icon: androidx.compose.ui.unit.Dp) {
+    Box(
+        modifier.clip(RoundedCornerShape(corner)).background(androidx.compose.ui.graphics.Brush.linearGradient(item.colors)),
+        contentAlignment = Alignment.Center
+    ) { Icon(item.icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(icon)) }
+}
+
+@Composable
+private fun PinnedLibraryRow(item: PinnedItem) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(onClick = item.onClick).padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(4.dp))
-                .background(androidx.compose.ui.graphics.Brush.linearGradient(colors)),
-            contentAlignment = Alignment.Center
-        ) { Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp)) }
+        PinnedTile(item, Modifier.size(52.dp), corner = 10.dp, icon = 24.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
+            Text(item.title, color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(item.subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1)
         }
     }
 }
@@ -1386,36 +1418,36 @@ private fun PersonalFilesSection(
         item(key = "personal_add") {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.OutlinedButton(onClick = { pickFolder.launch(null) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(HybrisIcons.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(tr("Cartella"), color = Color.White)
+                    Text(tr("Cartella"), color = TextPrimary)
                 }
                 androidx.compose.material3.OutlinedButton(onClick = { pickFiles.launch(arrayOf("audio/*")) }, modifier = Modifier.weight(1f)) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Icon(HybrisIcons.Add, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(tr("File"), color = Color.White)
+                    Text(tr("File"), color = TextPrimary)
                 }
                 IconButton(onClick = viewModel::rescanPersonal, enabled = !scanning && index.sources.isNotEmpty()) {
                     if (scanning) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-                    else Icon(Icons.Outlined.Refresh, contentDescription = tr("Rileggi le cartelle"), tint = Color.White)
+                    else Icon(HybrisIcons.Refresh, contentDescription = tr("Rileggi le cartelle"), tint = TextPrimary)
                 }
             }
         }
         items(index.sources, key = { "src-" + it.uri }) { src ->
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    if (src.folder) Icons.Outlined.Folder else Icons.Outlined.AudioFile,
+                    if (src.folder) HybrisIcons.Folder else HybrisIcons.AudioFile,
                     contentDescription = null, tint = TextSecondary, modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(10.dp))
                 val count = index.entries.count { it.source == src.uri }
                 Text(
                     if (src.folder) "${src.name} • ${countLabel(count)}" else src.name,
-                    color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = TextPrimary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = { removing = src }) {
-                    Icon(Icons.Outlined.Close, contentDescription = tr("Togli {0}", src.name), tint = TextSecondary)
+                    Icon(HybrisIcons.Close, contentDescription = tr("Togli {0}", src.name), tint = TextSecondary)
                 }
             }
         }
@@ -1443,9 +1475,9 @@ private fun PersonalFilesSection(
             title = { Text(tr("Togliere \"{0}\"?", src.name)) },
             text = { Text(tr("I file sul telefono non vengono cancellati. Nelle playlist restano grigi finché non li aggiungi di nuovo.")) },
             confirmButton = {
-                TextButton(onClick = { viewModel.removePersonalSource(src); removing = null }) { Text(tr("Togli"), color = Accent) }
+                TextButton(onClick = { viewModel.removePersonalSource(src); removing = null }) { Text(tr("Togli"), color = Danger) }
             },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Annulla"), color = Color.White) } }
+            dismissButton = { TextButton(onClick = { removing = null }) { Text(tr("Annulla"), color = TextPrimary) } }
         )
     }
 }
@@ -1514,7 +1546,7 @@ internal fun PlayButtonsRow(
 ) {
     val state = if (viewModel != null && sourceLabel != null) rememberListPlayback(viewModel, sourceLabel) else ListPlayback(false, false, false)
     val shuffleColor by androidx.compose.animation.animateColorAsState(
-        if (state.shuffled && !smartActive) Accent else Color.White, androidx.compose.animation.core.tween(200), label = "shuffle-color"
+        if (state.shuffled && !smartActive) Accent else TextPrimary, androidx.compose.animation.core.tween(200), label = "shuffle-color"
     )
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1526,7 +1558,7 @@ internal fun PlayButtonsRow(
         ) {
             androidx.compose.animation.AnimatedContent(state.playing, label = "list-play") { playing ->
                 androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, null)
+                    Icon(if (playing) HybrisIcons.Pause else HybrisIcons.Play, null)
                     Spacer(Modifier.width(6.dp))
                     Text(if (playing) tr("Pausa") else tr("Riproduci"), fontWeight = FontWeight.Bold)
                 }
@@ -1536,14 +1568,14 @@ internal fun PlayButtonsRow(
             onClick = { if (state.mine && viewModel != null && !smartActive) viewModel.setNormalShuffle(!state.shuffled) else onShuffle() },
             border = androidx.compose.foundation.BorderStroke(1.dp, if (state.shuffled && !smartActive) Accent else TextSecondary)
         ) {
-            Icon(com.hybris.app.ui.components.ShuffleGlyph, null, tint = shuffleColor)
+            Icon(HybrisIcons.Shuffle, null, tint = shuffleColor)
             Spacer(Modifier.width(6.dp))
             Text(tr("Casuale"), color = shuffleColor)
         }
         if (onSmartShuffle != null) {
             IconButton(onClick = onSmartShuffle) {
                 Icon(
-                    Icons.Filled.AutoAwesome,
+                    HybrisIcons.Smart,
                     contentDescription = if (smartActive) tr("Shuffle intelligente attivo") else tr("Shuffle intelligente"),
                     tint = if (smartActive) Accent else TextSecondary
                 )
@@ -1551,7 +1583,7 @@ internal fun PlayButtonsRow(
         }
         if (onExport != null) {
             IconButton(onClick = onExport) {
-                Icon(Icons.Outlined.FileUpload, contentDescription = tr("Esporta i brani scaricati"), tint = TextSecondary)
+                Icon(HybrisIcons.Upload, contentDescription = tr("Esporta i brani scaricati"), tint = TextSecondary)
             }
         }
     }
@@ -1575,7 +1607,7 @@ internal fun SkippedImportsDialog(
 ) {
     com.hybris.app.ui.components.GlassAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, color = Color.White) },
+        title = { Text(title, color = TextPrimary) },
         text = {
             Column {
                 Text(subtitle, color = TextSecondary, fontSize = 13.sp)
@@ -1583,7 +1615,7 @@ internal fun SkippedImportsDialog(
                 LazyColumn(Modifier.heightIn(max = 380.dp)) {
                     itemsIndexed(items) { _, s ->
                         Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                            Text(s.label, color = Color.White, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(s.label, color = TextPrimary, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(s.reason, color = TextSecondary, fontSize = 12.sp)
                         }
                     }
@@ -1600,13 +1632,13 @@ internal fun SkippedImportsDialog(
 /** Avanzamento del download di più brani, con annulla. */
 @Composable
 internal fun BulkDownloadBar(state: BulkDownloadUi, onCancel: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(AppBackground).padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("Download {0} di {1}", state.done, state.total) + if (state.failed > 0) tr(" · {0} non riusciti", state.failed) else "",
-                color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f)
+                color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f)
             )
-            TextButton(onClick = onCancel) { Text(tr("Annulla"), color = Color.White, fontSize = 13.sp) }
+            TextButton(onClick = onCancel) { Text(tr("Annulla"), color = TextPrimary, fontSize = 13.sp) }
         }
         androidx.compose.material3.LinearProgressIndicator(
             progress = { if (state.total == 0) 0f else state.done.toFloat() / state.total },
@@ -1644,18 +1676,18 @@ private fun ImportDialog(
                         singleLine = true,
                         isError = state.error != null,
                         placeholder = { Text("https://…") },
-                        leadingIcon = { Icon(Icons.Outlined.Link, null) },
+                        leadingIcon = { Icon(HybrisIcons.Link, null) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { if (url.isNotBlank()) onImport(url) }),
                         colors = textFieldColors()
                     )
                     state.error?.let {
                         Spacer(Modifier.height(8.dp))
-                        Text(it, color = Color(0xFFFF8A80), fontSize = 13.sp)
+                        Text(it, color = Danger, fontSize = 13.sp)
                     }
                 } else {
                     val p = state.progress
-                    Text(p?.playlistTitle ?: tr("Avvio…"), color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
+                    Text(p?.playlistTitle ?: tr("Avvio…"), color = TextPrimary, fontWeight = FontWeight.Bold, maxLines = 2)
                     Spacer(Modifier.height(10.dp))
                     if (p != null && p.total > 0) {
                         LinearProgressIndicator(
@@ -1689,7 +1721,7 @@ private fun ImportDialog(
                 if (state.isImporting) onCancelImport()
                 url = ""
                 onDismiss()
-            }) { Text(if (state.isImporting) tr("Annulla importazione") else tr("Chiudi"), color = Color.White) }
+            }) { Text(if (state.isImporting) tr("Annulla importazione") else tr("Chiudi"), color = TextPrimary) }
         }
     )
 }
@@ -1725,7 +1757,7 @@ internal fun TextInputDialog(
                 Text(confirmLabel, color = if (text.isNotBlank()) Accent else TextSecondary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = Color.White) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = TextPrimary) } }
     )
 }
 
@@ -1755,7 +1787,7 @@ internal fun AddToPlaylistDialog(
                         ) {
                             CoverImage(summary.coverUrl, Modifier.size(40.dp))
                             Spacer(Modifier.width(10.dp))
-                            Text(summary.playlist.name, color = Color.White, maxLines = 1, modifier = Modifier.scrollIfLong())
+                            Text(summary.playlist.name, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())
                         }
                     }
                 }
@@ -1774,20 +1806,20 @@ internal fun AddToPlaylistDialog(
                 Text(createLabel, color = if (newName.isNotBlank()) Accent else TextSecondary)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = Color.White) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Annulla"), color = TextPrimary) } }
     )
 }
 
 @Composable
 internal fun textFieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedBorderColor = Color.White,
+    focusedBorderColor = TextPrimary,
     unfocusedBorderColor = TextSecondary,
-    focusedTextColor = Color.White,
-    unfocusedTextColor = Color.White,
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
     cursorColor = Accent,
-    focusedLabelColor = Color.White,
+    focusedLabelColor = TextPrimary,
     unfocusedLabelColor = TextSecondary,
-    focusedLeadingIconColor = Color.White,
+    focusedLeadingIconColor = TextPrimary,
     unfocusedLeadingIconColor = TextSecondary,
     focusedPlaceholderColor = TextSecondary,
     unfocusedPlaceholderColor = TextSecondary,
@@ -1798,7 +1830,7 @@ internal fun textFieldColors() = OutlinedTextFieldDefaults.colors(
 @Composable
 internal fun chipColors() = FilterChipDefaults.filterChipColors(
     containerColor = CardSurface,
-    labelColor = Color.White,
+    labelColor = TextPrimary,
     selectedContainerColor = Accent,
     selectedLabelColor = com.hybris.app.ui.theme.OnAccent
 )
@@ -1806,10 +1838,6 @@ internal fun chipColors() = FilterChipDefaults.filterChipColors(
 internal fun countLabel(n: Int) = if (n == 1) tr("1 brano") else tr("{0} brani", n)
 
 
-/**
- * Barra delle schede: capsula di vetro come Apple Music (misure, curvatura e trasparenza),
- * icone e dimensioni come Spotify: a contorno, piene e bianche sulla scheda aperta.
- */
 @Composable
 private fun GlassTabBar(hazeState: dev.chrisbanes.haze.HazeState, selected: Tab, onSelect: (Tab) -> Unit) {
     Row(
@@ -1820,11 +1848,12 @@ private fun GlassTabBar(hazeState: dev.chrisbanes.haze.HazeState, selected: Tab,
             .padding(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val palette = LocalHybrisPalette.current
         Tab.entries.forEach { t ->
             val isSel = t == selected
-            val color by androidx.compose.animation.animateColorAsState(if (isSel) Accent else Color.White, label = "tabColor")
-            // Pillola piu' scura dietro la scheda aperta, come nella barra di Apple Music.
-            val pill by androidx.compose.animation.animateColorAsState(if (isSel) Color.Black.copy(alpha = 0.38f) else Color.Transparent, label = "tabPill")
+            // Si anima solo la selezione e si legge mentre si disegna: l'accento degli Adattivi si dissolve già da sé.
+            val pill = androidx.compose.animation.core.animateFloatAsState(if (isSel) palette.barPill else 0f, label = "tabPill")
+            val pillColor = Accent
             val interaction = remember { MutableInteractionSource() }
             val pressed by interaction.collectIsPressedAsState()
             val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.88f else 1f, label = "tabPress")
@@ -1833,16 +1862,16 @@ private fun GlassTabBar(hazeState: dev.chrisbanes.haze.HazeState, selected: Tab,
                     .weight(1f)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(50))
-                    .background(pill)
+                    .drawBehind { drawRect(pillColor, alpha = pill.value) }
                     .clickable(interactionSource = interaction, indication = null) { onSelect(t) }
                     .graphicsLayer { scaleX = scale; scaleY = scale },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Icon(if (isSel) t.selectedIcon() else t.icon(), contentDescription = t.label, tint = color, modifier = Modifier.size(25.dp))
+                Icon(if (isSel) t.selectedIcon else t.icon, contentDescription = t.label, tint = if (isSel) palette.barIcon else TextPrimary, modifier = Modifier.size(25.dp))
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    t.label, color = color, fontSize = 10.sp, maxLines = 1,
+                    t.label, color = TextPrimary, fontSize = 10.sp, maxLines = 1,
                     fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium
                 )
             }
@@ -1850,9 +1879,5 @@ private fun GlassTabBar(hazeState: dev.chrisbanes.haze.HazeState, selected: Tab,
     }
 }
 
-/**
- * Tempi del colore della copertina, condivisi da mini player e tema Adattivo così cambiano
- * insieme: attesa che la copertina sia "ferma" e durata del passaggio di colore.
- */
+/** Stessa attesa per il tema e per i due player. */
 internal const val MINI_PLAYER_SETTLE_MS = 700L
-internal const val MINI_PLAYER_TINT_MS = 1200
