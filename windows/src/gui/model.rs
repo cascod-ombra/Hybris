@@ -8,9 +8,9 @@ use std::rc::Rc;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use super::pages::Act;
-use super::{AppWindow, Block, BlockKind, Card, Icons};
+use super::{AppWindow, Block, BlockKind, Card, Icons, Swatch};
 use crate::covers::{self, Loader};
-use crate::theme::Rgb;
+use crate::theme::{Palette, Rgb};
 
 /// Icone usate dai blocchi (tracciati nel global `Icons` di Slint).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -121,6 +121,8 @@ pub struct C {
     pub color: Option<Rgb>,
     pub color2: Option<Rgb>,
     pub note: String,
+    /// Palette di un'anteprima dei temi (Aspetto).
+    pub swatch: Option<Palette>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -209,6 +211,19 @@ fn card_size(kind: BlockKind) -> u32 {
     }
 }
 
+fn swatch(p: Palette) -> Swatch {
+    let c = |c: Rgb| rgb(Some(c));
+    Swatch {
+        top: c(p.halo.unwrap_or(p.background)),
+        background: c(p.background),
+        ink: c(p.text_primary),
+        accent: c(p.accent),
+        elevated: c(p.elevated_surface),
+        card: c(p.card_surface),
+        muted: c(p.text_secondary),
+    }
+}
+
 pub fn to_card(c: &C, icons: &Icons, size: u32) -> Card {
     Card {
         title: c.title.as_str().into(),
@@ -223,6 +238,7 @@ pub fn to_card(c: &C, icons: &Icons, size: u32) -> Card {
         color: rgb(c.color),
         color2: rgb(c.color2),
         note: c.note.as_str().into(),
+        swatch: c.swatch.map(swatch).unwrap_or_default(),
     }
 }
 

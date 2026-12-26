@@ -141,8 +141,8 @@ impl App {
     }
 
     /// Tema da mostrare (nessun colore è più riservato).
-    pub fn theme_key(&self) -> &str {
-        theme::from_key(&self.settings.theme)
+    pub fn theme_key(&self) -> &'static str {
+        self.settings.active_theme(self.system_dark)
     }
 
     /// Lavoro sulla cartella in sottofondo; `done` torna sul thread dell'interfaccia.

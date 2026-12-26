@@ -313,6 +313,14 @@ pub fn halo(cover: Rgb) -> Palette {
     ], Some(top))
 }
 
+/// Fondi delle pagine del Wrapped (StatsScreens.kt), con testo bianco in ogni tema. Le altre pagine
+/// usano `story` della palette scura (StoryColors di Android).
+pub const STORY_PURPLE: [Rgb; 2] = [Rgb::hex(0x2D0B59), Rgb::hex(0x7B2FF7)];
+pub const STORY_PINK: [Rgb; 2] = [Rgb::hex(0x5B0632), Rgb::hex(0xF107A3)];
+pub const STORY_ORANGE: [Rgb; 2] = [Rgb::hex(0x5A1A00), Rgb::hex(0xFF6B1A)];
+pub const STORY_BLUE: [Rgb; 2] = [Rgb::hex(0x041C4A), Rgb::hex(0x2F6BFF)];
+pub const STORY_DARK: [Rgb; 2] = [Rgb::hex(0x000000), Rgb::hex(0x282828)];
+
 pub const CARD_SECONDARY: f32 = 0.85;
 pub const MINI_VEIL: f32 = 0.82;
 /// Opacità del testo bianco.
@@ -462,6 +470,26 @@ mod tests {
                 check(p.text_primary, bg);
                 check(p.text_primary.over(bg, CARD_SECONDARY), bg);
             }
+        }
+    }
+
+    #[test]
+    fn white_reads_on_every_wrapped_page() {
+        for (key, ..) in THEMES {
+            let count = if is_adaptive(key) { usize::MAX } else { 0 };
+            for cover in std::iter::once(None).chain(covers().into_iter().take(count).map(Some)) {
+                // Le pagine "del tema" prendono i colori dalla palette scura, anche coi temi chiari.
+                for bg in palette_with(key, cover).dark_of().story {
+                    check(WHITE, bg);
+                }
+            }
+        }
+        // Le pagine a tinta fissa di Android: al centro (dove sta il testo) almeno 4,5; il fondo
+        // arancio in basso è più chiaro, come sul telefono.
+        for [top, bottom] in [STORY_PURPLE, STORY_PINK, STORY_ORANGE, STORY_BLUE, STORY_DARK] {
+            check(WHITE, top);
+            check(WHITE, top.lerp(bottom, 0.5));
+            assert!(contrast(WHITE, bottom) >= 2.8, "{bottom:?}");
         }
     }
 

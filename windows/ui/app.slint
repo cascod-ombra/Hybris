@@ -1,17 +1,17 @@
 // Hybris per Windows: stessa grafica dell'app Android, copiata dal codice Compose.
 // Le pagine scorrevoli sono liste di blocchi costruite in Rust (src/gui/pages.rs).
 
-import { ListView } from "std-widgets.slint";
+import { ListView, Palette } from "std-widgets.slint";
 // Inter (OFL 1.1, lo stesso che Slint porta con sé): disegno vicino al font di sistema di Android,
 // più leggibile del Segoe UI col renderer FemtoVG. Pesi dal font variabile.
 import "fonts/Inter-VariableFont.ttf";
 import { Theme, Icons, Bridge, ListNow } from "theme.slint";
 import { Icon, IconBtn, Field } from "components.slint";
-import { Block, Card, BlockKind, BlockView } from "blocks.slint";
+import { Block, Card, Swatch, BlockKind, BlockView } from "blocks.slint";
 import { NowPlaying, LyricLine, MiniPlayer, FullPlayer, NowPlayingPanel } from "player.slint";
 import { MenuState, DialogState, StoryState, StoryCard, ToastState, MenuOverlay, DialogOverlay, StoryOverlay } from "dialogs.slint";
 
-export { Theme, Icons, Bridge, ListNow, NowPlaying, MenuState, DialogState, StoryState, ToastState, BlockKind, Block, Card, LyricLine, StoryCard }
+export { Theme, Icons, Bridge, ListNow, NowPlaying, MenuState, DialogState, StoryState, ToastState, BlockKind, Block, Card, Swatch, LyricLine, StoryCard }
 
 // Scheda della barra (GlassTabBar di Android): icona a contorno, piena sulla scheda aperta;
 // pillola più scura dietro la scheda aperta, come nella barra di Apple Music.
@@ -20,10 +20,11 @@ component GlassTab inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     callback clicked;
-    property <color> ink: root.selected ? Theme.accent : #FFFFFF;
+    // GlassTabBar di Android: icona aperta in `barIcon`, scritte nel colore del testo.
+    property <color> ink: root.selected ? Theme.bar-icon : Theme.text;
     animate ink { duration: Theme.fading ? 0ms : 250ms; }
     border-radius: self.height / 2;
-    background: root.selected ? #00000061 : (ta.has-hover ? #FFFFFF0F : transparent);
+    background: root.selected ? Theme.bar-pill : (ta.has-hover ? Theme.text.with-alpha(0.06) : transparent);
     animate background { duration: 250ms; }
     accessible-role: tab;
     accessible-label: root.label;
@@ -95,7 +96,7 @@ component GlassTab inherits Rectangle {
                         viewbox-width: 24;
                         viewbox-height: 24;
                         commands: Icons.tab-library-note;
-                        fill: root.selected ? #1A1A1B : root.ink;
+                        fill: root.selected ? Theme.bar-pill-solid : root.ink;
                     }
                 }
                 if root.kind == 3: Path {
@@ -112,7 +113,7 @@ component GlassTab inherits Rectangle {
         }
         Text {
             text: root.label;
-            color: root.ink;
+            color: Theme.text;
             font-size: 10px;
             font-weight: root.selected ? 600 : 500;
             horizontal-alignment: center;
@@ -144,10 +145,12 @@ export component AppWindow inherits Window {
     in-out property <int> field-focus;
     in-out property <bool> field-autofocus;
     in property <string> field-placeholder;
-    in property <bool> field-light;
+    in property <bool> field-search;
     // Alone in cima alla pagina: il colore della categoria al posto di quello del tema.
     in property <bool> has-halo;
     in property <color> page-halo;
+    // La pagina ha in cima una foto a tutta larghezza (artista): sotto niente alone, sennò si vede il taglio.
+    in property <bool> flat-top;
     in-out property <string> field-text;
     in-out property <length> page-y;
     in-out property <bool> show-full;
@@ -174,6 +177,15 @@ export component AppWindow inherits Window {
     callback queue-opened(bool);
     callback side-changed(bool);
     callback side-toggled(bool);
+    // Player, coda e Wrapped sono scuri anche con un tema chiaro: anche menu, finestre e avvisi
+    // aperti sopra di loro (PlayerOverlayTheme di Android). Rust rimette i colori del tema.
+    out property <bool> dark-overlay: root.show-full || root.show-queue || StoryState.open;
+    callback dark-overlay-changed(bool);
+    changed dark-overlay => { root.dark-overlay-changed(self.dark-overlay); }
+    // Barre di scorrimento e altri controlli di Slint chiari o scuri come il tema, non come Windows.
+    property <bool> light-theme: Theme.light;
+    changed light-theme => { Palette.color-scheme = self.light-theme ? ColorScheme.light : ColorScheme.dark; }
+    init => { Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark; }
 
     public function focus-keys() {
         keys.focus();
@@ -219,16 +231,17 @@ export component AppWindow inherits Window {
             reject
         }
 
-        // Alone del colore del tema in cima alle pagine: senza, cambiare tema si notava solo
-        // sull'icona della scheda attiva (scelta di Windows, Android non ce l'ha).
-        Rectangle {
+        // In cima alle pagine: il colore della categoria (CategoryScreen di Android), l'alone della
+        // copertina con Adattivo sfumato (pageBackground) o, negli altri temi scuri, un velo del
+        // colore del tema (scelta di Windows). Nei temi chiari senza alone il fondo è pieno.
+        if !root.flat-top || root.has-halo: Rectangle {
             x: 0;
             y: 0;
             width: parent.width - root.side-w;
-            height: min(360px, parent.height * 0.45);
+            height: root.has-halo ? parent.height * 0.42 : Theme.halo-on ? parent.height * 0.5 : min(360px, parent.height * 0.45);
             background: root.has-halo
-                ? @linear-gradient(180deg, root.page-halo.mix(Theme.background, 0.75) 0%, Theme.background 100%)
-                : @linear-gradient(180deg, Theme.story1 0%, Theme.background 100%);
+                ? @linear-gradient(180deg, root.page-halo.mix(Theme.background, Theme.light ? 0.35 : 0.6) 0%, Theme.background 100%)
+                : @linear-gradient(180deg, Theme.page-top 0%, Theme.background 100%);
         }
 
         // x e y espliciti: la riga non ridimensiona la finestra (niente giro di binding con side-wide).
@@ -276,7 +289,7 @@ export component AppWindow inherits Window {
                     Field {
                         text <=> root.field-text;
                         placeholder: root.field-placeholder;
-                        light: root.field-light;
+                        search: root.field-search;
                         focus-changed(f) => { root.field-focus-changed(f); }
                         icon: Icons.search;
                         focus-serial: root.field-focus;
@@ -338,11 +351,11 @@ export component AppWindow inherits Window {
                     Rectangle {
                         height: 60px;
                         border-radius: 30px;
-                        background: #2A2A2CF0;
+                        background: Theme.bar-veil;
                         border-width: 0.6px;
-                        border-color: #FFFFFF24;
+                        border-color: Theme.text.with-alpha(0.14);
                         drop-shadow-blur: 20px;
-                        drop-shadow-color: #00000040;
+                        drop-shadow-color: Theme.light ? #00000026 : #00000040;
                         HorizontalLayout {
                             padding: 4px;
                             GlassTab {
@@ -478,9 +491,10 @@ export component AppWindow inherits Window {
             width: root.width - 32px;
             height: tt.preferred-height + 28px;
             border-radius: 8px;
-            background: #323232;
+            // Snackbar di Android: ElevatedSurface con il testo del tema.
+            background: Theme.elevated;
             drop-shadow-blur: 8px;
-            drop-shadow-color: #00000080;
+            drop-shadow-color: Theme.light ? #00000040 : #00000080;
             accessible-role: text;
             accessible-label: ToastState.text;
             tt := Text {
@@ -488,7 +502,7 @@ export component AppWindow inherits Window {
                 width: parent.width - 32px;
                 height: parent.height;
                 text: ToastState.text;
-                color: #FFFFFF;
+                color: Theme.text;
                 font-size: 14px;
                 vertical-alignment: center;
                 wrap: word-wrap;

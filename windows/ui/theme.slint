@@ -22,9 +22,35 @@ export global Theme {
     // Vero mentre il tema Adattivo sfuma verso il colore della nuova copertina: le piccole
     // animazioni dei colori si spengono, sennò rincorrono il tema e restano indietro.
     in-out property <bool> fading: false;
-    out property <color> text: #FFFFFF;
-    out property <color> hover: #FFFFFF14;
-    out property <color> exclude: #E5484D;
+    // Tema chiaro in vista (falso mentre sono aperti player, coda o Wrapped, sempre scuri).
+    in-out property <bool> light: false;
+    in-out property <color> text: #FFFFFF;
+    out property <color> hover: root.text.with-alpha(0.08);
+    // `danger` della palette: azioni che tolgono o non si annullano, filtro dei tag esclusi.
+    in-out property <color> exclude: #FF8F94;
+    in-out property <color> on-danger: #3A0509;
+    // Cima della sfumatura delle pagine: l'alone (Adattivo sfumato), nei chiari il fondo stesso.
+    in-out property <color> page-top: #062B1F;
+    in-out property <bool> halo-on: false;
+    // Barra delle schede (GlassTabBar) e veli dei pannelli, con l'opacità della palette.
+    in-out property <color> bar-veil: #262629;
+    in-out property <color> bar-pill: #FFFFFF38;
+    // La pillola sopra la barra, piena: per la nota "ritagliata" nell'icona della libreria.
+    in-out property <color> bar-pill-solid: #56565A;
+    in-out property <color> bar-icon: #FFFFFF;
+    in-out property <color> panel-veil: #262629;
+    in-out property <color> panel-dim: #00000059;
+    // Sempre scuri anche con un tema chiaro (HybrisDarkTheme): mini player, pannello In riproduzione
+    // e player. Con un tema scuro o Adattivo sono i colori del tema.
+    in-out property <color> dark-background: #000000;
+    in-out property <color> dark-card: #0E1412;
+    in-out property <color> dark-elevated: #131C19;
+    in-out property <color> dark-accent: #10B981;
+    in-out property <color> dark-accent-light: #4CCB9F;
+    in-out property <color> dark-on-accent: #000000;
+    in-out property <color> dark-text: #FFFFFF;
+    in-out property <color> dark-text-secondary: #B3B3B3;
+    out property <color> dark-hover: root.dark-text.with-alpha(0.08);
 }
 
 export global Icons {

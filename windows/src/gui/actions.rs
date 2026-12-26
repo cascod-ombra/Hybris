@@ -134,6 +134,13 @@ impl App {
         self.menu = items;
     }
 
+    /// Prove (HYBRIS_SHOTS): un menu aperto sopra il player, senza un brano vero.
+    pub(super) fn open_menu_shot(&mut self) {
+        let items = [tr("Riproduci dopo"), tr("Aggiungi in coda"), tr("Aggiungi a una playlist")]
+            .map(|l| MenuItem { label: l.into(), action: MenuAction::Sleep(None) });
+        self.open_menu(items.into(), 400.0, 80.0);
+    }
+
     fn list_act(&self, list: &str, block: usize) -> Act {
         match list {
             "page" => self.page.act(block),
@@ -768,14 +775,20 @@ impl App {
                 self.toast(if q == AudioQuality::DataSaver { tr("Qualità: Risparmio dati") } else { tr("Qualità: Alta") });
                 self.render();
             }
-            ("theme", "color") => {
-                if let Some(&(key, name, _)) = theme::THEMES.get(j) {
+            ("theme", _) => {
+                if let Some(&(key, ..)) = theme::THEMES.get(j) {
                     self.settings.pick_theme(key);
                     self.save_settings();
                     self.apply_theme_now();
-                    self.toast(format!("Colore: {name}"));
                     self.render();
                 }
+            }
+            ("follow-system", _) => {
+                self.settings.theme_follow_system = !self.settings.theme_follow_system;
+                self.save_settings();
+                self.system_dark = crate::win::system_dark();
+                self.apply_theme_now();
+                self.render();
             }
             ("backup", "button") => {
                 if j == 0 {
@@ -2211,13 +2224,13 @@ impl App {
     pub fn open_story(&mut self, period: Period, offset: i32) {
         let range = stats::range(period, offset, timeutil::today());
         let s = stats::summary(self.lib.plays(), &range, 5);
-        let p = self.palette();
-        let (c1, c2) = (model::rgb(Some(p.story[0])), model::rgb(Some(p.story[1])));
-        let (k1, k2) = (model::rgb(Some(p.cta[1])), model::rgb(Some(p.cta[0])));
+        // La storia è scura in ogni tema, come su Android; le pagine hanno i fondi di StatsScreens.kt.
+        let p = self.palette().dark_of();
+        let themed = p.story;
         let icons = self.ui.global::<super::Icons>();
         let mut cards: Vec<StoryCard> = Vec::new();
         let mut urls: Vec<String> = Vec::new();
-        let mut push = |label: String, big: String, title: String, subtitle: String, cover: String, lines: Vec<C>, alt: bool| {
+        let mut push = |label: String, big: String, title: String, subtitle: String, cover: String, lines: Vec<C>, bg: [theme::Rgb; 2]| {
             let size = covers::BIG;
             if !cover.is_empty() {
                 model::request(&cover, size, false);
@@ -2232,8 +2245,8 @@ impl App {
                 big: big.into(),
                 title: title.into(),
                 subtitle: subtitle.into(),
-                color1: if alt { k1 } else { c1 },
-                color2: if alt { k2 } else { c2 },
+                color1: model::rgb(Some(bg[0])),
+                color2: model::rgb(Some(bg[1])),
                 cover: model::image(&cover, size),
                 cover_url: cover.as_str().into(),
                 lines: ModelRc::new(VecModel::from(lines.iter().map(|l| model::to_card(l, &icons, covers::SMALL)).collect::<Vec<Card>>())),
@@ -2241,23 +2254,23 @@ impl App {
             urls.push(cover);
         };
         if s.is_empty() {
-            push(tr("Il tuo Wrapped").into(), String::new(), tr("Ancora niente da raccontare").into(), tr("Ascolta un po' di musica e torna qui.").into(), String::new(), Vec::new(), false);
+            push(tr("Il tuo Wrapped").into(), String::new(), tr("Ancora niente da raccontare").into(), tr("Ascolta un po' di musica e torna qui.").into(), String::new(), Vec::new(), theme::STORY_DARK);
         } else {
-            push(tr("Il tuo Wrapped").into(), String::new(), range.label.clone(), tf!("{}. Ecco com'è andata, tocca per andare avanti.", range.label), String::new(), Vec::new(), false);
-            push(tr("Hai ascoltato").into(), minutes_label(s.minutes), tr("di musica").into(), tf!("{} ascolti, {} brani diversi", num(s.plays), num(s.distinct_tracks)), String::new(), Vec::new(), true);
+            push(tr("Il tuo Wrapped").into(), String::new(), range.label.clone(), tf!("{}. Ecco com'è andata, tocca per andare avanti.", range.label), String::new(), Vec::new(), theme::STORY_PURPLE);
+            push(tr("Hai ascoltato").into(), minutes_label(s.minutes), tr("di musica").into(), tf!("{} ascolti, {} brani diversi", num(s.plays), num(s.distinct_tracks)), String::new(), Vec::new(), themed);
             if let Some(a) = s.top_artists.first() {
-                push(tr("Il tuo artista n. 1").into(), String::new(), a.name.clone(), tf!("{} · {} brani", minutes_label(a.listened_ms / 60_000), a.tracks), a.thumb_url.clone(), Vec::new(), false);
+                push(tr("Il tuo artista n. 1").into(), String::new(), a.name.clone(), tf!("{} · {} brani", minutes_label(a.listened_ms / 60_000), a.tracks), a.thumb_url.clone(), Vec::new(), theme::STORY_PINK);
             }
             if s.top_artists.len() > 1 {
                 let lines = s.top_artists.iter().enumerate().map(|(i, a)| C { title: format!("{}. {}", i + 1, a.name), subtitle: minutes_label(a.listened_ms / 60_000), cover: a.thumb_url.clone(), round: true, ..Default::default() }).collect();
-                push(tr("I tuoi artisti top").into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+                push(tr("I tuoi artisti top").into(), String::new(), String::new(), String::new(), String::new(), lines, theme::STORY_ORANGE);
             }
             if let Some(t) = s.top_tracks.first() {
-                push(tr("La tua canzone").into(), String::new(), t.title.clone(), tf!("{} · L'hai ascoltata {} volte", t.artist, t.plays), t.thumb_url.clone(), Vec::new(), false);
+                push(tr("La tua canzone").into(), String::new(), t.title.clone(), tf!("{} · L'hai ascoltata {} volte", t.artist, t.plays), t.thumb_url.clone(), Vec::new(), theme::STORY_BLUE);
             }
             if s.top_tracks.len() > 1 {
                 let lines = s.top_tracks.iter().enumerate().map(|(i, t)| C { title: format!("{}. {}", i + 1, t.title), subtitle: t.artist.clone(), cover: t.thumb_url.clone(), ..Default::default() }).collect();
-                push(tr("Le tue canzoni top").into(), String::new(), String::new(), String::new(), String::new(), lines, true);
+                push(tr("Le tue canzoni top").into(), String::new(), String::new(), String::new(), String::new(), lines, theme::STORY_PURPLE);
             }
             let (kind, line) = stats::listener_type(s.peak_hour());
             let mut sub = line.to_string();
@@ -2267,9 +2280,9 @@ impl App {
             if let Some((d, m)) = s.busiest_day() {
                 sub.push_str(&tf!("\nIl giorno più intenso: {} ({})", timeutil::day_month(d), minutes_label(m)));
             }
-            push(tr("Che ascoltatore sei?").into(), String::new(), kind.into(), sub, String::new(), Vec::new(), false);
+            push(tr("Che ascoltatore sei?").into(), String::new(), kind.into(), sub, String::new(), Vec::new(), theme::STORY_DARK);
             if s.new_artists > 0 {
-                push(tr("Esploratore").into(), num(s.new_artists), tr("artisti scoperti per la prima volta").into(), String::new(), String::new(), Vec::new(), true);
+                push(tr("Esploratore").into(), num(s.new_artists), tr("artisti scoperti per la prima volta").into(), String::new(), String::new(), Vec::new(), themed);
             }
             let mut lines = vec![
                 C { title: minutes_label(s.minutes), subtitle: tr("di musica").into(), ..Default::default() },
@@ -2279,10 +2292,11 @@ impl App {
             if s.best_streak_days > 1 {
                 lines.push(C { title: s.best_streak_days.to_string(), subtitle: tr("giorni di fila con la musica").into(), ..Default::default() });
             }
-            push(tf!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, false);
+            push(tf!("Hybris Wrapped · {}", range.fixed_label()), String::new(), String::new(), String::new(), String::new(), lines, theme::STORY_PINK);
         }
         let (tracks, label) = top_tracks(&s);
-        let palette = p.clone();
+        // Anche l'immagine da condividere usa la palette scura (WrappedShare.kt).
+        let palette = p;
         let share = {
             let mut t = tf!("Il mio Hybris Wrapped · {}\n", range.fixed_label());
             t.push_str(&tf!("{} di musica\n", minutes_label(s.minutes)));

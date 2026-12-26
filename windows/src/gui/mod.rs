@@ -250,6 +250,10 @@ pub(crate) struct App {
     pub home_filter: u8,
     /// Colore della copertina in riproduzione: mini player e tema Adattivo (accent.rs).
     pub accent: RefCell<accent::AccentAnim>,
+    /// Chiaro o scuro di Windows, per «Segui il sistema».
+    pub system_dark: bool,
+    /// Player, coda o Wrapped aperti: i colori sono quelli scuri anche con un tema chiaro.
+    pub dark_overlay: bool,
 }
 
 thread_local! {
@@ -290,8 +294,35 @@ fn color(c: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(c.0, c.1, c.2)
 }
 
-pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, icon: bool) {
+/// Token dell'interfaccia dalla palette `p` del tema. `overlay`: sono aperti player, coda o Wrapped,
+/// che su Android hanno il tema scuro (con un tema chiaro diventa Scuro tutto ciò che sta sopra,
+/// come PlayerOverlayTheme). I token `dark-*` sono sempre quelli scuri.
+pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, overlay: bool, icon: bool) {
     let t = ui.global::<Theme>();
+    let d = p.dark_of();
+    let p = if overlay { &d } else { p };
+    let alpha = |c: Rgb, a: f32| slint::Color::from_argb_u8((a * 255.0).round() as u8, c.0, c.1, c.2);
+    t.set_light(p.light);
+    t.set_text(color(p.text_primary));
+    t.set_exclude(color(p.danger));
+    t.set_on_danger(color(p.on_danger));
+    t.set_halo_on(p.halo.is_some());
+    t.set_page_top(color(p.halo.unwrap_or(if p.light { p.background } else { p.story[0] })));
+    // La barra senza sfocatura: velo quasi pieno, come il ripiego di appleGlass.
+    t.set_bar_veil(alpha(p.card_surface, 0.98));
+    t.set_bar_pill(alpha(p.accent, p.bar_pill()));
+    t.set_bar_pill_solid(color(p.accent.over(p.card_surface, p.bar_pill())));
+    t.set_bar_icon(color(p.bar_icon()));
+    t.set_panel_veil(alpha(p.card_surface, p.panel_veil()));
+    t.set_panel_dim(alpha(Rgb(0, 0, 0), p.panel_dim()));
+    t.set_dark_background(color(d.background));
+    t.set_dark_card(color(d.card_surface));
+    t.set_dark_elevated(color(d.elevated_surface));
+    t.set_dark_accent(color(d.accent));
+    t.set_dark_accent_light(color(d.accent_light));
+    t.set_dark_on_accent(color(d.on_accent));
+    t.set_dark_text(color(d.text_primary));
+    t.set_dark_text_secondary(color(d.text_secondary));
     t.set_background(color(p.background));
     t.set_surface(color(p.dark_surface));
     t.set_card(color(p.card_surface));
@@ -316,9 +347,44 @@ pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, icon: bool) {
 impl App {
     /// Tema scelto applicato subito (con Adattivo il colore attuale della copertina, senza attesa).
     pub fn apply_theme_now(&mut self) {
-        self.accent.borrow_mut().jump();
-        self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(self.theme_key()));
-        apply_palette(&self.ui, &self.palette(), true);
+        let key = self.theme_key();
+        self.accent.borrow_mut().jump(key);
+        self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(key));
+        self.apply_colors(true);
+    }
+
+    /// Colori del tema nell'interfaccia e nella barra del titolo di Windows.
+    pub fn apply_colors(&self, icon: bool) {
+        let p = self.palette();
+        apply_palette(&self.ui, &p, self.dark_overlay, icon);
+        crate::win::title_bar(!p.light || self.dark_overlay);
+    }
+
+    /// Player, coda o Wrapped aperti o chiusi.
+    pub fn set_dark_overlay(&mut self, on: bool) {
+        if self.dark_overlay != on {
+            self.dark_overlay = on;
+            self.apply_colors(false);
+        }
+    }
+
+    pub fn on_appearance(&self) -> bool {
+        matches!(self.stack.last(), Some((Page::Settings(SettingsPage::Appearance), _)))
+    }
+
+    /// Windows è passato tra chiaro e scuro mentre l'app è aperta.
+    pub fn system_theme_changed(&mut self, dark: bool) {
+        if self.system_dark == dark {
+            return;
+        }
+        let before = self.theme_key();
+        self.system_dark = dark;
+        let now = self.theme_key();
+        diag::log(format!("UI: Windows {}, tema {now}", if dark { "scuro" } else { "chiaro" }));
+        if now != before {
+            self.apply_theme_now();
+            self.render();
+        }
     }
 }
 
@@ -437,9 +503,10 @@ impl App {
         self.ui.set_back_actions(ModelRc::new(VecModel::from(actions)));
         self.ui.set_field_at(built.field_at);
         self.ui.set_field_placeholder(built.placeholder.as_str().into());
-        self.ui.set_field_light(built.field_light);
+        self.ui.set_field_search(built.field_search);
         self.ui.set_has_halo(built.halo.is_some());
         self.ui.set_page_halo(model::rgb(built.halo));
+        self.ui.set_flat_top(built.flat_top);
         if self.stack.is_empty() && self.tab == 1 && self.search.query.trim().is_empty() {
             self.refresh_browse_covers();
         }
@@ -647,15 +714,13 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     covers::set_scale(ui.window().scale_factor());
     ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
     ui.set_side_open(settings.side_panel);
-    let accent = accent::AccentAnim::new(settings.last_accent);
+    let system_dark = crate::win::system_dark();
+    let key = settings.active_theme(system_dark);
+    let accent = accent::AccentAnim::new(settings.last_accent, key);
     let cloud_view = cloud::CloudView::new();
-    {
-        let key = theme::from_key(&settings.theme);
-        let adaptive = theme::is_adaptive(key);
-        let p = theme::palette_with(key, Some(accent.shown));
-        ui.global::<Theme>().set_adaptive(adaptive);
-        apply_palette(&ui, &p, true);
-    }
+    ui.global::<Theme>().set_adaptive(theme::is_adaptive(key));
+    apply_palette(&ui, &accent.shown, false, true);
+    crate::win::title_bar(!accent.shown.light);
     if let Some(area) = crate::win::work_area() {
         let (x, y, w, h) = crate::win::initial_geometry(area, ui.window().scale_factor());
         ui.window().set_position(slint::PhysicalPosition::new(x, y));
@@ -709,6 +774,8 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         cloud: cloud_view,
         home_filter: 0,
         accent: RefCell::new(accent),
+        system_dark,
+        dark_overlay: false,
     };
     ui.set_page_blocks(app.page.rc());
     ui.set_fixed_blocks(app.fixed.rc());
@@ -735,6 +802,9 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         app.home_loads();
         app.start_update_checks();
     });
+    // Barra del titolo del tema e «Segui il sistema»: serve la finestra di Windows, che nasce col
+    // ciclo degli eventi.
+    hook_window(50);
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
     crate::win::media_keys(|k| {
         let _ = slint::invoke_from_event_loop(move || with_app(move |app| app.media_key(k)));
@@ -806,7 +876,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("player", 5), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -910,6 +980,67 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("lista-pausa") => with_app(|app| app.player.send(Cmd::Toggle)),
                 Some("impostazioni") => with_app(|app| app.set_tab(3)),
                 Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
+                Some("aspetto-giu") => ui.set_page_y(-600.0),
+                // Menu di un brano, finestre, storia del Wrapped e avviso: colori sopra la pagina.
+                Some("menu") => {
+                    with_app(|app| {
+                        app.set_tab(2);
+                        if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
+                            app.open_target(pages::Target::Local(p.uid));
+                        }
+                    });
+                    with_app(|app| {
+                        if let Some(i) = (0..app.page.data.len()).find(|&i| matches!(app.page.act(i), pages::Act::Track(_))) {
+                            app.on_menu("page", "track", i, 0, 380.0, 260.0);
+                        }
+                    });
+                }
+                Some("dialogo") => with_app(|app| app.open_dialog(actions::Dialog::NewPlaylist { tracks: Vec::new(), move_from: None })),
+                Some("elimina") => with_app(|app| {
+                    if let Some(p) = app.lib.playlists().into_iter().next() {
+                        app.open_dialog(actions::Dialog::DeletePlaylist { uid: p.uid, name: p.name });
+                    }
+                }),
+                Some("collegamenti") => with_app(|app| {
+                    app.close_dialog();
+                    if let Some(t) = app.lib.recent(1).first() {
+                        app.show_links(t);
+                    }
+                }),
+                Some("storia") => with_app(|app| {
+                    app.close_dialog();
+                    app.open_story(Period::Week, 0);
+                }),
+                Some("storia-2") => ui.global::<StoryState>().set_index(1),
+                Some("storia-fine") => {
+                    let st = ui.global::<StoryState>();
+                    st.set_index(slint::Model::row_count(&st.get_cards()).saturating_sub(1) as i32);
+                }
+                Some("avviso") => {
+                    ui.global::<StoryState>().set_open(false);
+                    with_app(|app| {
+                        app.back();
+                        app.set_tab(0);
+                        app.toast("Avviso di prova");
+                    });
+                }
+                // Senza audio: mini player, player, testo e pannello con un brano finto.
+                Some("finto") => {
+                    let np = ui.global::<NowPlaying>();
+                    np.set_has_current(true);
+                    np.set_title("Canzone di prova con un titolo un po' lungo".into());
+                    np.set_artist("Artista di prova".into());
+                    np.set_position_text("1:05".into());
+                    np.set_duration_text("3:40".into());
+                    np.set_favorite(true);
+                    np.set_has_next(true);
+                    let tone = theme::player_tone(Rgb(0x20, 0x60, 0xC0));
+                    np.set_tint(color(tone));
+                    np.set_has_tint(true);
+                }
+                Some("finto-menu") => with_app(|app| {
+                    app.open_menu_shot();
+                }),
                 Some("lingua") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Language))),
                 Some("paese") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Country))),
                 Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),
@@ -923,6 +1054,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     app.cloud_shots_state();
                 }),
                 Some("player") => {
+                    with_app(|app| app.close_menu());
                     with_app(|app| {
                         app.back();
                         app.back();
@@ -931,7 +1063,10 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     ui.set_show_full(true);
                     ui.invoke_player_opened(true);
                 }
-                Some("schede") => ui.global::<NowPlaying>().set_shots_scroll(ui.window().size().height as f32 / ui.window().scale_factor() - 120.0),
+                Some("schede") => {
+                    with_app(|app| app.close_menu());
+                    ui.global::<NowPlaying>().set_shots_scroll(ui.window().size().height as f32 / ui.window().scale_factor() - 120.0);
+                }
                 Some("testo") => {
                     ui.global::<NowPlaying>().set_shots_scroll(0.0);
                     ui.global::<NowPlaying>().invoke_lyrics_toggled();
@@ -957,6 +1092,18 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     go(weak, dir, std::rc::Rc::new(steps), 0);
 }
 
+fn hook_window(tries: u32) {
+    slint::Timer::single_shot(Duration::from_millis(100), move || {
+        let changed = || {
+            // Dopo il messaggio di Windows, non dentro.
+            let _ = slint::invoke_from_event_loop(|| with_app(|app| app.system_theme_changed(crate::win::system_dark())));
+        };
+        if !crate::win::theme_window(changed) && tries > 0 {
+            hook_window(tries - 1);
+        }
+    });
+}
+
 /// Collega i callback di Slint allo stato.
 fn wire(ui: &AppWindow) {
     ui.on_tab_clicked(|t| with_app(move |app| app.set_tab(t as usize)));
@@ -978,6 +1125,7 @@ fn wire(ui: &AppWindow) {
         })
     });
     ui.on_queue_opened(|_| with_app(|app| app.render_queue(true)));
+    ui.on_dark_overlay_changed(|on| with_app(move |app| app.set_dark_overlay(on)));
     // Pannello In riproduzione: comparso (finestra allargata, primo brano) → testo e schede.
     ui.on_side_changed(|_| with_app(|app| app.lyrics_visibility_changed()));
     ui.on_side_toggled(|open| {

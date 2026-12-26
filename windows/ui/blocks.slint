@@ -7,8 +7,19 @@ import { Icon, Spinner, IconBtn, GlyphBtn, PlayPause, Cover, Chip, Pill, TextBtn
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
-    error, buttons, banner, artist, collection, text, about, category, radio, colors, info, kpis,
+    error, buttons, banner, artist, collection, text, about, category, radio, toggle, themes, info, kpis,
     bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero, eq
+}
+
+// Colori di un'anteprima di tema (Aspetto); `top` è l'alone dell'Adattivo sfumato.
+export struct Swatch {
+    top: color,
+    background: color,
+    ink: color,
+    accent: color,
+    elevated: color,
+    card: color,
+    muted: color,
 }
 
 export struct Card {
@@ -24,6 +35,7 @@ export struct Card {
     color: color,
     color2: color,
     note: string,
+    swatch: Swatch,
 }
 
 export struct Block {
@@ -265,7 +277,7 @@ component TileGrid inherits Rectangle {
         y: 6px;
         height: 30px;
         text: root.b.title;
-        color: #FFFFFF;
+        color: Theme.text;
         font-size: 20px;
         font-weight: 700;
         vertical-alignment: center;
@@ -446,7 +458,7 @@ component Shortcuts inherits Rectangle {
         height: 56px;
         border-radius: 6px;
         clip: true;
-        background: sta.has-hover ? #FFFFFF24 : #FFFFFF17;
+        background: sta.has-hover ? Theme.elevated : Theme.card;
         accessible-role: button;
         accessible-label: c.title;
         accessible-action-default => { root.act("card", j); }
@@ -803,7 +815,7 @@ component ArtistHeader inherits VerticalLayout {
                 glyph: Icons.shuffle-glyph;
                 icon-size: 28px;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : #FFFFFF;
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
                 clicked => { root.act("shuffle", 0); }
             }
         }
@@ -911,7 +923,7 @@ component CollectionHeader inherits VerticalLayout {
             GlyphBtn {
                 glyph: Icons.shuffle-glyph;
                 icon-size: 28px;
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : #FFFFFF;
+                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 clicked => { root.act("shuffle", 0); }
             }
@@ -1012,6 +1024,101 @@ component TagFilter inherits VerticalLayout {
             text: @tr("ui" => "Con almeno un tag");
             selected: !root.b.current;
             clicked => { root.act("all", 0); }
+        }
+    }
+}
+
+// Anteprima di un tema disegnata con i suoi colori: titolo, due riquadri e la barra.
+component ThemeChoice inherits Rectangle {
+    in property <Card> c;
+    callback clicked;
+    border-radius: 20px;
+    // Stessa larghezza per tutti, qualunque sia il nome del tema.
+    min-width: 0px;
+    preferred-width: 0px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: radio-button;
+    accessible-label: root.c.title;
+    accessible-checkable: true;
+    accessible-checked: root.c.selected;
+    accessible-action-default => { root.clicked(); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        padding: 4px;
+        spacing: 6px;
+        Rectangle {
+            height: 116px;
+            border-radius: 18px;
+            background: @linear-gradient(180deg, root.c.swatch.top 0%, root.c.swatch.background 70%);
+            border-width: root.c.selected ? 2.5px : 1px;
+            border-color: root.c.selected ? Theme.accent : Theme.outline;
+            Rectangle {
+                x: 12px;
+                y: 12px;
+                width: 38px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: root.c.swatch.ink;
+            }
+            Rectangle {
+                x: 12px;
+                y: (parent.height - self.height) / 2 - 2px;
+                width: (parent.width - 30px) / 2;
+                height: 40px;
+                border-radius: 6px;
+                background: root.c.swatch.accent;
+            }
+            Rectangle {
+                x: parent.width / 2 + 3px;
+                y: (parent.height - self.height) / 2 - 2px;
+                width: (parent.width - 30px) / 2;
+                height: 40px;
+                border-radius: 6px;
+                background: root.c.swatch.elevated;
+            }
+            Rectangle {
+                x: 12px;
+                y: parent.height - 28px;
+                width: parent.width - 24px;
+                height: 16px;
+                border-radius: 8px;
+                background: root.c.swatch.card;
+                for i in 4: Rectangle {
+                    x: 8px + i * (parent.width - 21px) / 3;
+                    y: 5.5px;
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: i == 0 ? root.c.swatch.accent : root.c.swatch.muted;
+                }
+            }
+            if root.c.selected: Rectangle {
+                x: parent.width - 30px;
+                y: 8px;
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: Theme.accent;
+                Icon {
+                    x: 3.5px;
+                    y: 3.5px;
+                    width: 15px;
+                    height: 15px;
+                    commands: Icons.check;
+                    fill: Theme.on-accent;
+                }
+            }
+        }
+        Text {
+            text: root.c.title;
+            color: root.c.selected ? Theme.text : Theme.text-secondary;
+            font-size: 14px;
+            font-weight: root.c.selected ? 600 : 400;
+            horizontal-alignment: center;
+            wrap: word-wrap;
         }
     }
 }
@@ -1161,14 +1268,14 @@ export component BlockView inherits VerticalLayout {
         spacing: 16px;
         Text {
             text: root.block.title;
-            color: #FFFFFF;
+            color: Theme.text;
             font-size: 34px;
             font-weight: 800;
             overflow: elide;
         }
         Text {
             text: root.block.subtitle;
-            color: #FFFFFF;
+            color: Theme.text;
             font-size: 20px;
             font-weight: 700;
         }
@@ -1425,7 +1532,7 @@ export component BlockView inherits VerticalLayout {
             width: parent.width - 32px;
             height: 80px;
             border-radius: 12px;
-            background: #FFFFFF12;
+            background: Theme.text.with-alpha(0.07);
             HorizontalLayout {
                 padding: 14px;
                 spacing: 14px;
@@ -1433,7 +1540,7 @@ export component BlockView inherits VerticalLayout {
                     width: 52px;
                     height: 52px;
                     border-radius: 26px;
-                    background: #FFFFFF14;
+                    background: Theme.text.with-alpha(0.08);
                     HybrisMark {
                         x: 10px;
                         y: 10px;
@@ -1446,7 +1553,7 @@ export component BlockView inherits VerticalLayout {
                     horizontal-stretch: 1;
                     Text {
                         text: "Hybris";
-                        color: #FFFFFF;
+                        color: Theme.text;
                         font-size: 18px;
                         font-weight: 700;
                     }
@@ -1497,7 +1604,7 @@ export component BlockView inherits VerticalLayout {
                 horizontal-stretch: 1;
                 Text {
                     text: root.block.title;
-                    color: #FFFFFF;
+                    color: Theme.text;
                     font-size: 16px;
                     font-weight: 500;
                     overflow: elide;
@@ -1519,7 +1626,7 @@ export component BlockView inherits VerticalLayout {
         padding-bottom: 4px;
         Text {
             text: root.block.title;
-            color: #FFFFFF;
+            color: Theme.text;
             font-size: 17px;
             font-weight: 700;
             overflow: elide;
@@ -1573,58 +1680,92 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    if root.block.kind == BlockKind.colors: Rectangle {
-        property <length> cell: (self.width - 32px) / 3;
-        height: ceil(root.block.cards.length / 3) * 96px;
-        for c[j] in root.block.cards: Rectangle {
-            x: 16px + Math.mod(j, 3) * parent.cell;
-            y: floor(j / 3) * 96px;
-            width: parent.cell;
-            height: 96px;
-            accessible-role: radio-button;
-            accessible-label: c.title;
-            accessible-checked: c.selected;
-            accessible-action-default => { root.act("color", j); }
+    // SwitchRow di Android in una scheda (CardGroup): si tocca tutta la riga.
+    if root.block.kind == BlockKind.toggle: VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 22px;
+        Rectangle {
+            border-radius: 20px;
+            background: Theme.card;
+            clip: true;
             Rectangle {
-                x: (parent.width - 48px) / 2;
-                y: 10px;
-                width: 48px;
-                height: 48px;
-                border-radius: 24px;
-                // Adattivo: cerchio a sfumatura, perché il colore cambia con la copertina.
-                background: c.state == 1 ? @conic-gradient(#7C3AED 0deg, #EC4899 72deg, #F97316 144deg, #FACC15 216deg, #1DB954 288deg, #7C3AED 360deg) : c.color;
-                // state 2: colore riservato a chi ha la licenza, ancora bloccato.
-                opacity: c.state == 2 ? 0.45 : 1.0;
-                border-width: c.selected ? 3px : 0px;
-                border-color: Theme.text;
-                if c.selected: Icon {
-                    x: 12px;
-                    y: 12px;
-                    width: 24px;
-                    height: 24px;
-                    commands: Icons.check;
-                    fill: c.color2;
+                background: sw.has-hover ? Theme.hover : transparent;
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        text: root.block.title;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 500;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: root.block.subtitle;
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 52px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: root.block.flag ? Theme.accent : Theme.text.with-alpha(0.16);
+                        Rectangle {
+                            width: root.block.flag ? 24px : 16px;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            x: (root.block.flag ? 36px : 16px) - self.width / 2;
+                            y: (parent.height - self.height) / 2;
+                            background: root.block.flag ? Theme.on-accent : Theme.text-secondary;
+                        }
+                    }
                 }
             }
-            if c.state == 2: Icon {
-                x: (parent.width - 20px) / 2;
-                y: 24px;
-                width: 20px;
-                height: 20px;
-                commands: Icons.lock;
-                fill: Theme.text;
-            }
-            Text {
-                y: 64px;
-                width: parent.width;
-                text: c.title;
-                color: c.selected ? Theme.text : Theme.text-secondary;
-                font-size: 13px;
-                horizontal-alignment: center;
-            }
-            TouchArea {
+            sw := TouchArea {
                 mouse-cursor: pointer;
-                clicked => { root.act("color", j); }
+                clicked => { root.act("pick", 0); }
+            }
+            accessible-role: switch;
+            accessible-label: root.block.title;
+            accessible-checkable: true;
+            accessible-checked: root.block.flag;
+            accessible-action-default => { root.act("pick", 0); }
+        }
+    }
+    // Un gruppo di temi con le loro anteprime (ChoiceGrid di AppearanceSettings.kt).
+    if root.block.kind == BlockKind.themes: VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-bottom: 16px;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-bottom: 8px;
+            Text {
+                text: root.block.title;
+                color: Theme.text-secondary;
+                font-size: 14px;
+                font-weight: 600;
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            for c[j] in root.block.cards: ThemeChoice {
+                horizontal-stretch: 1;
+                c: c;
+                clicked => { root.act("card", j); }
             }
         }
     }

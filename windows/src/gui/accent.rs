@@ -3,8 +3,8 @@
 //! scivolano insieme verso il nuovo colore in 1,2 s. Senza brano si torna al Cremisi dopo 1,5 s
 //! (12 s all'avvio se c'è un colore salvato, il tempo che il brano ripristinato si ricarichi).
 
-use super::{apply_palette, with_app, App};
-use crate::theme::{self, Rgb};
+use super::{with_app, App};
+use crate::theme::{self, Palette, Rgb};
 use slint::ComponentHandle;
 use std::time::{Duration, Instant};
 
@@ -27,10 +27,11 @@ pub struct Target {
 }
 
 pub struct AccentAnim {
-    /// Colore medio mostrato ora (Cremisi senza copertina).
-    pub shown: Rgb,
-    from: Rgb,
-    to: Rgb,
+    /// Palette mostrata ora (con gli Adattivi quella della copertina, anche a metà sfumatura).
+    pub shown: Palette,
+    from: Palette,
+    /// Colore medio a cui si va o si è arrivati (Cremisi senza copertina).
+    cover: Rgb,
     started: Option<Instant>,
     pending: Option<(Target, Instant)>,
     asked: Option<Target>,
@@ -40,11 +41,17 @@ pub struct AccentAnim {
 }
 
 impl AccentAnim {
-    /// `last`: ultimo accento salvato (0 = nessuno).
-    pub fn new(last: u32) -> AccentAnim {
+    /// `last`: ultimo accento salvato (0 = nessuno). `key`: il tema in uso.
+    pub fn new(last: u32, key: &str) -> AccentAnim {
         let saved = (last != 0).then(|| Rgb((last >> 16) as u8, (last >> 8) as u8, last as u8));
-        let shown = saved.unwrap_or_else(idle);
-        AccentAnim { shown, from: shown, to: shown, started: None, pending: None, asked: None, saved: saved.is_some(), cover_seen: false, timer: slint::Timer::default() }
+        let cover = saved.unwrap_or_else(idle);
+        let shown = theme::palette_with(key, Some(cover));
+        AccentAnim { shown, from: shown, cover, started: None, pending: None, asked: None, saved: saved.is_some(), cover_seen: false, timer: slint::Timer::default() }
+    }
+
+    /// Colore medio della copertina a cui si è arrivati (o si sta andando).
+    pub fn cover(&self) -> Rgb {
+        self.cover
     }
 
     /// Nuovo colore richiesto; restituisce true se serve far partire il timer.
@@ -65,28 +72,32 @@ impl AccentAnim {
         true
     }
 
-    /// Un fotogramma: (tono da mettere ora al mini player, accento cambiato, animazione finita
-    /// in questo fotogramma, c'è ancora da fare).
-    pub fn step(&mut self, now: Instant) -> Step {
+    /// Un fotogramma: (tono da mettere ora al mini player, colori cambiati, animazione finita
+    /// in questo fotogramma, c'è ancora da fare). Come `rememberFading` di Android: si sfuma dalla
+    /// palette mostrata a quella d'arrivo; una copertina nuova a metà riparte da quella mostrata.
+    pub fn step(&mut self, now: Instant, key: &str) -> Step {
         let mut out = Step::default();
         if let Some((t, at)) = self.pending {
             if now >= at {
                 self.pending = None;
                 out.fired = Some(t);
-                let to = t.accent.unwrap_or_else(idle);
-                if to != self.shown {
+                let cover = t.accent.unwrap_or_else(idle);
+                if cover != self.cover {
+                    self.cover = cover;
+                    // Stessa palette (tema fisso, grigi): niente da animare.
+                    let moves = theme::palette_with(key, Some(cover)) != self.shown;
                     self.from = self.shown;
-                    self.to = to;
-                    self.started = Some(now);
+                    self.started = moves.then_some(now);
                 }
             }
         }
         if let Some(s) = self.started {
             let p = (now.duration_since(s).as_secs_f32() / (TINT_MS as f32 / 1000.0)).min(1.0);
-            self.shown = self.from.lerp_oklab(self.to, fast_out_slow_in(p));
+            let to = theme::palette_with(key, Some(self.cover));
+            self.shown = self.from.lerp(to, fast_out_slow_in(p));
             out.accent_changed = true;
             if p >= 1.0 {
-                self.shown = self.to;
+                self.shown = to;
                 self.started = None;
                 out.finished = true;
             }
@@ -96,10 +107,11 @@ impl AccentAnim {
     }
 
     /// Salta subito al colore richiesto (scelta del tema, niente animazione).
-    pub fn jump(&mut self) {
+    pub fn jump(&mut self, key: &str) {
         if let Some(t) = self.asked {
-            self.shown = t.accent.unwrap_or_else(idle);
+            self.cover = t.accent.unwrap_or_else(idle);
         }
+        self.shown = theme::palette_with(key, Some(self.cover));
         self.started = None;
     }
 
@@ -145,8 +157,9 @@ impl App {
     }
 
     fn accent_frame(&mut self) {
-        let step = self.accent.borrow_mut().step(Instant::now());
-        rec_frame(&self.ui, self.accent.borrow().shown, step.accent_changed);
+        let key = self.theme_key();
+        let step = self.accent.borrow_mut().step(Instant::now(), key);
+        rec_frame(&self.ui, self.accent.borrow().shown.accent, step.accent_changed);
         if let Some(t) = step.fired {
             let np = self.ui.global::<crate::gui::NowPlaying>();
             match t.tint {
@@ -161,22 +174,27 @@ impl App {
                 self.settings.last_accent = packed;
                 let _ = self.settings.save_to(&crate::settings::Settings::path());
             }
+            // Le anteprime degli Adattivi in Aspetto seguono la copertina.
+            if self.on_appearance() {
+                self.render();
+            }
         }
         if step.accent_changed && theme::is_adaptive(self.theme_key()) {
             // Ogni fotogramma i colori; l'icona della finestra solo alla fine (costa di più). Niente
             // render() a fine sfumatura: i blocchi prendono i colori dal tema (anche il banner del
             // Wrapped), così sfumano tutti insieme e alla fine non scatta niente.
             self.ui.global::<super::Theme>().set_fading(!step.finished);
-            apply_palette(&self.ui, &self.palette(), step.finished);
+            self.apply_colors(step.finished);
         }
         if !step.busy {
             self.accent.borrow().timer.stop();
         }
     }
 
-    /// Palette mostrata ora: con Adattivo quella del colore della copertina.
-    pub fn palette(&self) -> theme::Palette {
-        theme::palette_with(self.theme_key(), Some(self.accent.borrow().shown))
+    /// Palette del tema mostrata ora: con gli Adattivi quella della copertina (anche a metà sfumatura).
+    pub fn palette(&self) -> Palette {
+        let key = self.theme_key();
+        if theme::is_adaptive(key) { self.accent.borrow().shown } else { theme::palette(key) }
     }
 }
 
@@ -237,40 +255,88 @@ mod tests {
         assert!(fast_out_slow_in(0.5) > 0.7);
     }
 
+    fn want(c: Rgb) -> Target {
+        Target { accent: Some(c), tint: None }
+    }
+
     #[test]
     fn waits_then_fades_and_goes_green_later() {
+        for key in ["adattivo_pieno", "adattivo"] {
+            let of = |c| theme::palette_with(key, Some(c));
+            let t0 = Instant::now();
+            let ms = |n| t0 + Duration::from_millis(n);
+            let mut a = AccentAnim::new(0, key);
+            let red = Rgb(230, 60, 60);
+            assert!(a.ask(want(red), t0));
+            // Stessa richiesta: niente di nuovo.
+            assert!(!a.ask(want(red), t0));
+            let s = a.step(ms(600), key);
+            assert!(s.fired.is_none() && a.shown == of(idle()) && s.busy);
+            let s = a.step(ms(SETTLE_MS), key);
+            assert!(s.fired.is_some() && s.busy);
+            a.step(ms(SETTLE_MS + 600), key);
+            // A metà tutta la palette è tra le due.
+            assert_eq!(a.shown, of(idle()).lerp(of(red), fast_out_slow_in(0.5)));
+            assert!(a.shown != of(idle()) && a.shown != of(red));
+            let s = a.step(ms(SETTLE_MS + TINT_MS), key);
+            assert!(s.finished && !s.busy && a.shown == of(red));
+            // Senza brano: Cremisi dopo 1,5 s, non prima.
+            let t1 = t0 + Duration::from_secs(10);
+            a.ask(Target { accent: None, tint: None }, t1);
+            a.step(t1 + Duration::from_millis(1400), key);
+            assert_eq!(a.shown, of(red));
+            a.step(t1 + Duration::from_millis(1500), key);
+            a.step(t1 + Duration::from_millis(1500 + TINT_MS), key);
+            assert_eq!(a.shown, of(idle()));
+        }
+    }
+
+    #[test]
+    fn new_cover_halfway_starts_from_what_is_shown_and_then_rests() {
+        let key = "adattivo_pieno";
         let t0 = Instant::now();
-        let mut a = AccentAnim::new(0);
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut a = AccentAnim::new(0, key);
+        a.ask(want(Rgb(230, 60, 60)), t0);
+        a.step(ms(SETTLE_MS), key);
+        a.ask(want(Rgb(40, 90, 220)), ms(SETTLE_MS));
+        a.step(ms(SETTLE_MS + 600), key);
+        let half = a.shown;
+        assert!(half != theme::palette_with(key, Some(idle())) && half != theme::palette_with(key, Some(Rgb(230, 60, 60))));
+        // Il nuovo colore parte da quello mostrato: nessun salto.
+        a.step(ms(2 * SETTLE_MS), key);
+        assert_eq!(a.shown, half);
+        let s = a.step(ms(2 * SETTLE_MS + TINT_MS), key);
+        assert!(s.finished && !s.busy);
+        assert_eq!(a.shown, theme::palette_with(key, Some(Rgb(40, 90, 220))));
+        let s = a.step(ms(60_000), key);
+        assert!(!s.accent_changed && !s.busy && s.fired.is_none());
+    }
+
+    #[test]
+    fn fixed_theme_never_animates_and_jump_takes_the_new_key() {
+        let t0 = Instant::now();
+        let mut a = AccentAnim::new(0, "bianco");
         let red = Rgb(230, 60, 60);
-        assert!(a.ask(Target { accent: Some(red), tint: None }, t0));
-        // Stessa richiesta: niente di nuovo.
-        assert!(!a.ask(Target { accent: Some(red), tint: None }, t0));
-        let s = a.step(t0 + Duration::from_millis(600));
-        assert!(s.fired.is_none() && a.shown == idle() && s.busy);
-        let s = a.step(t0 + Duration::from_millis(SETTLE_MS));
-        assert!(s.fired.is_some() && s.busy);
-        a.step(t0 + Duration::from_millis(SETTLE_MS + 600));
-        assert!(a.shown != idle() && a.shown != red);
-        let s = a.step(t0 + Duration::from_millis(SETTLE_MS + TINT_MS));
-        assert!(s.finished && !s.busy && a.shown == red);
-        // Senza brano: Cremisi dopo 1,5 s, non prima.
-        let t1 = t0 + Duration::from_secs(10);
-        a.ask(Target { accent: None, tint: None }, t1);
-        a.step(t1 + Duration::from_millis(1400));
-        assert_eq!(a.shown, red);
-        a.step(t1 + Duration::from_millis(1500));
-        a.step(t1 + Duration::from_millis(1500 + TINT_MS));
-        assert_eq!(a.shown, idle());
+        a.ask(want(red), t0);
+        let s = a.step(t0 + Duration::from_millis(SETTLE_MS), "bianco");
+        assert!(s.fired.is_some() && !s.accent_changed && !s.busy);
+        assert_eq!(a.shown, theme::palette("bianco"));
+        a.jump("adattivo");
+        assert_eq!(a.shown, theme::palette_with("adattivo", Some(red)));
+        assert_eq!(a.cover(), red);
     }
 
     #[test]
     fn saved_accent_waits_longer_at_start() {
         let t0 = Instant::now();
-        let mut a = AccentAnim::new(0x3366FF);
-        assert_eq!(a.shown, Rgb(0x33, 0x66, 0xFF));
+        let key = "adattivo";
+        let mut a = AccentAnim::new(0x3366FF, key);
+        let saved = theme::palette_with(key, Some(Rgb(0x33, 0x66, 0xFF)));
+        assert_eq!(a.shown, saved);
         a.ask(Target { accent: None, tint: None }, t0);
-        a.step(t0 + Duration::from_secs(5));
-        assert_eq!(a.shown, Rgb(0x33, 0x66, 0xFF));
-        assert!(a.step(t0 + Duration::from_secs(12)).fired.is_some());
+        a.step(t0 + Duration::from_secs(5), key);
+        assert_eq!(a.shown, saved);
+        assert!(a.step(t0 + Duration::from_secs(12), key).fired.is_some());
     }
 }

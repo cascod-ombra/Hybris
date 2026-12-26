@@ -2,6 +2,8 @@
 //! iniziale della finestra) e tasti multimediali globali (Play/Pausa, Avanti, Indietro, Stop).
 
 use std::ffi::c_void;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::OnceLock;
 
 #[repr(C)]
 #[derive(Default, Clone, Copy, Debug)]
@@ -340,6 +342,91 @@ pub fn copy_text(text: &str) -> bool {
     }
 }
 
+// ------------------------------------------------------------ chiaro e scuro
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(key: *mut c_void, sub: *const u16, value: *const u16, flags: u32, kind: *mut u32, data: *mut c_void, len: *mut u32) -> u32;
+}
+
+#[link(name = "dwmapi")]
+unsafe extern "system" {
+    fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, data: *const c_void, len: u32) -> i32;
+}
+
+type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
+
+#[link(name = "comctl32")]
+unsafe extern "system" {
+    fn SetWindowSubclass(hwnd: *mut c_void, proc: SubclassProc, id: usize, data: usize) -> i32;
+    fn DefSubclassProc(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
+}
+
+const HKEY_CURRENT_USER: *mut c_void = 0x8000_0001usize as *mut c_void;
+const RRF_RT_REG_DWORD: u32 = 0x10;
+const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+const WM_SETTINGCHANGE: u32 = 0x001A;
+
+static TITLE_DARK: AtomicBool = AtomicBool::new(true);
+static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
+static SETTING_CHANGED: OnceLock<fn()> = OnceLock::new();
+
+/// Windows è in tema scuro per le app (Impostazioni → Personalizzazione → Colori). Senza la
+/// voce nel registro le app sono chiare.
+pub fn system_dark() -> bool {
+    // Prove: un file con "dark" o "light" al posto del registro, per cambiarlo ad app aperta.
+    #[cfg(debug_assertions)]
+    if let Some(f) = std::env::var_os("HYBRIS_SYSTEM_THEME_FILE") {
+        return std::fs::read_to_string(f).is_ok_and(|s| s.trim() == "dark");
+    }
+    let (mut value, mut len) = (1u32, 4u32);
+    let key = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
+    let name = wide("AppsUseLightTheme");
+    let e = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), &mut value as *mut u32 as *mut c_void, &mut len)
+    };
+    e == 0 && value == 0
+}
+
+/// Barra del titolo scura o chiara come il tema dell'app (prima che la finestra esista resta
+/// annotato, e lo mette `theme_window`).
+pub fn title_bar(dark: bool) {
+    TITLE_DARK.store(dark, Ordering::Relaxed);
+    paint_title_bar();
+}
+
+fn paint_title_bar() {
+    let hwnd = MAIN_WINDOW.load(Ordering::Relaxed);
+    if hwnd == 0 {
+        return;
+    }
+    let dark = TITLE_DARK.load(Ordering::Relaxed) as i32;
+    unsafe { DwmSetWindowAttribute(hwnd as *mut c_void, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as *const c_void, 4) };
+}
+
+unsafe extern "system" fn theme_messages(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+    // Prima winit: quando cambia un'impostazione rimette la barra come quella di Windows.
+    let out = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if msg == WM_SETTINGCHANGE {
+        paint_title_bar();
+        if let Some(f) = SETTING_CHANGED.get() {
+            f();
+        }
+    }
+    out
+}
+
+/// Aggancia la finestra principale (dal suo thread): barra del titolo del tema e avviso quando
+/// Windows cambia le impostazioni, senza interrogarlo a intervalli. false se non c'è ancora.
+pub fn theme_window(changed: fn()) -> bool {
+    let Some(hwnd) = find_window(unsafe { GetCurrentProcessId() }) else { return false };
+    let _ = SETTING_CHANGED.set(changed);
+    MAIN_WINDOW.store(hwnd, Ordering::Relaxed);
+    unsafe { SetWindowSubclass(hwnd as *mut c_void, theme_messages, 1, 0) };
+    paint_title_bar();
+    true
+}
+
 // ------------------------------------------------------------ una sola Hybris aperta
 
 #[link(name = "kernel32")]
@@ -405,6 +492,12 @@ fn window_of(owner: u32) -> Option<isize> {
     if owner == unsafe { GetCurrentProcessId() } {
         return None;
     }
+    find_window(owner)
+}
+
+/// La finestra principale di Hybris del processo `owner` (mai per il solo titolo: può essere
+/// aperta anche l'altra Hybris, con altri dati).
+fn find_window(owner: u32) -> Option<isize> {
     struct Search {
         owner: u32,
         found: isize,

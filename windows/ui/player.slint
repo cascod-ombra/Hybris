@@ -19,7 +19,7 @@ export global NowPlaying {
     /// Copertina alla misura del pannello a destra (rimpicciolire la 1080 px la sgranava).
     in-out property <image> panel-cover;
     in-out property <bool> has-tint;
-    in-out property <color> tint: Theme.card;
+    in-out property <color> tint: Theme.dark-card;
     in-out property <string> source;
     in-out property <bool> playing;
     in-out property <bool> loading;
@@ -109,7 +109,7 @@ component VolumeControl inherits HorizontalLayout {
             live: true;
             track: 4px;
             thumb: vb.hovered || vb.dragging ? 12px : 0px;
-            active: vb.hovered || vb.dragging ? Theme.accent : root.tint;
+            active: vb.hovered || vb.dragging ? Theme.dark-accent : root.tint;
             inactive: #FFFFFF.with-alpha(0.25);
             changed(v) => { NowPlaying.volume-changed(v); }
         }
@@ -131,7 +131,7 @@ export component MiniPlayer inherits Rectangle {
     height: 65px;
     border-radius: 16px;
     clip: true;
-    background: NowPlaying.has-tint ? NowPlaying.tint : Theme.card;
+    background: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-card;
     // Stessa durata e curva del tema Adattivo (FastOutSlowIn, 1,2 s): cambiano insieme.
     animate background { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     accessible-role: button;
@@ -149,6 +149,7 @@ export component MiniPlayer inherits Rectangle {
             width: 44px;
             height: 44px;
             border-radius: 6px;
+            on-dark: true;
             source: NowPlaying.cover;
         }
         Rectangle { width: 10px; }
@@ -177,7 +178,7 @@ export component MiniPlayer inherits Rectangle {
                 label: root.side-on ? @tr("ui" => "Nascondi In riproduzione") : @tr("ui" => "Mostra In riproduzione");
                 icon-size: 22px;
                 stroke: 1.6px;
-                tint: root.side-on ? Theme.accent.mix(#FFFFFF, 0.5) : #FFFFFF;
+                tint: root.side-on ? Theme.dark-accent.mix(#FFFFFF, 0.5) : #FFFFFF;
                 clicked => { root.side(); }
             }
         }
@@ -239,7 +240,7 @@ component LyricText inherits Rectangle {
         y: 9px;
         width: parent.width;
         text: root.text == "" ? "♪" : root.text;
-        color: root.state == 0 ? #FFFFFF : root.state < 0 ? #FFFFFF.with-alpha(0.45) : Theme.text-secondary.with-alpha(0.75);
+        color: root.state == 0 ? #FFFFFF : root.state < 0 ? #FFFFFF.with-alpha(0.45) : Theme.dark-text-secondary.with-alpha(0.75);
         animate color { duration: Theme.fading ? 0ms : 300ms; easing: ease-out; }
         font-size: root.state == 0 ? 24px : 21px;
         font-weight: root.state == 0 ? 700 : 600;
@@ -302,13 +303,14 @@ component LyricsPanel inherits Rectangle {
         y: (parent.height - 36px) / 2;
         width: 36px;
         height: 36px;
+        color: Theme.dark-accent;
     }
     if NowPlaying.lyrics-state >= 3: VerticalLayout {
         alignment: center;
         spacing: 12px;
         Text {
             text: NowPlaying.lyrics-state == 3 ? @tr("ui" => "Brano strumentale") : NowPlaying.lyrics-state == 4 ? @tr("ui" => "Testo non disponibile per questo brano") : @tr("ui" => "Testo non caricato: {}", NowPlaying.lyrics-error);
-            color: Theme.text-secondary;
+            color: Theme.dark-text-secondary;
             font-size: 16px;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -317,6 +319,7 @@ component LyricsPanel inherits Rectangle {
             alignment: center;
             TextBtn {
                 text: @tr("ui" => "Riprova");
+                tint: Theme.dark-accent;
                 clicked => { NowPlaying.lyrics-retry(); }
             }
         }
@@ -324,7 +327,7 @@ component LyricsPanel inherits Rectangle {
     if NowPlaying.lyrics-state == 2: VerticalLayout {
         Text {
             text: @tr("ui" => "Testo non sincronizzato");
-            color: Theme.text-secondary;
+            color: Theme.dark-text-secondary;
             font-size: 12px;
         }
         Flickable {
@@ -344,7 +347,7 @@ component LyricsPanel inherits Rectangle {
         spacing: 4px;
         if NowPlaying.lyrics-hint != "": Text {
             text: NowPlaying.lyrics-hint;
-            color: Theme.text-secondary;
+            color: Theme.dark-text-secondary;
             font-size: 12px;
             wrap: word-wrap;
         }
@@ -356,7 +359,7 @@ component LyricsPanel inherits Rectangle {
             spacing: 4px;
             Text {
                 text: @tr("ui" => "Testo: LRCLIB");
-                color: Theme.text-secondary;
+                color: Theme.dark-text-secondary;
                 font-size: 11px;
                 vertical-alignment: center;
             }
@@ -365,17 +368,17 @@ component LyricsPanel inherits Rectangle {
             }
             TextBtn {
                 text: "− 0,5 s";
-                tint: Theme.text;
+                tint: Theme.dark-text;
                 clicked => { NowPlaying.lyrics-shift(-500); }
             }
             TextBtn {
                 text: NowPlaying.lyrics-offset == "" ? @tr("ui" => "Sincronia") : NowPlaying.lyrics-offset + "  ↺";
-                tint: NowPlaying.lyrics-offset == "" ? Theme.text-secondary : Theme.accent;
+                tint: NowPlaying.lyrics-offset == "" ? Theme.dark-text-secondary : Theme.dark-accent;
                 clicked => { NowPlaying.lyrics-shift(0); }
             }
             TextBtn {
                 text: "+ 0,5 s";
-                tint: Theme.text;
+                tint: Theme.dark-text;
                 clicked => { NowPlaying.lyrics-shift(500); }
             }
         }
@@ -424,9 +427,9 @@ component PlayerHero inherits Rectangle {
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.7);
     // Il colore della copertina cambia sfumando (animateColorAsState, 1200 ms, FastOutSlowIn).
-    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    background: @linear-gradient(180deg, root.top 0%, Theme.background 75%);
+    background: @linear-gradient(180deg, root.top 0%, Theme.dark-background 75%);
     VerticalLayout {
         padding-left: 24px;
         padding-right: 24px;
@@ -484,6 +487,7 @@ component PlayerHero inherits Rectangle {
                 width: parent.side;
                 height: parent.side;
                 border-radius: 18px;
+                on-dark: true;
                 source: NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
             }
         }
@@ -521,7 +525,7 @@ component PlayerHero inherits Rectangle {
                 }
                 if NowPlaying.recommended: Text {
                     text: @tr("ui" => "Consigliato dallo shuffle intelligente");
-                    color: Theme.accent;
+                    color: Theme.dark-accent;
                     font-size: 12px;
                 }
             }
@@ -546,11 +550,12 @@ component PlayerHero inherits Rectangle {
                         y: 13px;
                         width: 22px;
                         height: 22px;
+                        color: Theme.dark-accent;
                     }
                     if !NowPlaying.downloading: IconBtn {
                         icon: NowPlaying.offline ? Icons.download-done : Icons.download;
                         label: NowPlaying.offline ? @tr("ui" => "Scaricato: elimina download") : @tr("ui" => "Scarica offline");
-                        tint: NowPlaying.offline ? Theme.accent : #FFFFFF;
+                        tint: NowPlaying.offline ? Theme.dark-accent : #FFFFFF;
                         clicked => { NowPlaying.download-clicked(self.absolute-position.x + self.width, self.absolute-position.y + self.height); }
                     }
                 }
@@ -559,7 +564,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
-                    tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
+                    tint: NowPlaying.favorite ? Theme.dark-accent : #FFFFFF;
                     label: NowPlaying.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                     clicked => { NowPlaying.favorite-clicked(); }
                 }
@@ -601,13 +606,13 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 if NowPlaying.shuffle == 2: IconBtn {
                     icon: Icons.auto-awesome;
-                    tint: Theme.accent;
+                    tint: Theme.dark-accent;
                     label: @tr("ui" => "Shuffle intelligente attivo");
                     clicked => { NowPlaying.shuffle-clicked(); }
                 }
                 if NowPlaying.shuffle != 2: GlyphBtn {
                     glyph: Icons.shuffle-glyph;
-                    tint: NowPlaying.shuffle != 0 ? Theme.accent : #FFFFFF;
+                    tint: NowPlaying.shuffle != 0 ? Theme.dark-accent : #FFFFFF;
                     label: NowPlaying.shuffle == 0 ? @tr("ui" => "Casuale disattivato") : @tr("ui" => "Casuale attivo");
                     clicked => { NowPlaying.shuffle-clicked(); }
                 }
@@ -642,7 +647,7 @@ component PlayerHero inherits Rectangle {
                 alignment: center;
                 IconBtn {
                     icon: NowPlaying.repeat == 2 ? Icons.repeat-one : Icons.repeat;
-                    tint: NowPlaying.repeat != 0 ? Theme.accent : #FFFFFF;
+                    tint: NowPlaying.repeat != 0 ? Theme.dark-accent : #FFFFFF;
                     label: NowPlaying.repeat == 0 ? @tr("ui" => "Ripeti disattivato") : NowPlaying.repeat == 1 ? @tr("ui" => "Ripeti la coda") : @tr("ui" => "Ripeti il brano");
                     clicked => { NowPlaying.repeat-clicked(); }
                 }
@@ -669,7 +674,7 @@ component PlayerHero inherits Rectangle {
                 width: sleep-row.preferred-width + 24px;
                 height: 48px;
                 border-radius: 24px;
-                background: sta.has-hover ? Theme.hover : transparent;
+                background: sta.has-hover ? Theme.dark-hover : transparent;
                 accessible-role: button;
                 accessible-label: NowPlaying.sleep-label != "" ? @tr("ui" => "Timer di spegnimento: {}", NowPlaying.sleep-label) : @tr("ui" => "Timer di spegnimento");
                 sleep-row := HorizontalLayout {
@@ -682,12 +687,12 @@ component PlayerHero inherits Rectangle {
                             width: 24px;
                             height: 24px;
                             commands: Icons.bedtime;
-                            fill: NowPlaying.sleep-active ? Theme.accent : root.muted;
+                            fill: NowPlaying.sleep-active ? Theme.dark-accent : root.muted;
                         }
                     }
                     if NowPlaying.sleep-label != "": Text {
                         text: NowPlaying.sleep-label;
-                        color: Theme.accent;
+                        color: Theme.dark-accent;
                         font-size: 14px;
                         font-weight: 500;
                         vertical-alignment: center;
@@ -779,6 +784,7 @@ component UpNextRow inherits Rectangle {
             width: 44px;
             height: 44px;
             border-radius: 8px;
+            on-dark: true;
             source: root.b.cover;
             url: root.b.cover-url;
         }
@@ -805,11 +811,16 @@ component UpNextRow inherits Rectangle {
 // Segui (attivo quando è arrivata la pagina dell'artista), ⊕ / ✓ per salvare l'album.
 export component LinkRow inherits Rectangle {
     in property <Block> b;
+    // Nella finestra "Artisti e album" (segue il tema); nelle schede del player è sempre scura.
+    in property <bool> on-page;
+    property <color> ink: root.on-page ? Theme.text : #FFFFFF;
+    property <color> muted: root.on-page ? Theme.text-secondary : Theme.dark-text-secondary;
+    property <color> mark: root.on-page ? Theme.accent : Theme.dark-accent;
     callback open();
     callback follow();
     height: 72px;
     border-radius: 8px;
-    background: ta.has-hover ? #FFFFFF12 : transparent;
+    background: ta.has-hover ? root.ink.with-alpha(0.07) : transparent;
     accessible-role: button;
     accessible-label: root.b.title;
     accessible-description: root.b.subtitle;
@@ -827,6 +838,7 @@ export component LinkRow inherits Rectangle {
             height: 56px;
             border-radius: root.b.round ? 28px : 10px;
             person: root.b.round;
+            on-dark: !root.on-page;
             source: root.b.cover;
             url: root.b.cover-url;
         }
@@ -835,14 +847,14 @@ export component LinkRow inherits Rectangle {
             horizontal-stretch: 1;
             Text {
                 text: root.b.title;
-                color: #FFFFFF;
+                color: root.ink;
                 font-size: 16px;
                 font-weight: 700;
                 overflow: elide;
             }
             Text {
                 text: root.b.subtitle;
-                color: Theme.text-secondary;
+                color: root.muted;
                 font-size: 13px;
                 overflow: elide;
             }
@@ -850,13 +862,13 @@ export component LinkRow inherits Rectangle {
         if root.b.meta != "": VerticalLayout {
             alignment: center;
             Rectangle {
-                property <color> ink: !root.b.flag ? #FFFFFF.with-alpha(0.35) : root.b.flag2 ? Theme.accent : #FFFFFF;
+                property <color> ink: !root.b.flag ? root.ink.with-alpha(0.35) : root.b.flag2 ? root.mark : root.ink;
                 width: fl-text.preferred-width + 32px;
                 height: 32px;
                 border-radius: 16px;
                 border-width: 1px;
                 border-color: root.b.flag2 ? self.ink : self.ink.with-alpha(0.6);
-                background: fa.has-hover && root.b.flag ? #FFFFFF14 : transparent;
+                background: fa.has-hover && root.b.flag ? root.ink.with-alpha(0.08) : transparent;
                 accessible-role: button;
                 accessible-label: root.b.meta + " " + root.b.title;
                 accessible-enabled: root.b.flag;
@@ -890,6 +902,7 @@ export component LinkRow inherits Rectangle {
                     y: 13px;
                     width: 22px;
                     height: 22px;
+                    color: root.mark;
                 }
             }
         }
@@ -898,7 +911,7 @@ export component LinkRow inherits Rectangle {
             IconBtn {
                 icon: root.b.icon;
                 icon-size: 28px;
-                tint: root.b.favorite ? Theme.accent : #FFFFFF;
+                tint: root.b.favorite ? root.mark : root.ink;
                 label: root.b.extra;
                 clicked => { root.follow(); }
             }
@@ -910,9 +923,9 @@ export component LinkRow inherits Rectangle {
 // righe grandi, barra del tempo e play in fondo.
 component FullScreenLyrics inherits Rectangle {
     property <color> muted: #FFFFFF.with-alpha(0.72);
-    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    background: @linear-gradient(180deg, root.top 0%, Theme.background 75%);
+    background: @linear-gradient(180deg, root.top 0%, Theme.dark-background 75%);
     TouchArea { }
     VerticalLayout {
         padding-left: 24px;
@@ -1013,7 +1026,7 @@ component UpNextCard inherits VerticalLayout {
         }
         if NowPlaying.up-next-count > NowPlaying.up-next.length: Text {
             text: @tr("ui" => "Mostra tutta la coda ({})", NowPlaying.up-next-count);
-            color: Theme.accent;
+            color: Theme.dark-accent;
             font-size: 14px;
             font-weight: 500;
         }
@@ -1107,6 +1120,7 @@ component PlayerCards inherits VerticalLayout {
             Spinner {
                 width: 22px;
                 height: 22px;
+                color: Theme.dark-accent;
             }
             Text {
                 text: @tr("ui" => "Cerco artisti e album…");
@@ -1135,7 +1149,7 @@ component PlayerCards inherits VerticalLayout {
         clicked => { NowPlaying.tags-clicked(); }
         Text {
             text: NowPlaying.tags != "" ? NowPlaying.tags : @tr("ui" => "+ Aggiungi tag");
-            color: NowPlaying.tags != "" ? Theme.accent.with-alpha(0.85) : root.muted;
+            color: NowPlaying.tags != "" ? Theme.dark-accent.with-alpha(0.85) : root.muted;
             font-size: 14px;
             wrap: word-wrap;
         }
@@ -1146,9 +1160,9 @@ export component FullPlayer inherits Rectangle {
     callback close();
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.72);
-    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate tint { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-    background: Theme.background;
+    background: Theme.dark-background;
     TouchArea { }
     if NowPlaying.lyrics-open: FullScreenLyrics {
         width: root.width;
@@ -1221,6 +1235,7 @@ export component FullPlayer inherits Rectangle {
                     width: 40px;
                     height: 40px;
                     border-radius: 8px;
+                    on-dark: true;
                     source: NowPlaying.cover;
                 }
             }
@@ -1279,12 +1294,12 @@ export component NowPlayingPanel inherits Rectangle {
     callback show-queue();
     callback open-lyrics();
     property <color> muted: #FFFFFF.with-alpha(0.72);
-    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.elevated;
+    property <color> tint: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate tint { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     border-radius: 12px;
     clip: true;
     // Fondo piatto e un po' più chiaro della pagina, come la colonna di Spotify (#121212 su nero).
-    background: Theme.background.mix(#FFFFFF, 0.95);
+    background: Theme.dark-background.mix(#FFFFFF, 0.95);
     accessible-role: groupbox;
     accessible-label: @tr("ui" => "In riproduzione");
     TouchArea { }
@@ -1360,6 +1375,7 @@ export component NowPlayingPanel inherits Rectangle {
                         width: parent.width;
                         height: parent.height;
                         border-radius: 8px;
+                        on-dark: true;
                         source: NowPlaying.panel-cover.width > 0 ? NowPlaying.panel-cover : NowPlaying.big-cover.width > 0 ? NowPlaying.big-cover : NowPlaying.cover;
                     }
                     TouchArea {
@@ -1420,7 +1436,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     IconBtn {
                         icon: NowPlaying.favorite ? Icons.favorite : Icons.favorite-border;
-                        tint: NowPlaying.favorite ? Theme.accent : #FFFFFF;
+                        tint: NowPlaying.favorite ? Theme.dark-accent : #FFFFFF;
                         label: NowPlaying.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                         clicked => { NowPlaying.favorite-clicked(); }
                     }

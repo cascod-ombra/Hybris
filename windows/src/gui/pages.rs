@@ -252,7 +252,9 @@ pub struct Built {
     pub field_at: i32,
     pub placeholder: String,
     /// Campo bianco a pillola con testo nero (Cerca, come Android).
-    pub field_light: bool,
+    pub field_search: bool,
+    /// In cima c'è una foto a tutta larghezza (artista).
+    pub flat_top: bool,
     /// Colore dell'alone in cima alla pagina al posto di quello del tema (pagina di una categoria).
     pub halo: Option<crate::theme::Rgb>,
     pub fixed: Vec<B>,
@@ -772,7 +774,7 @@ impl App {
             out.fix(B { kind: K::Chips, cards, ..Default::default() }, Act::Key("search-filter"));
         }
         out.field_at = 1;
-        out.field_light = true;
+        out.field_search = true;
         out.placeholder = tr("Cosa vuoi ascoltare?").into();
         match &self.search.state {
             SearchState::Loading => out.add(B::titled(K::Loading, "")),
@@ -1132,6 +1134,7 @@ impl App {
             }
             Load::Ready(p) => p,
         };
+        out.flat_top = true;
         out.push(
             B { kind: K::Artist, title: page.name.clone(), subtitle: page.monthly_listeners.clone(), cover: page.image.clone(), flag: self.lib.is_following(&page.id), ..Default::default() },
             Act::Key("artist-head"),
@@ -1762,26 +1765,32 @@ impl App {
             }
             SettingsPage::Appearance => {
                 out.back_title = tr("Aspetto").into();
-                out.section(tr("Colore dell'app"));
-                out.text("", tr("Pulsanti, barre, icone attive e sfumature del player. Adattivo prende il colore dalla copertina in riproduzione (Cremisi se non suona niente)."));
-                let cur = theme::index_of(self.theme_key());
+                // Come AppearanceSettingsSection di Android: l'interruttore, poi i temi a gruppi.
+                let s = &self.settings;
+                let follow = s.theme_follow_system;
                 out.push(
-                    B {
-                        kind: K::Colors,
-                        // Adattivo: cerchio a sfumatura (state 1), perché il colore cambia con la copertina.
-                        cards: theme::THEMES.iter()
-                            .enumerate()
-                            .map(|(i, &(key, name, _))| {
-                                let p = theme::palette(key);
-                                // state: 1 = Adattivo (cerchio a sfumatura).
-                                let state = if theme::is_adaptive(key) { 1 } else { 0 };
-                                C { title: tr(name).into(), color: Some(p.accent), color2: Some(p.on_accent), selected: i == cur, state, ..Default::default() }
-                            })
-                            .collect(),
-                        ..Default::default()
-                    },
-                    Act::Key("theme"),
+                    B { kind: K::Toggle, title: tr("Segui il sistema").into(), subtitle: tr("Un tema di giorno e uno di notte").into(), flag: follow, ..Default::default() },
+                    Act::Key("follow-system"),
                 );
+                // Le anteprime degli Adattivi usano il colore della copertina che suona.
+                let cover = self.accent.borrow().cover();
+                let groups: [(&str, &[&str]); 3] = [
+                    (tr("Dalla copertina che suona"), &["adattivo_pieno", "adattivo"]),
+                    (tr("Scuri"), &["scuro", "indigo", "prugna"]),
+                    (tr("Chiari"), &["bianco", "rosa", "verde_chiaro"]),
+                ];
+                for (title, keys) in groups {
+                    let mut cards = Vec::new();
+                    let mut acts = Vec::new();
+                    for &key in keys {
+                        let i = theme::index_of(key);
+                        // Seguendo il sistema sono scelti due temi: quello di giorno e quello di notte.
+                        let selected = if follow { key == s.active_theme(true) || key == s.active_theme(false) } else { key == self.theme_key() };
+                        cards.push(C { title: tr(theme::THEMES[i].1).into(), selected, swatch: Some(theme::palette_with(key, Some(cover))), ..Default::default() });
+                        acts.push(Act::KeyN("theme", i));
+                    }
+                    out.push(B { kind: K::Themes, title: title.into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
+                }
                 out.section(tr("Grafica"));
                 out.text("", tr("Leggera disegna con il processore; Scheda video usa la grafica del PC. Vale dal prossimo avvio."));
                 let gpu = self.settings.gpu();

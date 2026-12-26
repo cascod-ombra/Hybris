@@ -81,9 +81,12 @@ export component MenuOverlay inherits Rectangle {
         width: root.menu-w;
         height: root.menu-h;
         border-radius: 12px;
-        background: Theme.elevated;
+        // Menu di Android: CardSurface nei chiari; negli scuri il rilievo, per staccare dal fondo.
+        background: Theme.light ? Theme.card : Theme.elevated;
+        border-width: Theme.light ? 1px : 0px;
+        border-color: Theme.outline;
         drop-shadow-blur: 16px;
-        drop-shadow-color: #00000099;
+        drop-shadow-color: Theme.light ? #00000040 : #00000099;
         accessible-role: list;
         TouchArea { }
         VerticalLayout {
@@ -139,7 +142,9 @@ export component DialogOverlay inherits Rectangle {
         width: root.box-w;
         height: DialogState.style == 1 ? root.height : min(root.height - 32px, col.preferred-height);
         border-radius: DialogState.style == 1 ? 0 : DialogState.style == 2 ? 30px : 28px;
-        background: DialogState.style == 2 ? Theme.elevated.with-alpha(0.97) : DialogState.style == 1 ? Theme.background : Theme.elevated;
+        // AlertDialog di Material (surfaceContainerHigh): CardSurface nei chiari, rilievo negli scuri.
+        background: DialogState.style == 1 ? Theme.background
+            : (Theme.light ? Theme.card : Theme.elevated).with-alpha(DialogState.style == 2 ? 0.97 : 1);
         clip: true;
         accessible-role: groupbox;
         accessible-label: DialogState.title;
@@ -256,6 +261,7 @@ export component DialogOverlay inherits Rectangle {
                     padding-right: 16px;
                     LinkRow {
                         b: b;
+                        on-page: true;
                         open => { Bridge.act("dialog", "open", i, 0); }
                         follow => { Bridge.act("dialog", "pill", i, 0); }
                     }
@@ -410,30 +416,35 @@ export component StoryOverlay inherits Rectangle {
             text: @tr("ui" => "Riproduci");
             icon: Icons.play;
             style: 0;
+            on-story: true;
             clicked => { StoryState.action(0); }
         }
         Pill {
             text: @tr("ui" => "Salva");
             icon: Icons.playlist-add;
             style: 2;
+            on-story: true;
             clicked => { StoryState.action(1); }
         }
         Pill {
             text: @tr("ui" => "Condividi");
             icon: Icons.share;
             style: 2;
+            on-story: true;
             clicked => { StoryState.action(2); }
         }
         Pill {
             text: @tr("ui" => "Salva immagine");
             icon: Icons.share;
             style: 2;
+            on-story: true;
             clicked => { StoryState.action(3); }
         }
         Pill {
             text: @tr("ui" => "Copia immagine");
             icon: Icons.share;
             style: 2;
+            on-story: true;
             clicked => { StoryState.action(4); }
         }
     }

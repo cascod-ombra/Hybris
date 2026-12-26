@@ -32,7 +32,8 @@ export component GlyphBtn inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: ta.has-hover ? Theme.hover : transparent;
+    // Al passaggio un velo del colore del contenuto (come l'onda di Material): vale su ogni fondo.
+    background: ta.has-hover ? root.tint.with-alpha(0.08) : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => { root.clicked(); }
@@ -66,7 +67,7 @@ export component IconBtn inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
+    background: ta.has-hover && root.enabled ? root.tint.with-alpha(0.08) : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -101,7 +102,7 @@ export component PlayPause inherits Rectangle {
     width: root.size;
     height: root.size;
     border-radius: root.size / 2;
-    background: root.filled ? (ta.has-hover ? Theme.accent-light : Theme.accent) : (ta.has-hover ? Theme.hover : transparent);
+    background: root.filled ? (ta.has-hover ? Theme.accent-light : Theme.accent) : (ta.has-hover ? root.tint.with-alpha(0.08) : transparent);
     accessible-role: button;
     accessible-label: root.playing ? @tr("ui" => "Pausa") : @tr("ui" => "Riproduci");
     accessible-action-default => { root.clicked(); }
@@ -132,11 +133,13 @@ export component Cover inherits Rectangle {
     in property <string> url;
     in property <int> size-hint: 56;
     in property <bool> person;
+    // Sul player, scuro anche con un tema chiaro.
+    in property <bool> on-dark;
     /// Icona al posto della copertina quando manca (vuota: nota o persona).
     in property <string> glyph;
     border-radius: 10px;
     clip: true;
-    background: Theme.elevated;
+    background: root.on-dark ? Theme.dark-elevated : Theme.elevated;
     init => {
         if (root.url != "" && root.source.width == 0) {
             Bridge.need-cover(root.url, root.size-hint);
@@ -160,7 +163,7 @@ export component Cover inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
         commands: root.glyph != "" ? root.glyph : root.person ? Icons.person : Icons.note;
-        fill: Theme.text-secondary;
+        fill: root.on-dark ? Theme.dark-text-secondary : Theme.text-secondary;
     }
     if root.source.width > 0: Image {
         width: root.width;
@@ -245,9 +248,11 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: lbl.preferred-width + (root.icon != "" ? 50px : 28px);
     border-radius: root.height / 2;
-    background: root.selected ? root.tint : (ta.has-hover ? #FFFFFF26 : #FFFFFF1A);
+    background: root.selected ? root.tint : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.08);
+    border-width: root.selected ? 0px : 1px;
+    border-color: Theme.text.with-alpha(0.14);
     animate background { duration: Theme.fading ? 0ms : 180ms; }
-    property <color> ink: root.selected ? (root.tint == Theme.accent ? Theme.on-accent : #FFFFFF) : #FFFFFF;
+    property <color> ink: !root.selected ? Theme.text : root.tint == Theme.exclude ? Theme.on-danger : Theme.on-accent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-checked: root.selected;
@@ -316,13 +321,17 @@ export component Pill inherits Rectangle {
     // Acceso (es. Casuale della lista in ascolto): bordo, icona e testo nel colore d'accento.
     in property <bool> active;
     in property <length> pill-height: 40px;
+    in property <bool> on-story;
+    property <color> label-ink: root.on-story ? (root.style == 0 ? #000000 : #FFFFFF)
+        : root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
     callback clicked;
     height: root.pill-height;
     min-width: lbl.preferred-width + (root.icon != "" ? 56px : 36px);
     border-radius: root.pill-height / 2;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.brighter(0.3) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
-    border-width: root.style == 1 ? 1px : 0px;
+    background: root.on-story ? (root.style == 0 ? (ta.has-hover ? #E6E6E6 : #FFFFFF) : (ta.has-hover ? #FFFFFF33 : #FFFFFF1F))
+        : root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.mix(Theme.text, 0.9) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.style == 1 && !root.on-story ? 1px : 0px;
     border-color: root.active ? Theme.accent : Theme.outline;
     animate border-color { duration: Theme.fading ? 0ms : 200ms; }
     accessible-role: button;
@@ -346,7 +355,7 @@ export component Pill inherits Rectangle {
                 commands: root.icon;
                 // Lo shuffle di Apple Music (ShuffleGlyph di Android) è a tratto, gli altri pieni.
                 property <bool> stroked: root.icon == Icons.shuffle-glyph;
-                property <color> ink: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
+                property <color> ink: root.label-ink;
                 animate ink { duration: Theme.fading ? 0ms : 200ms; }
                 fill: self.stroked ? transparent : self.ink;
                 stroke: self.stroked ? self.ink : transparent;
@@ -357,7 +366,7 @@ export component Pill inherits Rectangle {
         }
         lbl := Text {
             text: root.text;
-            color: root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
+            color: root.label-ink;
             animate color { duration: Theme.fading ? 0ms : 200ms; }
             font-size: 14px;
             font-weight: 600;
@@ -380,7 +389,7 @@ export component TextBtn inherits Rectangle {
     height: 40px;
     min-width: lbl.preferred-width + 24px;
     border-radius: 20px;
-    background: ta.has-hover && root.enabled ? Theme.hover : transparent;
+    background: ta.has-hover && root.enabled ? root.tint.with-alpha(0.08) : transparent;
     accessible-role: button;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
@@ -415,8 +424,6 @@ export component Field inherits Rectangle {
     in property <int> focus-serial;
     in-out property <bool> autofocus;
     in property <string> error;
-    // Campo bianco a pillola con testo nero (Cerca, come SearchScreen di Android).
-    in property <bool> light;
     callback edited(string);
     callback accepted(string);
     callback cleared();
@@ -434,11 +441,12 @@ export component Field inherits Rectangle {
             input.focus();
         }
     }
-    property <color> ink: root.light ? #121212 : Theme.text;
-    height: 56px;
-    border-radius: root.light ? 8px : root.radius;
-    background: root.light ? #FFFFFF : Theme.card;
-    border-width: root.light ? 0px : input.has-focus ? 2px : 1px;
+    // Ricerca (SearchField di Android): pillola piatta di CardSurface, senza bordo.
+    in property <bool> search;
+    height: root.search ? 48px : 56px;
+    border-radius: root.search ? 16px : root.radius;
+    background: Theme.card;
+    border-width: root.search ? 0px : input.has-focus ? 2px : 1px;
     border-color: root.error != "" ? Theme.exclude : input.has-focus ? Theme.text : Theme.text-secondary;
     TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -454,7 +462,7 @@ export component Field inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 commands: root.icon;
-                fill: root.light ? root.ink : Theme.text-secondary;
+                fill: Theme.text-secondary;
             }
         }
         Rectangle {
@@ -463,8 +471,7 @@ export component Field inherits Rectangle {
                 width: parent.width;
                 height: parent.height;
                 text: root.placeholder;
-                color: root.light ? #535353 : Theme.text-secondary;
-                font-weight: root.light ? 500 : 400;
+                color: Theme.text-secondary;
                 font-size: 16px;
                 vertical-alignment: center;
                 overflow: elide;
@@ -475,8 +482,7 @@ export component Field inherits Rectangle {
                 text <=> root.text;
                 single-line: true;
                 font-size: 16px;
-                font-weight: root.light ? 500 : 400;
-                color: root.ink;
+                color: Theme.text;
                 vertical-alignment: center;
                 selection-background-color: Theme.accent;
                 selection-foreground-color: Theme.on-accent;
@@ -491,7 +497,7 @@ export component Field inherits Rectangle {
             IconBtn {
                 icon: Icons.close;
                 label: @tr("ui" => "Cancella");
-                tint: root.light ? root.ink : Theme.text-secondary;
+                tint: root.search ? Theme.text : Theme.text-secondary;
                 clicked => {
                     root.text = "";
                     root.cleared();
@@ -572,7 +578,7 @@ export component CategoryRow inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 commands: root.icon;
-                fill: #FFFFFF;
+                fill: Theme.text;
             }
         }
         VerticalLayout {
