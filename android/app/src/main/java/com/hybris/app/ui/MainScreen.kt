@@ -1,5 +1,11 @@
 package com.hybris.app.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.graphics.Brush
+import com.hybris.app.ui.components.GlassSheet
+import com.hybris.app.ui.components.LocalGlassSource
+import dev.chrisbanes.haze.HazeState
 import com.hybris.app.ui.components.LocalDetailInset
 import com.hybris.app.ui.components.HybrisDropdownMenu
 import com.hybris.app.ui.components.HybrisMenuItem
@@ -56,7 +62,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -165,6 +170,17 @@ private enum class LibrarySection(private val labelIt: String) {
     val label: String get() = tr(labelIt)
 }
 
+private fun Modifier.playerBackground(tint: Color): Modifier {
+    // Mescola in sRGB come nel prototipo.
+    val bottom = tint.copy(red = tint.red * 0.45f, green = tint.green * 0.45f, blue = tint.blue * 0.45f)
+    return background(Brush.verticalGradient(listOf(tint, bottom)))
+}
+
+@Composable
+private fun PlayerOverlayTheme(playerOpen: Boolean, content: @Composable () -> Unit) {
+    if (playerOpen) HybrisDarkTheme(content = content) else content()
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
@@ -187,7 +203,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val allTags by viewModel.allTags.collectAsStateWithLifecycle()
     val tagsByTrack = com.hybris.app.ui.components.LocalTrackTags.current
-    val position by viewModel.positionMs.collectAsStateWithLifecycle()
+    val position = viewModel.positionMs.collectAsStateWithLifecycle()
     // La miniatura del video può essere sostituita subito dalla copertina del brano.
     val average = rememberCoverAverage(player.currentTrack?.lowResThumbUrl, settleMs = MINI_PLAYER_SETTLE_MS)
         ?.takeIf { player.currentTrack != null }
@@ -306,7 +322,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     val currentId = player.currentTrack?.id
 
     // Le schermate scorrono sotto la barra in basso: il vetro sfoca quello che passa dietro.
-    val hazeState = remember { dev.chrisbanes.haze.HazeState() }
+    val hazeState = remember { HazeState() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var barInset by remember { mutableStateOf(0.dp) }
     var showMiniConnect by remember { mutableStateOf(false) }
@@ -322,6 +338,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
       Box(Modifier.fillMaxSize()) {
        androidx.compose.runtime.CompositionLocalProvider(
            com.hybris.app.ui.components.LocalBarInset provides barInset,
+           LocalGlassSource provides hazeState,
            LocalDetailInset provides padding.calculateTopPadding()
        ) {
         Box(
@@ -418,7 +435,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 MiniPlayer(
                     state = player,
                     hazeState = hazeState,
-                    positionMs = position,
+                    positionMs = position.value,
                     onOpen = { showFullPlayer = true },
                     onPlayPause = viewModel::togglePlayPause,
                     onNext = viewModel::skipNext,
@@ -435,10 +452,11 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         }
       }
     }
+    val playerOpen = showFullPlayer && player.currentTrack != null
     if (showMiniConnect) {
         val routed by viewModel.routed.collectAsStateWithLifecycle()
-        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { showMiniConnect = false }) {
-            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+        PlayerOverlayTheme(playerOpen) {
+            GlassSheet(onDismissRequest = { showMiniConnect = false }) {
                 DevicePicker(
                     phonePlaying = player.currentTrack?.title?.takeIf { !routed && player.isPlaying },
                     onChoose = { pc ->
@@ -462,6 +480,13 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         }
     }
 
+    // La coda condivide anche la transizione fra le tinte di due brani.
+    val coverTint = remember(average) { average?.let(com.hybris.app.ui.theme.CoverPalettes::playerTone) }
+    val animatedTint = androidx.compose.animation.animateColorAsState(
+        coverTint ?: com.hybris.app.ui.theme.darkOf(LocalHybrisPalette.current).background,
+        tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint"
+    )
+
     // Player a tutto schermo: overlay che copre anche la barra di navigazione.
     AnimatedVisibility(
         visible = showFullPlayer && player.currentTrack != null,
@@ -470,9 +495,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
     ) {
         HybrisDarkTheme(fullScreen = true) {
             BackHandler(enabled = !showQueue) { showFullPlayer = false }
-            // Sfumatura dal colore della copertina al fondo dell'app.
-            val coverTint = com.hybris.app.ui.components.rememberCoverColor(player.currentTrack?.lowResThumbUrl, settleMs = MINI_PLAYER_SETTLE_MS)
-            val topTint by androidx.compose.animation.animateColorAsState(coverTint ?: AppBackground, tween(COVER_FADE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing), label = "playerTint")
+            val topTint by animatedTint
+            val playerGlass = remember { HazeState() }
             // La scheda "In coda" del player legge la coda solo mentre il player è aperto.
             androidx.compose.runtime.DisposableEffect(Unit) {
                 viewModel.setQueueVisible(true)
@@ -482,44 +506,47 @@ private fun MainScreenBody(viewModel: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to topTint, 0.85f to androidx.compose.ui.graphics.lerp(topTint, AppBackground, 0.8f), 1f to AppBackground))
+                    .haze(playerGlass)
+                    .playerBackground(topTint)
                     // assorbe i tocchi, così non passano alla schermata sotto
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                FullPlayer(
-                    state = player,
-                    positionMs = position,
-                    coverUrl = player.currentTrack?.let(viewModel::playerCoverFor),
-                    isDownloading = player.currentTrack?.id in downloading,
-                    onCollapse = { showFullPlayer = false },
-                    onPlayPause = viewModel::togglePlayPause,
-                    onNext = viewModel::skipNext,
-                    onPrevious = viewModel::skipPrevious,
-                    onPreviousTrack = viewModel::skipToPreviousTrack,
-                    onSeek = viewModel::seekTo,
-                    onShuffle = viewModel::toggleShuffle,
-                    onRepeat = viewModel::cycleRepeatMode,
-                    onFavorite = viewModel::toggleFavorite,
-                    onDownload = viewModel::toggleDownload,
-                    onAddToPlaylist = { trackForPlaylist = it },
-                    lyrics = lyrics,
-                    onLyricsVisible = viewModel::setLyricsVisible,
-                    onRetryLyrics = viewModel::retryLyrics,
-                    onShiftLyrics = viewModel::shiftLyrics,
-                    onEditTags = { trackForTags = it },
-                    onShowLinks = { linksTrack = it },
-                    linksContent = { t ->
-                        TrackLinksList(t, viewModel, onArtist = { goToArtist(it) }, onAlbum = { goToAlbum(it) }, rowPadding = 0.dp)
-                    },
-                    onOpenQueue = { showQueue = true },
-                    upNext = playerQueue.upcoming.map { it.track },
-                    neighbors = neighbors,
-                    onPlayUpNext = { i -> playerQueue.upcoming.getOrNull(i)?.let(viewModel::playFromQueue) },
-                    onConnect = { showMiniConnect = true },
-                    tint = topTint
-                )
+                CompositionLocalProvider(LocalGlassSource provides playerGlass) {
+                    FullPlayer(
+                        state = player,
+                        positionMs = position,
+                        coverUrl = player.currentTrack?.let(viewModel::playerCoverFor),
+                        isDownloading = player.currentTrack?.id in downloading,
+                        onCollapse = { showFullPlayer = false },
+                        onPlayPause = viewModel::togglePlayPause,
+                        onNext = viewModel::skipNext,
+                        onPrevious = viewModel::skipPrevious,
+                        onPreviousTrack = viewModel::skipToPreviousTrack,
+                        onSeek = viewModel::seekTo,
+                        onShuffle = viewModel::toggleShuffle,
+                        onRepeat = viewModel::cycleRepeatMode,
+                        onFavorite = viewModel::toggleFavorite,
+                        onDownload = viewModel::toggleDownload,
+                        onAddToPlaylist = { trackForPlaylist = it },
+                        lyrics = lyrics,
+                        onLyricsVisible = viewModel::setLyricsVisible,
+                        onRetryLyrics = viewModel::retryLyrics,
+                        onShiftLyrics = viewModel::shiftLyrics,
+                        onEditTags = { trackForTags = it },
+                        onShowLinks = { linksTrack = it },
+                        linksContent = { t ->
+                            TrackLinksList(t, viewModel, onArtist = { goToArtist(it) }, onAlbum = { goToAlbum(it) }, rowPadding = 0.dp)
+                        },
+                        onOpenQueue = { showQueue = true },
+                        upNext = playerQueue.upcoming.map { it.track },
+                        neighbors = neighbors,
+                        onPlayUpNext = { i -> playerQueue.upcoming.getOrNull(i)?.let(viewModel::playFromQueue) },
+                        onConnect = { showMiniConnect = true },
+                        tint = topTint
+                    )
+                }
             }
         }
     }
@@ -540,7 +567,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(AppBackground)
+                    .playerBackground(animatedTint.value)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                     .statusBarsPadding()
                     .navigationBarsPadding()
@@ -557,14 +584,16 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         }
     }
 
-    linksTrack?.let { t ->
-        TrackLinksSheet(
-            track = t,
-            viewModel = viewModel,
-            onDismiss = { linksTrack = null },
-            onArtist = { goToArtist(it) },
-            onAlbum = { goToAlbum(it) }
-        )
+    PlayerOverlayTheme(playerOpen) {
+        linksTrack?.let { t ->
+            TrackLinksSheet(
+                track = t,
+                viewModel = viewModel,
+                onDismiss = { linksTrack = null },
+                onArtist = { goToArtist(it) },
+                onAlbum = { goToAlbum(it) }
+            )
+        }
     }
 
     val importReport by viewModel.importReport.collectAsStateWithLifecycle()
@@ -580,7 +609,6 @@ private fun MainScreenBody(viewModel: MainViewModel) {
 
     // Snackbar sopra tutto (anche sopra il player a tutto schermo), al di sopra di mini player e tab.
     // Con il player aperto va in alto, così non copre i comandi.
-    val playerOpen = showFullPlayer && player.currentTrack != null
     Box(
         Modifier
             .fillMaxSize()
@@ -614,32 +642,34 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         )
     }
 
-    trackForPlaylist?.let { track ->
-        AddToPlaylistDialog(
-            title = tr("Aggiungi a playlist"),
-            subtitle = track.title,
-            playlists = playlists,
-            onPick = { summary ->
-                viewModel.addToPlaylist(summary.playlist.id, summary.playlist.name, track)
-                trackForPlaylist = null
-            },
-            onCreate = { name ->
-                viewModel.createPlaylist(name, track)
-                trackForPlaylist = null
-            },
-            onDismiss = { trackForPlaylist = null }
-        )
-    }
+    PlayerOverlayTheme(playerOpen) {
+        trackForPlaylist?.let { track ->
+            AddToPlaylistDialog(
+                title = tr("Aggiungi a playlist"),
+                subtitle = track.title,
+                playlists = playlists,
+                onPick = { summary ->
+                    viewModel.addToPlaylist(summary.playlist.id, summary.playlist.name, track)
+                    trackForPlaylist = null
+                },
+                onCreate = { name ->
+                    viewModel.createPlaylist(name, track)
+                    trackForPlaylist = null
+                },
+                onDismiss = { trackForPlaylist = null }
+            )
+        }
 
-    trackForTags?.let { track ->
-        TagEditorDialog(
-            track = track,
-            tags = tagsByTrack[track.id].orEmpty(),
-            allTags = allTags,
-            onAdd = { viewModel.addTags(track, it) },
-            onRemove = { viewModel.removeTag(track, it) },
-            onDismiss = { trackForTags = null }
-        )
+        trackForTags?.let { track ->
+            TagEditorDialog(
+                track = track,
+                tags = tagsByTrack[track.id].orEmpty(),
+                allTags = allTags,
+                onAdd = { viewModel.addTags(track, it) },
+                onRemove = { viewModel.removeTag(track, it) },
+                onDismiss = { trackForTags = null }
+            )
+        }
     }
 }
 
@@ -893,7 +923,7 @@ private fun HomeHeader(filter: HomeFilter, onFilter: (HomeFilter) -> Unit) {
 
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
 @Composable
-internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit) {
+internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, enabled: Boolean = true, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else TextPrimary.copy(alpha = 0.08f), label = "pill")
     Box(
         Modifier
@@ -901,12 +931,12 @@ internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, o
             .background(bg)
             // Bordo sottile su quelle spente: si leggono come tasti su ogni sfondo.
             .then(if (selected) Modifier else Modifier.border(1.dp, TextPrimary.copy(alpha = 0.14f), RoundedCornerShape(50)))
-            .selectable(selected, role = role, onClick = onClick)
+            .selectable(selected, enabled = enabled, role = role, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
         Text(
             label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-            color = if (selected) com.hybris.app.ui.theme.OnAccent else TextPrimary
+            color = if (!enabled) TextSecondary else if (selected) com.hybris.app.ui.theme.OnAccent else TextPrimary
         )
     }
 }
@@ -1721,7 +1751,7 @@ internal fun AddToPlaylistDialog(
         onDismissRequest = onDismiss,
         title = { Text(title, maxLines = 1) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(subtitle, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
                 Spacer(Modifier.height(8.dp))
                 LazyColumn(Modifier.height(if (playlists.isEmpty()) 0.dp else 220.dp)) {

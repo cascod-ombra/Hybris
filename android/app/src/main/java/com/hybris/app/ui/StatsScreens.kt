@@ -13,8 +13,9 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.hybris.app.ui.components.HybrisDropdownMenu
+import com.hybris.app.ui.components.HybrisMenuItem
+import com.hybris.app.ui.components.LocalGlassSource
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
@@ -600,23 +601,25 @@ fun WrappedStory(s: StatsSummary, viewModel: MainViewModel, onDismiss: () -> Uni
                             OutlinedButton(onClick = { shareMenu = true }) {
                                 Icon(HybrisIcons.Share, tr("Condividi"), tint = Color.White, modifier = Modifier.size(18.dp))
                             }
-                            DropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
-                                DropdownMenuItem(text = { Text(tr("Condividi come immagine")) }, onClick = {
-                                    shareMenu = false
-                                    withImage { WrappedShare.share(context, it) }
-                                })
-                                DropdownMenuItem(text = { Text(tr("Salva l'immagine")) }, onClick = {
-                                    shareMenu = false
-                                    withImage { pendingImage = it; saveImage.launch("hybris-wrapped.png") }
-                                })
-                                DropdownMenuItem(text = { Text(tr("Condividi come testo")) }, onClick = {
-                                    shareMenu = false
-                                    val send = Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_TEXT, shareText(s))
+                            androidx.compose.runtime.CompositionLocalProvider(LocalGlassSource provides null) {
+                                HybrisDropdownMenu(expanded = shareMenu, onDismissRequest = { shareMenu = false }) {
+                                    HybrisMenuItem(HybrisIcons.Image, tr("Condividi come immagine")) {
+                                        shareMenu = false
+                                        withImage { WrappedShare.share(context, it) }
                                     }
-                                    context.startActivity(Intent.createChooser(send, tr("Condividi il tuo Wrapped")))
-                                })
+                                    HybrisMenuItem(HybrisIcons.SaveFile, tr("Salva l'immagine")) {
+                                        shareMenu = false
+                                        withImage { pendingImage = it; saveImage.launch("hybris-wrapped.png") }
+                                    }
+                                    HybrisMenuItem(HybrisIcons.Share, tr("Condividi come testo")) {
+                                        shareMenu = false
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, shareText(s))
+                                        }
+                                        context.startActivity(Intent.createChooser(send, tr("Condividi il tuo Wrapped")))
+                                    }
+                                }
                             }
                         }
                     }

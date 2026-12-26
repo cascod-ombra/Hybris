@@ -1,9 +1,5 @@
 package com.hybris.app.ui
 
-import androidx.compose.foundation.layout.height
-import com.hybris.app.ui.components.HeaderHeight
-import com.hybris.app.ui.components.HybrisIcons
-import com.hybris.app.ui.components.NowPlayingRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -16,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,22 +33,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.hybris.app.i18n.tr
 import com.hybris.app.model.Track
 import com.hybris.app.ui.components.CoverImage
-import com.hybris.app.ui.theme.Accent
+import com.hybris.app.ui.components.HeaderHeight
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.NowPlayingRow
 import com.hybris.app.ui.theme.CardSurface
-import com.hybris.app.ui.theme.TextSecondary
-import com.hybris.app.ui.theme.TextPrimary
-import com.hybris.app.i18n.tr
+import com.hybris.app.ui.theme.CoverPalettes
 
 /**
  * Coda: il brano in riproduzione e i prossimi, nell'ordine in cui suoneranno.
@@ -112,19 +110,33 @@ fun QueueScreen(
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(HeaderHeight).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) {
-                Icon(HybrisIcons.Down, contentDescription = tr("Chiudi coda"), tint = TextPrimary)
+                Icon(HybrisIcons.Down, contentDescription = tr("Chiudi coda"), tint = Color.White)
             }
-            Text(tr("Coda"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp).weight(1f))
+            Text(tr("Coda"), color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 4.dp).weight(1f))
         }
         LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 24.dp), modifier = Modifier.fillMaxSize()) {
             queue.current?.let { now ->
-                item(key = "now_title") { Header(tr("In riproduzione")) }
+                val card = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                val veil = Color.White.copy(alpha = 0.08f)
+                item(key = "now_title") {
+                    Box(card.background(veil, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))) {
+                        Header(tr("In riproduzione"))
+                    }
+                }
                 item(key = "now") {
-                    QueueRow(now, coverFor(now), highlighted = true, trailing = {})
+                    QueueRow(
+                        now, coverFor(now), highlighted = true, trailing = {},
+                        modifier = card.background(veil, RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+                            .padding(bottom = 10.dp)
+                    )
                 }
             }
             item(key = "next_title") {
-                Header(if (items.isEmpty()) tr("Nessun brano dopo questo") else tr("Prossimi · {0}", countLabel(items.size)))
+                if (items.isEmpty()) {
+                    Box(Modifier.fillParentMaxHeight(if (queue.current == null) 0.9f else 0.55f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text(tr("Nessun brano dopo questo"), color = CoverPalettes.PLAYER_SECONDARY, textAlign = TextAlign.Center)
+                    }
+                } else Header(tr("Prossimi · {0}", countLabel(items.size)))
             }
             itemsIndexed(items, key = { _, e -> e.key }) { _, entry ->
                 val dragging = entry.key == draggingKey
@@ -136,9 +148,11 @@ fun QueueScreen(
                         .zIndex(if (dragging) 1f else 0f)
                         .graphicsLayer {
                             translationY = if (dragging) dragOffset else 0f
-                            shadowElevation = if (dragging) 12f else 0f
+                            shadowElevation = if (dragging) 12.dp.toPx() else 0f
+                            shape = RoundedCornerShape(16.dp)
+                            clip = dragging
                         }
-                        .background(if (dragging) CardSurface else Color.Transparent)
+                        .background(if (dragging) CardSurface.copy(alpha = 1f) else Color.Transparent)
                         .pointerInput(entry.key) {
                             detectDragGesturesAfterLongPress(
                                 onDragStart = { startDrag(entry.key) },
@@ -150,7 +164,7 @@ fun QueueScreen(
                         .clickable(enabled = draggingKey == null) { onPlay(entry) },
                     trailing = {
                         IconButton(onClick = { onRemove(entry) }, enabled = draggingKey == null) {
-                            Icon(HybrisIcons.Close, contentDescription = tr("Togli dalla coda"), tint = TextSecondary)
+                            Icon(HybrisIcons.Close, contentDescription = tr("Togli dalla coda"), tint = CoverPalettes.PLAYER_SECONDARY)
                         }
                         Box(
                             Modifier
@@ -165,7 +179,7 @@ fun QueueScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(HybrisIcons.Drag, contentDescription = tr("Sposta"), tint = TextPrimary)
+                            Icon(HybrisIcons.Drag, contentDescription = tr("Sposta"), tint = Color.White)
                         }
                     }
                 )
@@ -177,7 +191,7 @@ fun QueueScreen(
 @Composable
 private fun Header(text: String) {
     Text(
-        text, color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        text, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold,
         modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp)
     )
 }
@@ -194,18 +208,18 @@ private fun QueueRow(
         modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CoverImage(cover, Modifier.size(48.dp), cornerRadius = 10.dp)
+        CoverImage(cover, Modifier.size(52.dp), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             NowPlayingRow(highlighted) {
                 Text(
-                    track.title, color = if (highlighted) Accent else TextPrimary, fontSize = 15.sp,
+                    track.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
             Text(
                 if (track.recommended) tr("{0} · consigliato", track.artist) else track.artist,
-                color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                color = CoverPalettes.PLAYER_SECONDARY, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
         Row(horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { trailing() }

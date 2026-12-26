@@ -1,5 +1,6 @@
 package com.hybris.app.ui.components
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
@@ -204,19 +205,36 @@ fun <T> OptionSheet(
 }
 
 @Composable
-private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun OptionRow(
+    label: String, selected: Boolean, icon: ImageVector? = null, subtitle: String? = null,
+    busy: Boolean = false, onRemove: (() -> Unit)? = null, action: Boolean = false,
+    onClick: () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp))
             .background(if (selected) TextPrimary.copy(alpha = 0.10f) else Color.Transparent)
-            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .then(
+                if (action) Modifier.clickable(role = Role.Button, onClick = onClick)
+                else Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
+            )
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            label, color = TextPrimary, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f)
-        )
-        if (selected) Icon(HybrisIcons.Done, contentDescription = null, tint = Accent, modifier = Modifier.size(22.dp))
+        if (icon != null) {
+            Icon(icon, null, tint = TextPrimary)
+            Spacer(Modifier.width(14.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Text(label, color = TextPrimary, fontSize = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+            if (subtitle != null) Text(subtitle, color = TextSecondary, fontSize = 13.sp)
+        }
+        when {
+            busy -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+            selected -> Icon(HybrisIcons.Done, tr("Scelto"), tint = Accent, modifier = Modifier.size(22.dp))
+            onRemove != null -> IconButton(onClick = onRemove) {
+                Icon(HybrisIcons.Close, tr("Rimuovi"), tint = TextSecondary)
+            }
+        }
     }
 }
 
@@ -300,7 +318,7 @@ fun GlassSheet(onDismissRequest: () -> Unit, content: @Composable ColumnScope.()
         SideEffect {
             (view.parent as? DialogWindowProvider)?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
         }
-        content()
+        CompositionLocalProvider(LocalGlassSource provides null) { content() }
     }
 }
 
@@ -313,13 +331,15 @@ fun HybrisSlider(
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     /** Scatti intermedi per chi usa TalkBack (0 = continuo). */
     steps: Int = 0,
+    accent: Color = Accent,
+    track: Color = TextPrimary.copy(alpha = 0.18f),
+    onValueChangeCancelled: (() -> Unit)? = null,
     onValueChangeFinished: () -> Unit = {}
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     var held by remember { mutableStateOf(false) }
     val thumb by animateDpAsState(if (held) 16.dp else 12.dp, label = "thumb")
-    val accent = Accent
-    val track = TextPrimary.copy(alpha = 0.18f)
+    val cancelled by rememberUpdatedState(onValueChangeCancelled ?: onValueChangeFinished)
     val change by rememberUpdatedState(onValueChange)
     val finished by rememberUpdatedState(onValueChangeFinished)
     val range by rememberUpdatedState(valueRange)
@@ -349,7 +369,7 @@ fun HybrisSlider(
                     onDragStart = { o -> held = true; change(valueAt(o.x, size.width)) },
                     onHorizontalDrag = { c, _ -> c.consume(); change(valueAt(c.position.x, size.width)) },
                     onDragEnd = { held = false; finished() },
-                    onDragCancel = { held = false; finished() }
+                    onDragCancel = { held = false; cancelled() }
                 )
             }
     ) {

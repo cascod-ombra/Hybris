@@ -1,13 +1,12 @@
 package com.hybris.app.ui.components
 
-import com.hybris.app.ui.theme.panelDim
-import com.hybris.app.ui.theme.panelVeil
 import android.os.Build
 import android.view.WindowManager
 import androidx.compose.foundation.border
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +21,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.hybris.app.ui.theme.LocalHybrisPalette
+import com.hybris.app.ui.theme.panelDim
+import com.hybris.app.ui.theme.panelVeil
 
 /**
  * Effetto vetro dei pannelli e delle finestre: fondo semitrasparente con la schermata
@@ -97,18 +98,20 @@ fun GlassAlertDialog(
     text: @Composable (() -> Unit)? = null
 ) {
     val blur = rememberBlurAvailable()
-    AlertDialog(
-        onDismissRequest = onDismissRequest,
-        confirmButton = {
-            BlurBehindWindow()
-            confirmButton()
-        },
-        modifier = modifier.border(0.8.dp, Glass.edge, MaterialTheme.shapes.extraLarge),
-        dismissButton = dismissButton,
-        icon = icon,
-        title = title,
-        text = text,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = glassColor(blur)
-    )
+    CompositionLocalProvider(LocalGlassSource provides null) {
+        AlertDialog(
+            onDismissRequest = onDismissRequest,
+            confirmButton = {
+                BlurBehindWindow()
+                confirmButton()
+            },
+            modifier = modifier.border(0.8.dp, Glass.edge, MaterialTheme.shapes.extraLarge),
+            dismissButton = dismissButton,
+            icon = icon,
+            title = title,
+            text = text,
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = glassColor(blur)
+        )
+    }
 }

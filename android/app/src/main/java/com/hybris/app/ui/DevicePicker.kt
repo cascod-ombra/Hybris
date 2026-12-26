@@ -1,49 +1,42 @@
 package com.hybris.app.ui
 
-import com.hybris.app.ui.components.HybrisIcons
-import com.hybris.app.ui.components.scrollIfLong
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.IconButton
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hybris.app.MusicApp
 import com.hybris.app.data.connect.ConnectLink
-import com.hybris.app.ui.theme.Accent
-import com.hybris.app.ui.theme.ElevatedSurface
-import com.hybris.app.ui.theme.TextSecondary
-import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.i18n.tr
+import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.OptionRow
+import com.hybris.app.ui.theme.Accent
+import com.hybris.app.ui.theme.TextPrimary
+import com.hybris.app.ui.theme.TextSecondary
 
 /**
  * "Dove ascolti", dal mini player e dal player: questo telefono o un PC abbinato, con lo stato di
@@ -77,19 +70,18 @@ internal fun DevicePicker(
     val found by connect.found.collectAsStateWithLifecycle()
     val output by connect.output.collectAsStateWithLifecycle()
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text(tr("Dove ascolti"), color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        Text(tr("Dove ascolti"), color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 24.dp))
         Spacer(Modifier.height(12.dp))
-        DeviceRow(
+        OptionRow(
             icon = HybrisIcons.Phone,
-            title = tr("Questo dispositivo"),
+            label = tr("Questo dispositivo"),
             subtitle = when {
                 output != null || castTarget != null -> tr("Tocca per ascoltare qui")
                 phonePlaying != null -> tr("In riproduzione: {0}", phonePlaying)
                 else -> tr("Stai ascoltando qui")
             },
             selected = output == null && castTarget == null,
-            busy = false,
             onClick = { onChoose(null) }
         )
         CastSection(castDevices, castTarget, castStatus, onCast)
@@ -106,9 +98,9 @@ internal fun DevicePicker(
                 l is ConnectLink.Failed && l.name == p.name -> tr("Non collegato: {0}", l.reason)
                 else -> tr("Non trovato: apri Hybris sul PC nella stessa Wi-Fi")
             }
-            DeviceRow(
+            OptionRow(
                 icon = HybrisIcons.Computer,
-                title = p.name,
+                label = p.name,
                 subtitle = sub,
                 selected = output == p.pc,
                 busy = connecting,
@@ -116,14 +108,14 @@ internal fun DevicePicker(
             )
         }
         if (paired.isEmpty()) {
-            Text(tr("Nessun PC abbinato. Abbinane uno dalle impostazioni di Connect."), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+            Text(tr("Nessun PC abbinato. Abbinane uno dalle impostazioni di Connect."), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         }
-        DeviceRow(
+        OptionRow(
             icon = HybrisIcons.Settings,
-            title = tr("Impostazioni Connect"),
+            label = tr("Impostazioni Connect"),
             subtitle = tr("Abbina o rimuovi PC"),
             selected = false,
-            busy = false,
+            action = true,
             onClick = onSettings
         )
         Spacer(Modifier.height(16.dp))
@@ -152,9 +144,9 @@ private fun CastSection(
             d.manual -> tr("Chromecast · aggiunto a mano")
             else -> tr("Chromecast · tocca per ascoltare qui")
         }
-        DeviceRow(
+        OptionRow(
             icon = HybrisIcons.Tv,
-            title = d.name,
+            label = d.name,
             subtitle = sub,
             selected = chosen,
             busy = chosen && status is com.hybris.app.data.cast.CastStatus.Connecting,
@@ -168,11 +160,11 @@ private fun CastSection(
         Text(
             tr("TV non in elenco? Aggiungila con l'indirizzo IP"),
             color = Accent, fontSize = 13.sp,
-            modifier = Modifier.padding(vertical = 8.dp).clickable { adding = true }
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clickable { adding = true }
         )
     } else {
         val parsed = com.hybris.app.data.cast.CastHub.parseAddress(text)
-        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = text, onValueChange = { text = it.take(60) }, singleLine = true,
                 label = { Text(tr("Indirizzo IP della TV")) },
@@ -189,35 +181,7 @@ private fun CastSection(
                 }
             }) { Text(tr("Aggiungi"), color = if (parsed != null) Accent else TextSecondary) }
         }
-        Text(tr("Lo trovi nelle impostazioni di rete della TV."), color = TextSecondary, fontSize = 12.sp)
+        Text(tr("Lo trovi nelle impostazioni di rete della TV."), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 24.dp))
     }
     Spacer(Modifier.height(4.dp))
-}
-
-@Composable
-private fun DeviceRow(icon: ImageVector, title: String, subtitle: String, selected: Boolean, busy: Boolean, onClick: () -> Unit, onRemove: (() -> Unit)? = null) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) Accent.copy(alpha = 0.14f) else ElevatedSurface)
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, contentDescription = null, tint = if (selected) Accent else TextPrimary)
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = if (selected) Accent else TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.scrollIfLong())
-            Text(subtitle, color = if (selected) TextPrimary else TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-        when {
-            busy -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
-            selected -> Icon(HybrisIcons.Done, contentDescription = tr("Scelto"), tint = Accent)
-            onRemove != null -> IconButton(onClick = onRemove, modifier = Modifier.size(32.dp)) {
-                Icon(HybrisIcons.Close, contentDescription = tr("Rimuovi"), tint = TextSecondary)
-            }
-        }
-    }
 }

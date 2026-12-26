@@ -1,5 +1,7 @@
 package com.hybris.app.ui
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.hybris.app.ui.components.CardGroup
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.NowPlayingRow
@@ -26,7 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.hybris.app.ui.components.GlassAlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -323,10 +325,15 @@ private fun PairedRow(p: PairedPc, online: Boolean, visible: Boolean, onConnect:
         TextButton(onClick = { confirm = true }) { Text(tr("Rimuovi"), color = TextSecondary) }
     }
     if (confirm) {
-        AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text(tr("Rimuovere {0}?", p.name)) },
-            text = { Text(tr("Il telefono dimentica il PC e il suo token. Per ricollegarlo servirà un nuovo PIN. Toglilo anche dal PC (Impostazioni › Connect).")) },
+            text = {
+                Text(
+                    tr("Il telefono dimentica il PC e il suo token. Per ricollegarlo servirà un nuovo PIN. Toglilo anche dal PC (Impostazioni › Connect)."),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
             confirmButton = { TextButton(onClick = { confirm = false; onRemove() }) { Text(tr("Rimuovi"), color = Danger) } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(tr("Annulla")) } }
         )
@@ -374,11 +381,11 @@ private fun PinDialog(connect: ConnectManager, host: String, port: Int, onDone: 
     var pin by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = { if (!busy) onDone() },
         title = { Text(tr("PIN del PC")) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(PAIR_HINT, color = TextSecondary, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(

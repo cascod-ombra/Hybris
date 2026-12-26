@@ -1,5 +1,7 @@
 package com.hybris.app.ui.components
 
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,6 +73,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.haze
 
 // Misure e disposizione da DetailHeader e GlassIconButton di Sumika (Apache-2.0).
+internal val LocalGlassSource = compositionLocalOf<HazeState?> { null }
 internal val LocalDetailInset = compositionLocalOf { 0.dp }
 
 @Composable
@@ -236,21 +239,36 @@ internal fun HeaderLine(
 internal fun HybrisDropdownMenu(
     expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit
 ) {
+    // Haze 1.1.1 somma alla posizione nella finestra l'origine sullo schermo anche nei Popup.
+    val source = LocalGlassSource.current?.takeIf { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
+    val shape = RoundedCornerShape(20.dp)
     DropdownMenu(
-        expanded = expanded, onDismissRequest = onDismissRequest, shape = RoundedCornerShape(20.dp),
-        containerColor = CardSurface, border = BorderStroke(0.8.dp, Glass.edge),
-        content = content
-    )
+        expanded = expanded, onDismissRequest = onDismissRequest, shape = shape,
+        modifier = Modifier.widthIn(min = 220.dp).then(
+            if (source != null) Modifier.appleGlass(
+                source, shape, veil = CardSurface.copy(alpha = 0.84f), elevation = 0.dp, blur = 32.dp
+            ) else Modifier
+        ),
+        containerColor = if (source != null) Color.Transparent else CardSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = if (source != null) 0.dp else 8.dp,
+        border = if (source != null) null else BorderStroke(0.8.dp, Glass.edge)
+    ) {
+        CompositionLocalProvider(LocalGlassSource provides null) { content() }
+    }
 }
 
 @Composable
 internal fun HybrisMenuItem(
     icon: ImageVector, label: String, danger: Boolean = false, enabled: Boolean = true,
-    trailingIcon: (@Composable () -> Unit)? = null, onClick: () -> Unit
+    trailingIcon: (@Composable () -> Unit)? = null, busy: Boolean = false, onClick: () -> Unit
 ) {
     val color = if (danger) Danger else if (enabled) TextPrimary else TextPrimary.copy(alpha = 0.5f)
     DropdownMenuItem(
-        text = { Text(label, color = color) }, leadingIcon = { Icon(icon, null, tint = color) },
+        text = { Text(label, color = color) }, leadingIcon = {
+            if (busy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Accent)
+            else Icon(icon, null, tint = color)
+        },
         trailingIcon = trailingIcon, enabled = enabled, onClick = onClick
     )
 }

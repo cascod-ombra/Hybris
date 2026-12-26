@@ -10,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.hybris.app.i18n.tr
 import com.hybris.app.ui.theme.Accent
@@ -24,6 +25,10 @@ fun Modifier.activeDot(on: Boolean): Modifier {
     val color = Accent
     return drawBehind { drawCircle(color, 2.dp.toPx(), Offset(size.width / 2, size.height - 5.dp.toPx())) }
 }
+
+/** Evidenzia l'icona lasciando intatta l'area di tocco di 48 dp. */
+internal fun Modifier.playerActive(on: Boolean): Modifier =
+    if (!on) this else drawBehind { drawCircle(Color.White.copy(alpha = 0.20f), 21.dp.toPx()) }
 
 /** Titolo di un brano, con davanti l'icona "In riproduzione" se è quello che suona. */
 @Composable
