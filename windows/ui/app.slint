@@ -67,6 +67,38 @@ component GlassTab inherits Rectangle {
     }
 }
 
+// GlassIconButton di DetailHeader.kt: cerchio di vetro da 42 in un tasto da 48, sopra la copertina.
+component GlassButton inherits Rectangle {
+    in property <Glyph> icon;
+    in property <string> label;
+    in property <bool> active;
+    callback clicked;
+    width: 48px;
+    height: 48px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        width: 42px;
+        height: 42px;
+        border-radius: 21px;
+        background: Theme.card.with-alpha(ta.has-hover ? 0.96 : 0.76);
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.08);
+    }
+    Icon {
+        width: 22px;
+        height: 22px;
+        glyph: root.icon;
+        tint: root.active ? Theme.accent : Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Hybris";
     default-font-family: "Inter";
@@ -86,6 +118,21 @@ export component AppWindow inherits Window {
     in property <[Card]> back-actions;
     in property <[Block]> page-blocks;
     in property <[Block]> fixed-blocks;
+    // Barra in basso sopra il mini player (selezione multipla della playlist).
+    in property <[Block]> dock-blocks;
+    // Copertina dietro l'intestazione: 0 niente, 1 sfocata, 2 nitida (foto dell'artista).
+    in property <image> backdrop;
+    in property <int> backdrop-mode;
+    // Barra in cima: 0 titolo, 1 pagina di dettaglio (tasti tondi), 2 titolo grande (PageHeader).
+    in property <int> bar-style;
+    // Alone in cima alla pagina (vedi sotto): serve anche al velo della copertina.
+    property <color> halo-top: root.has-halo ? root.page-halo.mix(Theme.background, Theme.light ? 0.35 : 0.6) : Theme.page-top;
+    property <length> halo-h: root.has-halo ? root.height * 0.42 : Theme.halo-on ? root.height * 0.5 : min(360px, root.height * 0.45);
+    // Colore del fondo pagina all'altezza `y` della finestra: il velo della copertina finisce
+    // esattamente in quello, così con l'alone non si vede lo stacco.
+    pure function bg-at(y: length) -> color {
+        return !root.flat-top || root.has-halo ? root.halo-top.mix(Theme.background, max(0, 1 - y / max(1px, root.halo-h))) : Theme.background;
+    }
     in property <int> field-at: -1;
     in-out property <int> field-focus;
     in-out property <bool> field-autofocus;
@@ -98,6 +145,11 @@ export component AppWindow inherits Window {
     in property <bool> flat-top;
     in-out property <string> field-text;
     in-out property <length> page-y;
+    // Dove sta davvero il primo blocco della pagina (0 in cima). `page-y` non basta: la ListView,
+    // quando il primo blocco esce, ricalcola lo scorrimento sull'altezza media delle righe, e la
+    // copertina di sfondo ricompariva dietro le righe. Lo dicono le righe stesse.
+    property <length> head-y;
+    property <length> head-h;
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
     // Pannello In riproduzione a destra (Spotify desktop): scelta salvata, si vede solo con la
@@ -122,7 +174,7 @@ export component AppWindow inherits Window {
     callback tab-clicked(int);
     callback connect-clicked();
     callback back();
-    callback back-action(int);
+    callback back-action(int, length, length);
     callback field-edited(string);
     callback field-accepted(string);
     callback field-cleared();
@@ -209,10 +261,48 @@ export component AppWindow inherits Window {
             x: 0;
             y: 0;
             width: parent.width - root.side-w;
-            height: root.has-halo ? parent.height * 0.42 : Theme.halo-on ? parent.height * 0.5 : min(360px, parent.height * 0.45);
-            background: root.has-halo
-                ? @linear-gradient(180deg, root.page-halo.mix(Theme.background, Theme.light ? 0.35 : 0.6) 0%, Theme.background 100%)
-                : @linear-gradient(180deg, Theme.page-top 0%, Theme.background 100%);
+            height: root.halo-h;
+            background: @linear-gradient(180deg, root.halo-top 0%, Theme.background 100%);
+        }
+
+        // Copertina dietro l'intestazione (DetailBackdrop di Android): scorre con la pagina.
+        if root.backdrop-mode != 0: Rectangle {
+            x: 0;
+            y: root.head-y;
+            width: root.page-width;
+            height: (root.has-back ? 56px : 0px) + fixed-area.preferred-height + probe.preferred-height;
+            // La ListView non dice quanto è alta l'intestazione: la misura una copia invisibile.
+            probe := BlockView {
+                visible: false;
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: self.preferred-height;
+                block: root.page-blocks[0];
+                index: -1;
+                list: "probe";
+            }
+            if root.backdrop.width > 0 && self.y + self.height > 0px: Rectangle {
+                clip: true;
+                Image {
+                    // La foto dell'artista, più alta della fascia quando la finestra è larga, si
+                    // taglia poco sopra e molto sotto: lì stanno le facce.
+                    property <length> natural: parent.width * root.backdrop.height / max(1, root.backdrop.width);
+                    x: 0;
+                    y: root.backdrop-mode == 2 ? (parent.height - self.height) * 0.25 : 0px;
+                    width: parent.width;
+                    height: root.backdrop-mode == 2 ? max(parent.height, self.natural) : parent.height;
+                    source: root.backdrop;
+                    image-fit: cover;
+                    vertical-alignment: root.backdrop-mode == 2 ? ImageVerticalAlignment.center : ImageVerticalAlignment.top;
+                }
+                // Velo di Android: nitida 0,24 → 0 al 44% → pieno; sfocata 0,54 → 0,76 al 70% → pieno.
+                Rectangle {
+                    background: root.backdrop-mode == 2
+                        ? @linear-gradient(180deg, root.bg-at(root.head-y).with-alpha(0.24) 0%, root.bg-at(root.head-y + self.height * 0.44).with-alpha(0) 44%, root.bg-at(root.head-y + self.height) 100%)
+                        : @linear-gradient(180deg, root.bg-at(root.head-y).with-alpha(0.54) 0%, root.bg-at(root.head-y + self.height * 0.7).with-alpha(0.76) 70%, root.bg-at(root.head-y + self.height) 100%);
+                }
+            }
         }
 
         // x e y espliciti: la riga non ridimensiona la finestra (niente giro di binding con side-wide).
@@ -223,11 +313,37 @@ export component AppWindow inherits Window {
         height: parent.height;
         VerticalLayout {
             horizontal-stretch: 1;
-            if root.has-back: HorizontalLayout {
+            if root.has-back && root.bar-style != 1: HorizontalLayout {
                 padding-left: 4px;
                 padding-right: 4px;
                 height: 56px;
+                spacing: root.bar-style == 2 ? 4px : 0px;
                 IconBtn {
+                    icon: Icons.back;
+                    label: @tr("ui" => "Indietro");
+                    clicked => { root.back(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.back-title;
+                    color: Theme.text;
+                    font-size: root.bar-style == 2 ? 22px : 18px;
+                    font-weight: root.bar-style == 2 ? 700 : 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // DetailTopBar: indietro a sinistra, cerca e menu a destra; il titolo compare solo
+            // quando quello grande è scorso via.
+            if root.has-back && root.bar-style == 1: HorizontalLayout {
+                padding-left: 13px;
+                padding-right: 13px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                height: 56px;
+                spacing: 4px;
+                GlassButton {
                     icon: Icons.back;
                     label: @tr("ui" => "Indietro");
                     clicked => { root.back(); }
@@ -241,45 +357,41 @@ export component AppWindow inherits Window {
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
-                    // Con tanti pulsanti (playlist a 360 px) restava solo "…": il nome e' gia'
-                    // scritto grande sotto.
-                    opacity: self.width < 80px && self.preferred-width > self.width ? 0 : 1;
+                    opacity: root.head-y < -200px ? 1 : 0;
                 }
-                for a[j] in root.back-actions: VerticalLayout {
-                    alignment: center;
-                    IconBtn {
-                        // Sette pulsanti non stanno in 360 px alla misura piena.
-                        size: min(48px, (root.page-width - 56px) / root.back-actions.length);
-                        icon: a.icon;
-                        label: a.title;
-                        tint: a.selected ? Theme.accent : Theme.text;
-                        clicked => { root.back-action(j); }
-                    }
+                for a[j] in root.back-actions: GlassButton {
+                    icon: a.icon;
+                    label: a.title;
+                    active: a.selected;
+                    clicked => { root.back-action(j, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
                 }
             }
-            for b[i] in root.fixed-blocks: VerticalLayout {
-                if i == root.field-at: HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    padding-top: root.field-search ? 6px : 4px;
-                    padding-bottom: root.field-search ? 6px : 4px;
-                    Field {
-                        text <=> root.field-text;
-                        placeholder: root.field-placeholder;
-                        search: root.field-search;
-                        focus-changed(f) => { root.field-focus-changed(f); }
-                        icon: Icons.search;
-                        focus-serial: root.field-focus;
-                        autofocus <=> root.field-autofocus;
-                        edited(t) => { root.field-edited(t); }
-                        accepted(t) => { root.field-accepted(t); }
-                        cleared => { root.field-cleared(); }
+            fixed-area := VerticalLayout {
+                vertical-stretch: 0;
+                for b[i] in root.fixed-blocks: VerticalLayout {
+                    if i == root.field-at: HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: root.field-search ? 6px : 4px;
+                        padding-bottom: root.field-search ? 6px : 4px;
+                        Field {
+                            text <=> root.field-text;
+                            placeholder: root.field-placeholder;
+                            search: root.field-search;
+                            focus-changed(f) => { root.field-focus-changed(f); }
+                            icon: Icons.search;
+                            focus-serial: root.field-focus;
+                            autofocus <=> root.field-autofocus;
+                            edited(t) => { root.field-edited(t); }
+                            accepted(t) => { root.field-accepted(t); }
+                            cleared => { root.field-cleared(); }
+                        }
                     }
-                }
-                BlockView {
-                    block: b;
-                    index: i;
-                    list: "fixed";
+                    BlockView {
+                        block: b;
+                        index: i;
+                        list: "fixed";
+                    }
                 }
             }
             // Mini player e schede galleggiano sopra i contenuti, a 20 dp dai bordi come Apple Music;
@@ -297,6 +409,27 @@ export component AppWindow inherits Window {
                         // La ListView non dice qual e' la prima riga visibile: lo dice la riga.
                         property <bool> at-top: self.y + root.page-y <= 48px && self.y + self.height + root.page-y > 48px;
                         property <length> wanted-y: i == root.wanted-row ? self.y : 0px;
+                        property <length> screen-y: self.y + root.page-y;
+                        init => {
+                            if (i == 0) {
+                                root.head-y = root.page-y;
+                                root.head-h = self.height;
+                            }
+                        }
+                        changed height => {
+                            if (i == 0) {
+                                root.head-h = self.height;
+                            }
+                        }
+                        changed screen-y => {
+                            if (i == 0) {
+                                root.head-y = self.screen-y;
+                            } else if (self.screen-y <= 0px) {
+                                // La seconda riga comincia dove finisce il primo blocco; più giù è
+                                // comunque tutto fuori.
+                                root.head-y = i == 1 ? self.screen-y - root.head-h : -10000px;
+                            }
+                        }
                         changed wanted-y => {
                             if (self.wanted-y > 0px) {
                                 root.page-y = -self.wanted-y;
@@ -322,6 +455,11 @@ export component AppWindow inherits Window {
                     y: parent.height - self.preferred-height - 8px;
                     height: self.preferred-height;
                     spacing: 8px;
+                    for b[i] in root.dock-blocks: BlockView {
+                        block: b;
+                        index: i;
+                        list: "dock";
+                    }
                     if NowPlaying.has-current: MiniPlayer {
                         side-toggle: root.side-wide;
                         side-on: root.side-shown;

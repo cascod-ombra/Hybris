@@ -49,6 +49,8 @@ pub enum MenuAction {
     PlayNext(Track),
     Enqueue(Track),
     Links(Track),
+    /// La stessa voce nel ⋮ di una riga.
+    TrackLinks(Track),
     Tags(Track),
     AddTo(Track),
     RemoveFrom(String, Track),
@@ -65,6 +67,12 @@ pub enum MenuAction {
     Sleep(Option<u64>),
     /// Velocità di riproduzione: None apre la scelta.
     Speed(Option<f32>),
+    /// Menu ⋮ e copertina della playlist: la voce `back_action` con questo numero.
+    Local(usize),
+    /// "Aggiungi brani" dal menu della playlist.
+    AddTracks,
+    /// "Scarica tutto" della playlist.
+    DownloadAll,
 }
 
 pub enum Dialog {
@@ -131,6 +139,36 @@ pub(super) fn library_menu(which: i32, playlists: usize, grid: bool, section: us
     v
 }
 
+/// Il menu ⋮ di una playlist, nello stesso ordine di Android (PlaylistDetail.kt). I numeri di
+/// `Local` sono quelli di `back_action`.
+pub(super) fn playlist_menu(tracks: usize, custom_cover: bool, not_offline: bool) -> Vec<MenuItem> {
+    let item = |label: &str, action| MenuItem { label: label.into(), action };
+    let mut v = vec![item(tr("Aggiungi brani"), MenuAction::AddTracks), item(tr("Modifica e riordina"), MenuAction::Local(2))];
+    if tracks > 0 {
+        v.push(item(tr("Seleziona brani"), MenuAction::Local(1)));
+    }
+    v.push(item(tr("Rinomina playlist"), MenuAction::Local(3)));
+    v.push(item(tr("Cambia copertina"), MenuAction::Local(4)));
+    if custom_cover {
+        v.push(item(tr("Usa la copertina del primo brano"), MenuAction::Local(5)));
+    }
+    if not_offline {
+        v.push(item(tr("Scarica tutto"), MenuAction::DownloadAll));
+    }
+    v.push(item(tr("Elimina playlist"), MenuAction::Local(6)));
+    v
+}
+
+/// Le voci del tocco sulla copertina della playlist.
+pub(super) fn cover_menu(custom_cover: bool) -> Vec<MenuItem> {
+    let item = |label: &str, action| MenuItem { label: label.into(), action };
+    let mut v = vec![item(tr("Scegli un'immagine"), MenuAction::Local(4))];
+    if custom_cover {
+        v.push(item(tr("Usa la copertina del primo brano"), MenuAction::Local(5)));
+    }
+    v
+}
+
 /// L'azione dell'elemento `sub` di un blocco a più elementi (tessere), altrimenti quella del blocco.
 pub(super) fn sub_act(a: Act, sub: i32) -> Act {
     match a {
@@ -166,6 +204,8 @@ impl App {
             let icon = match &m.action {
                 PlayNext(_) => icons.get_play_next(),
                 Enqueue(_) => icons.get_queue(),
+                // Come su Android: la persona nel ⋮ di una riga, il disco nel menu del player.
+                TrackLinks(_) => icons.get_person(),
                 Links(_) => icons.get_disc(),
                 Tags(_) => icons.get_tag(),
                 AddTo(_) => icons.get_playlist_add(),
@@ -191,6 +231,16 @@ impl App {
                 SaveEpisode(t) => if self.lib.is_saved_episode(&t.id) { icons.get_bookmark_solid() } else { icons.get_bookmark() },
                 Speed(None) => icons.get_speed(),
                 Sleep(_) | Speed(Some(_)) => icons.get_none(),
+                Local(i) => match i {
+                    1 => icons.get_select(),
+                    2 => icons.get_drag(),
+                    3 => icons.get_edit(),
+                    4 => icons.get_image(),
+                    5 => icons.get_restore(),
+                    _ => icons.get_delete(),
+                },
+                AddTracks => icons.get_playlist_add(),
+                DownloadAll => icons.get_download(),
             };
             let mut accessible_label = m.label.clone();
             let mut trailing = icons.get_none();
@@ -220,7 +270,7 @@ impl App {
         let items = [
             MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(Track::default()) },
             MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(Track::default()) },
-            MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(Track::default()) },
+            MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::TrackLinks(Track::default()) },
             MenuItem { label: tr("Aggiungi a una playlist").into(), action: MenuAction::AddTo(Track::default()) },
         ];
         self.open_menu(items.into(), 400.0, 80.0);
@@ -230,6 +280,7 @@ impl App {
         match list {
             "page" => self.page.act(block),
             "fixed" => self.fixed.act(block),
+            "dock" => self.dock.act(block),
             "dialog" => self.dialog_list.act(block),
             "upnext" => self.upnext_list.act(block),
             "links" => self.links_list.act(block),
@@ -258,7 +309,7 @@ impl App {
                 let mut v = vec![
                     MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(trk.clone()) },
                     MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(trk.clone()) },
-                    MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(trk.clone()) },
+                    MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::TrackLinks(trk.clone()) },
                     MenuItem { label: tr("Tag…").into(), action: MenuAction::Tags(trk.clone()) },
                     MenuItem { label: tr("Aggiungi a playlist").into(), action: MenuAction::AddTo(trk.clone()) },
                 ];
@@ -280,6 +331,10 @@ impl App {
                 MenuItem { label: tr("Rinomina").into(), action: MenuAction::Rename(uid.clone()) },
                 MenuItem { label: tr("Elimina").into(), action: MenuAction::Delete(uid) },
             ],
+            ("cover", _) => {
+                let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
+                cover_menu(crate::playlistcover::get(&uid).is_some())
+            }
             ("sort", _) => {
                 let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
                 SortKey::ALL
@@ -344,6 +399,14 @@ impl App {
         self.ui.global::<MenuState>().set_open(false);
         let Some(item) = items.into_iter().nth(i) else { return };
         match item.action {
+            MenuAction::Local(i) => self.back_action(i),
+            MenuAction::AddTracks => self.open_add_tracks(),
+            MenuAction::DownloadAll => {
+                if let Some(uid) = self.top_local().map(|v| v.uid.clone()) {
+                    let all = self.lib.playlist_tracks(&uid);
+                    self.download_tracks(all);
+                }
+            }
             MenuAction::NewPlaylist => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new(), move_from: None }),
             MenuAction::Import => self.open_import(),
             MenuAction::AddFiles => self.library_section(pages::LIB_FILES),
@@ -365,17 +428,13 @@ impl App {
                 self.player.send(Cmd::Add(t));
                 self.toast(tr("Aggiunto alla coda"));
             }
-            MenuAction::Links(t) => self.show_links(&t),
+            MenuAction::Links(t) | MenuAction::TrackLinks(t) => self.show_links(&t),
             MenuAction::Tags(t) => self.edit_tags(vec![t]),
             MenuAction::AddTo(t) => self.add_to_playlist(vec![t]),
             MenuAction::RemoveFrom(uid, t) => self.remove_with_undo(&uid, vec![t.id]),
             MenuAction::RemoveQueued(i, id) => self.player.send(Cmd::Remove(i, id)),
             MenuAction::Download(t) => self.download_tracks(vec![t]),
-            MenuAction::SaveEpisode(t) => {
-                let on = self.lib.toggle_saved_episode(&t);
-                self.toast(if on { tr("Puntata salvata in Libreria › Podcast") } else { tr("Puntata tolta dalle salvate") });
-                self.render();
-            }
+            MenuAction::SaveEpisode(t) => self.toggle_saved(&t),
             MenuAction::Speed(None) => {
                 let ms = self.ui.global::<MenuState>();
                 let (x, y) = (ms.get_x(), ms.get_y());
@@ -557,6 +616,34 @@ impl App {
         }
     }
 
+    /// Per le schermate di prova: apre la prima pagina di quel tipo fra quelle in vista. Le uscite
+    /// che sono un brano solo si saltano: partirebbe la riproduzione.
+    pub(super) fn shot_open(&mut self, want: impl Fn(&Target) -> bool) {
+        let mut found = None;
+        for i in 0..self.page.data.len() {
+            let acts = match self.page.act(i) {
+                Act::Cards(v) => v.to_vec(),
+                a => vec![a],
+            };
+            found = acts.into_iter().find_map(|a| match match a {
+                // I risultati di Cerca sono avvolti perché aprirli li ricordi.
+                Act::Remember(_, a) => (*a).clone(),
+                a => a,
+            } {
+                Act::Open(t) => Some(t),
+                Act::Release(r, _) if r.track().is_none() => Some(Target::Album { id: r.id.clone(), title: r.title.clone() }),
+                _ => None,
+            }.filter(|t| want(t)));
+            if found.is_some() {
+                break;
+            }
+        }
+        match found {
+            Some(t) => self.open_target(t),
+            None => crate::diag::log("shots: nessuna pagina di quel tipo".to_string()),
+        }
+    }
+
     fn play_act(&mut self, p: &PlayAct, kind: &str, sub: i32) {
         match (kind, sub) {
             ("button", 0) if self.list_is_current(&p.source) => self.list_play(&p.list, &p.source),
@@ -585,6 +672,7 @@ impl App {
             },
             "select" => self.toggle_select(&trk.id),
             "fav" => self.toggle_favorite(&trk),
+            "bookmark" => self.toggle_saved(&trk),
             "remove" => match &t.origin {
                 Origin::Queue(i) => self.player.send(Cmd::Remove(*i, trk.id.clone())),
                 Origin::Local(uid) => {
@@ -615,6 +703,13 @@ impl App {
             },
             _ => {}
         }
+    }
+
+    /// Segnalibro di una puntata: la salva o la toglie da Libreria › Podcast.
+    fn toggle_saved(&mut self, t: &Track) {
+        let on = self.lib.toggle_saved_episode(t);
+        self.toast(if on { tr("Puntata salvata in Libreria › Podcast") } else { tr("Puntata tolta dalle salvate") });
+        self.render();
     }
 
     fn toggle_select(&mut self, id: &str) {
@@ -717,6 +812,18 @@ impl App {
                 self.render();
             }
             ("collection", _) => self.collection_act(kind),
+            ("coll-strip", "button") => {
+                if let Some(k) = ["play", "shuffle", "save"].get(j) {
+                    self.collection_act(k);
+                }
+            }
+            ("artist-strip", "button") => {
+                if let Some(k) = ["play", "shuffle"].get(j) {
+                    self.artist_head(k);
+                }
+            }
+            ("show-follow", "button") => self.collection_act("save"),
+            ("sort", "tag") => self.tag_filter_act("toggle", 0),
             ("sort", _) => {}
             ("selection-bar", "button") => self.selection_act(j),
             ("edit-bar", "button") if j == 0 => self.open_add_tracks(),
@@ -739,7 +846,7 @@ impl App {
                 }
                 self.render();
             }
-            ("stats-period", "chip") => {
+            ("stats-period", "pill") => {
                 if let Some((Page::Stats { period, offset }, _)) = self.stack.last_mut() {
                     *period = Period::ALL[j.min(3)];
                     *offset = 0;
@@ -998,6 +1105,19 @@ impl App {
         self.save_settings();
         self.player.send(Cmd::Fx(self.settings.fx()));
         self.render();
+    }
+
+    /// Tasti tondi in cima a una playlist: cerca (se ha brani) e il menu ⋮.
+    pub fn bar_action(&mut self, i: usize, x: f32, y: f32) {
+        let Some(uid) = self.top_local().map(|v| v.uid.clone()) else { return };
+        let tracks = self.lib.playlist_tracks(&uid);
+        if i == 0 && !tracks.is_empty() {
+            self.back_action(0);
+            return;
+        }
+        let offline: std::collections::HashSet<String> = crate::store::offline_ids().into_iter().collect();
+        let not_offline = tracks.iter().any(|t| !offline.contains(&t.id) && !crate::personal::is_personal(&t.id));
+        self.open_menu(playlist_menu(tracks.len(), crate::playlistcover::get(&uid).is_some(), not_offline), x, y);
     }
 
     pub fn back_action(&mut self, i: usize) {
@@ -1428,6 +1548,7 @@ impl App {
                 match kind {
                     "skipped" => self.open_dialog(Dialog::Skipped { uid }),
                     "add" => self.open_add_tracks(),
+                    "rename" => self.open_dialog(Dialog::Rename { uid }),
                     _ => {}
                 }
             }
@@ -2720,6 +2841,23 @@ mod tests {
 
     fn song(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn playlist_menu_keeps_every_action_of_the_old_buttons() {
+        // I tasti di prima in cima alla playlist (back_action 1..6) restano tutti nel menu; 0 è la
+        // ricerca, che ha il suo tasto.
+        let locals = |v: &[MenuItem]| v.iter().filter_map(|m| if let MenuAction::Local(i) = m.action { Some(i) } else { None }).collect::<Vec<_>>();
+        let full = playlist_menu(3, true, true);
+        assert_eq!(locals(&full), vec![2, 1, 3, 4, 5, 6]);
+        assert!(matches!(full[0].action, MenuAction::AddTracks));
+        assert!(full.iter().any(|m| matches!(m.action, MenuAction::DownloadAll)));
+        // Senza brani: niente selezione; senza copertina propria o con tutto offline: niente voci in più.
+        let empty = playlist_menu(0, false, false);
+        assert_eq!(locals(&empty), vec![2, 3, 4, 6]);
+        assert!(!empty.iter().any(|m| matches!(m.action, MenuAction::DownloadAll)));
+        assert_eq!(locals(&cover_menu(false)), vec![4]);
+        assert_eq!(locals(&cover_menu(true)), vec![4, 5]);
     }
 
     #[test]

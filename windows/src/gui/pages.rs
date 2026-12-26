@@ -339,7 +339,21 @@ pub struct Built {
     pub fixed_acts: Vec<Act>,
     pub blocks: Vec<B>,
     pub acts: Vec<Act>,
+    /// Barra in basso sopra il mini player (selezione multipla).
+    pub dock: Vec<B>,
+    pub dock_acts: Vec<Act>,
+    /// Copertina dietro l'intestazione: indirizzo e se va nitida (foto dell'artista).
+    pub backdrop: Option<(String, bool)>,
+    /// Barra in cima: 0 come prima, 1 pagina di dettaglio (tasti tondi), 2 titolo di pagina grande.
+    pub bar: i32,
 }
+
+/// `bar` delle pagine di dettaglio (playlist, album, artista, podcast).
+pub const BAR_DETAIL: i32 = 1;
+/// `bar` di Cronologia e Statistiche (PageHeader di Android).
+pub const BAR_PAGE: i32 = 2;
+/// `mode` di un blocco di pulsanti: la striscia Riproduci / casuale / altro (ListActions).
+pub const STRIP: i32 = 1;
 
 impl Built {
     /// Spazio in fondo alla pagina sotto mini player e schede galleggianti (barInset di Android).
@@ -363,6 +377,10 @@ impl Built {
     }
     pub(super) fn section(&mut self, title: &str) {
         self.add(B::titled(K::Section, title));
+    }
+    /// Riga di pulsanti di una lista: il primo largo, gli altri quadrati.
+    fn strip(&mut self, cards: Vec<C>, a: Act) {
+        self.push(B { kind: K::Buttons, mode: STRIP, cards, ..Default::default() }, a);
     }
     fn text(&mut self, title: &str, body: &str) {
         self.add(B { kind: K::Text, title: title.into(), subtitle: body.into(), ..Default::default() });
@@ -513,6 +531,53 @@ pub fn track_block(t: &Track, current: bool, favorite: bool, tags: &BTreeSet<Str
     }
 }
 
+/// Riga sotto il titolo di un'intestazione, con la sua icona (HeaderLine di Android); vuota non c'è.
+fn header_line(lines: &mut Vec<C>, icon: Ic, text: impl Into<String>, clickable: bool) {
+    let text = text.into();
+    if !text.trim().is_empty() {
+        lines.push(C { title: text, icon, state: i32::from(clickable), ..Default::default() });
+    }
+}
+
+/// Durata di una lista: "45 s", "5 h 53 min", "circa …" se di qualche brano non si sa.
+pub fn duration_line(tracks: &[Track]) -> String {
+    let secs: u64 = tracks.iter().map(Track::duration_sec).sum();
+    if secs == 0 {
+        return String::new();
+    }
+    let time = if secs < 60 { tf!("{0} s", secs) } else { tf!("{0} h {1} min", secs / 3600, secs / 60 % 60) };
+    if tracks.iter().any(|t| t.duration_sec() == 0) { tf!("circa {0}", time) } else { time }
+}
+
+/// Le righe dell'intestazione di una playlist locale: brani, durata, scaricati, provenienza.
+pub fn playlist_lines(tracks: &[Track], downloaded: usize, source: &str) -> Vec<C> {
+    let mut lines = Vec::new();
+    header_line(&mut lines, Ic::Note, count_label(tracks.len()), false);
+    header_line(&mut lines, Ic::Clock, duration_line(tracks), false);
+    let offline = match downloaded {
+        0 => String::new(),
+        1 => tr("1 scaricato").into(),
+        n => tf!("{0} scaricati", n),
+    };
+    header_line(&mut lines, Ic::DownloadDone, offline, false);
+    if matches!(source, "spotify" | "youtube") {
+        header_line(&mut lines, Ic::Link, source_name(source), false);
+    }
+    lines
+}
+
+/// Casuale e Riproduci di una lista nello stato del player.
+fn play_card(playing: bool) -> C {
+    if playing { button(tr("Pausa"), Ic::Pause, 0) } else { button(tr("Riproduci"), Ic::Play, 0) }
+}
+
+/// Il quadrato di Casuale mostra solo l'icona: l'etichetta dice anche se è acceso.
+fn shuffle_card(on: bool) -> C {
+    let mut c = button(if on { tr("Casuale attivo") } else { tr("Riproduzione casuale") }, Ic::Shuffle, 1);
+    c.selected = on;
+    c
+}
+
 fn release_card(r: &Release, with_artist: bool) -> C {
     let detail = match r.kind {
         releases::Kind::Feature => r.subtitle.clone(),
@@ -572,6 +637,66 @@ pub fn tagfilter_block(available: &[String], filter: &TagFilter, open: bool, sho
     }
 }
 
+/// I brani scaricati, letti una volta per pagina (chiedere brano per brano rilegge la cartella).
+fn offline_set() -> std::collections::HashSet<String> {
+    crate::store::offline_ids().into_iter().collect()
+}
+
+/// Segno "scaricato" nella riga.
+fn mark_offline(b: &mut B, offline: &std::collections::HashSet<String>, id: &str) {
+    if offline.contains(id) {
+        b.icon = Ic::DownloadDone;
+    }
+}
+
+/// Riga di una puntata (EpisodeRow di Android): autore e data, dove eri arrivato, segnalibro.
+pub fn episode_block(t: &Track, current: bool, position_ms: u64, saved: bool) -> B {
+    let date = if t.plays.is_empty() { t.artists.clone() } else { format!("{} • {}", t.artists, t.plays) };
+    let duration = t.duration_sec() * 1000;
+    let mut b = track_block(t, current, saved, &BTreeSet::new());
+    b.mode = EPISODE;
+    b.subtitle = date;
+    if position_ms > 0 {
+        if duration > 0 {
+            b.value = (position_ms as f32 / duration as f32).clamp(0.01, 1.0);
+        }
+        b.extra = tf!("Riprende da {0}", crate::queue::format_duration(position_ms / 1000));
+    }
+    b
+}
+
+/// `mode` della riga di una puntata.
+pub const EPISODE: i32 = 4;
+
+/// Barra di selezione: le azioni nello stesso ordine di `selection_act` (BulkBar di Android).
+pub fn selection_bar(sel: &BTreeSet<String>, visible: &[Track], is_favorite: impl Fn(&str) -> bool) -> B {
+    let all = !visible.is_empty() && sel.len() == visible.len() && visible.iter().all(|t| sel.contains(&t.id));
+    let all_fav = !sel.is_empty() && sel.iter().all(|id| is_favorite(id));
+    let cards = [
+        (if all { tr("Nessuno") } else { tr("Seleziona tutti") }, Ic::None),
+        (tr("Riproduci"), Ic::Play),
+        (tr("Riproduci dopo"), Ic::PlayNext),
+        (tr("In coda"), Ic::Queue),
+        (tr("Aggiungi a playlist"), Ic::PlaylistAdd),
+        (tr("Sposta"), Ic::MoveTo),
+        (tr("Scarica"), Ic::Download),
+        (if all_fav { tr("Togli dai preferiti") } else { tr("Preferiti") }, if all_fav { Ic::HeartSolid } else { Ic::Heart }),
+        (tr("Tag"), Ic::Tag),
+        (tr("Rimuovi"), Ic::RemoveCircle),
+        (tr("Fine selezione"), Ic::Close),
+    ];
+    B {
+        kind: K::Bar,
+        title: tf!("{0} di {1}", sel.len(), count_label(visible.len())),
+        cards: cards
+            .iter()
+            .enumerate()
+            .map(|(i, (t, ic))| C { title: (*t).into(), icon: *ic, state: i32::from(!(i == 0 || i == 10 || !sel.is_empty())), ..Default::default() })
+            .collect(),
+        ..Default::default()
+    }
+}
+
 impl App {
     pub fn current_id(&self) -> &str {
         &self.now.current_id
@@ -581,27 +706,22 @@ impl App {
         let tagmap = self.lib.tag_map();
         let empty = BTreeSet::new();
         let src: Rc<str> = source.into();
+        let offline = offline_set();
         for (i, t) in list.iter().enumerate() {
             let mut b = track_block(t, t.id == self.current_id(), self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
             if numbered {
                 b.number = i as i32 + 1;
             }
+            mark_offline(&mut b, &offline, &t.id);
             out.push(b, Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: origin.clone(), filtered }));
         }
     }
 
     /// Puntate: una alla volta (niente coda di tutto il programma), con dove eri arrivato.
     fn episodes_into(&self, out: &mut Built, eps: &[Track], source: &str) {
-        let empty = BTreeSet::new();
         let src: Rc<str> = source.into();
         for t in eps {
-            let mut b = track_block(t, t.id == self.current_id(), false, &empty);
-            let pos = self.lib.podcast_position(&t.id);
-            let date = if t.plays.is_empty() { t.artists.clone() } else { format!("{} • {}", t.artists, t.plays) };
-            b.subtitle = if pos > 0 { tf!("{} • riprende da {}", date, crate::queue::format_duration(pos / 1000)) } else { date };
-            if self.lib.is_saved_episode(&t.id) {
-                b.subtitle = format!("{} • {}", tr("Salvata"), b.subtitle);
-            }
+            let b = episode_block(t, t.id == self.current_id(), self.lib.podcast_position(&t.id), self.lib.is_saved_episode(&t.id));
             out.push(b, Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: src.clone(), origin: Origin::Plain, filtered: false }));
         }
     }
@@ -609,6 +729,7 @@ impl App {
     fn build_podcast(&self, show: &crate::ytmusic::PodcastItem, load: &Load<crate::ytmusic::PlaylistPage>) -> Built {
         let mut out = Built::new();
         out.back_title = show.title.clone();
+        out.bar = BAR_DETAIL;
         let page = match load {
             Load::Loading => {
                 out.add(B::titled(K::Loading, ""));
@@ -620,22 +741,23 @@ impl App {
             }
             Load::Ready(p) => p,
         };
-        let name = if page.title.is_empty() { show.title.clone() } else { page.title.clone() };
+        // Letta come playlist, la pagina di un programma può non avere titolo ("Playlist" è il
+        // segnaposto): vale quello già noto, come su Android.
+        let known = !show.title.trim().is_empty() && show.title != tr("Playlist");
+        let name = if known || page.title.is_empty() { show.title.clone() } else { page.title.clone() };
         let followed = self.lib.is_followed_show(&show.id);
-        out.push(
-            B {
-                kind: K::Collection,
-                title: name.clone(),
-                subtitle: if show.author.is_empty() { page.subtitle.clone() } else { show.author.clone() },
-                meta: if followed { tr("Segui già questo programma: è in Libreria › Podcast").into() } else { tr("Il cuore lo segue: finisce in Libreria › Podcast").into() },
-                cover: if page.thumb.is_empty() { show.thumb.clone() } else { page.thumb.clone() },
-                value: 240.0,
-                flag: true,
-                favorite: followed,
-                ..Default::default()
-            },
-            Act::Key("collection"),
-        );
+        let cover = if page.thumb.is_empty() { show.thumb.clone() } else { page.thumb.clone() };
+        let mut lines = Vec::new();
+        header_line(&mut lines, Ic::Person, if show.author.is_empty() { page.subtitle.clone() } else { show.author.clone() }, false);
+        if !page.tracks.is_empty() {
+            let n = page.tracks.len();
+            header_line(&mut lines, Ic::ListLines, if n == 1 { tr("1 puntata").into() } else { tf!("{0} puntate", n) }, false);
+        }
+        out.backdrop = Some((cover.clone(), false));
+        out.add(B { kind: K::Collection, title: name.clone(), cover, cards: lines, ..Default::default() });
+        let mut follow = button(if followed { tr("Seguito") } else { tr("Segui") }, if followed { Ic::Done } else { Ic::Add }, 0);
+        follow.selected = followed;
+        out.strip(vec![follow], Act::Key("show-follow"));
         if page.tracks.is_empty() {
             out.add(B { kind: K::Empty, title: tr("Nessuna puntata").into(), subtitle: tr("Questo programma non ha puntate da ascoltare.").into(), ..Default::default() });
             return out;
@@ -648,9 +770,8 @@ impl App {
     fn play_buttons(&self, out: &mut Built, list: &Rc<Vec<Track>>, source: &str, filtered: bool, smart: bool, export: bool) {
         // La lista in ascolto: Riproduci diventa Pausa e Casuale si accende, come nel player.
         let mine = self.list_is_current(source);
-        let play = if mine && self.now.list_playing { button(tr("Pausa"), Ic::Pause, 0) } else { button(tr("Riproduci"), Ic::Play, 0) };
-        let mut shuffle = button(tr("Casuale"), Ic::Shuffle, 1);
-        shuffle.selected = mine && self.now.queue.shuffle == crate::audio::ShuffleMode::On;
+        let play = play_card(mine && self.now.list_playing);
+        let shuffle = shuffle_card(mine && self.now.queue.shuffle == crate::audio::ShuffleMode::On);
         let mut cards = vec![play, shuffle];
         if smart {
             let active = self.now.smart && self.now.source == source;
@@ -663,7 +784,22 @@ impl App {
             c.state = 2;
             cards.push(c);
         }
-        out.push(B { kind: K::Buttons, cards, ..Default::default() }, Act::Play(PlayAct { list: list.clone(), source: source.into(), filtered }));
+        out.strip(cards, Act::Play(PlayAct { list: list.clone(), source: source.into(), filtered }));
+    }
+
+    /// Riproduci e Casuale di artista, album e playlist YouTube (comandano la pagina, non una coda).
+    fn page_cards(&self, source: &str) -> Vec<C> {
+        let mine = self.list_is_current(source);
+        let shuffle = shuffle_card(mine && self.now.queue.shuffle == crate::audio::ShuffleMode::On);
+        vec![play_card(mine && self.now.list_playing), shuffle]
+    }
+
+    /// Salva nella libreria (già salvata: segno pieno, il tocco apre la playlist).
+    fn save_card(&self, url: &str) -> C {
+        let saved = self.saved_uid(url).is_some();
+        let mut c = button(if saved { tr("Salvata nella libreria") } else { tr("Salva nella libreria") }, if saved { Ic::CheckCircle } else { Ic::AddCircle }, 2);
+        c.selected = saved;
+        c
     }
 
     /// La pagina da mostrare adesso.
@@ -1110,6 +1246,7 @@ impl App {
     fn build_history(&self, filter: &TagFilter, tags_open: bool) -> Built {
         let mut out = Built::new();
         out.back_title = tr("Cronologia").into();
+        out.bar = BAR_PAGE;
         let tracks = self.lib.recent(200);
         if tracks.is_empty() {
             out.add(B { kind: K::Empty, title: tr("Cronologia vuota").into(), subtitle: tr("I brani che ascolti compariranno qui.").into(), ..Default::default() });
@@ -1218,6 +1355,7 @@ impl App {
     fn build_artist(&self, a: &ArtistView) -> Built {
         let mut out = Built::new();
         out.back_title = a.name.clone();
+        out.bar = BAR_DETAIL;
         let page = match &a.load {
             Load::Loading => {
                 out.add(B::titled(K::Loading, ""));
@@ -1229,11 +1367,18 @@ impl App {
             }
             Load::Ready(p) => p,
         };
-        out.flat_top = true;
+        // Con l'alone (Adattivo sfumato) dietro la foto resta il fondo sfumato della pagina.
+        out.flat_top = self.palette().halo.is_none();
+        out.backdrop = Some((page.image.clone(), true));
+        // La foto con il nome; sotto, ascoltatori e Segui, poi Riproduci e Casuale.
+        out.add(B { kind: K::Artist, title: page.name.clone(), ..Default::default() });
         out.push(
-            B { kind: K::Artist, title: page.name.clone(), subtitle: page.monthly_listeners.clone(), cover: page.image.clone(), flag: self.lib.is_following(&page.id), ..Default::default() },
+            B { kind: K::Artist, mode: 1, subtitle: page.monthly_listeners.clone(), flag: self.lib.is_following(&page.id), ..Default::default() },
             Act::Key("artist-head"),
         );
+        if !page.top_songs.is_empty() {
+            out.strip(self.page_cards(&page.name), Act::Key("artist-strip"));
+        }
         let popular: Vec<Track> = match &a.all {
             Some(Load::Ready(all)) if a.show_all => all.iter().take(50).cloned().collect(),
             _ if a.show_all => page.top_songs.clone(),
@@ -1262,7 +1407,7 @@ impl App {
                 } else {
                     tr("Mostra tutto")
                 };
-                out.push(B { kind: K::Bar, cards: vec![C { title: label.into(), ..Default::default() }], ..Default::default() }, Act::Key("artist-more"));
+                out.push(B { kind: K::Bar, mode: 3, cards: vec![C { title: label.into(), ..Default::default() }], ..Default::default() }, Act::Key("artist-more"));
             }
         }
         let today = timeutil::today();
@@ -1295,7 +1440,7 @@ impl App {
             if let Some(rf) = more {
                 let label = if singles { tr("Singoli ed EP") } else { tr("Album") };
                 out.push(
-                    B { kind: K::Bar, cards: vec![C { title: tr("Mostra tutta la discografia").into(), ..Default::default() }], ..Default::default() },
+                    B { kind: K::Bar, mode: 3, cards: vec![C { title: tr("Mostra tutta la discografia").into(), ..Default::default() }], ..Default::default() },
                     Act::Cards(Rc::new(vec![Act::Open(Target::Disco { title: format!("{} • {label}", page.name), rf: rf.clone() })])),
                 );
             }
@@ -1331,6 +1476,7 @@ impl App {
     fn build_album(&self, id: &str, title: &str, load: &Load<crate::ytmusic::AlbumPage>) -> Built {
         let mut out = Built::new();
         out.back_title = title.to_string();
+        out.bar = BAR_DETAIL;
         let page = match load {
             Load::Loading => {
                 out.add(B::titled(K::Loading, ""));
@@ -1342,34 +1488,33 @@ impl App {
             }
             Load::Ready(p) => p,
         };
-        let meta = [page.type_and_year.as_str(), page.info.as_str()].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" • ");
-        out.push(
-            B {
-                kind: K::Collection,
-                title: page.title.clone(),
-                subtitle: page.artist.clone(),
-                meta,
-                cover: page.thumb.clone(),
-                value: 240.0,
-                flag: true,
-                favorite: self.saved_uid(&album_url(id)).is_some(),
-                flag2: page.artist_id.is_some() || !page.artists.is_empty(),
-                ..Default::default()
-            },
-            Act::Key("collection"),
-        );
+        let mut lines = Vec::new();
+        header_line(&mut lines, Ic::Person, page.artist.clone(), page.artist_id.is_some() || !page.artists.is_empty());
+        header_line(&mut lines, Ic::Disc, page.type_and_year.clone(), false);
+        header_line(&mut lines, Ic::Note, page.info.clone(), false);
+        out.backdrop = Some((page.thumb.clone(), false));
+        out.push(B { kind: K::Collection, title: page.title.clone(), cover: page.thumb.clone(), cards: lines, ..Default::default() }, Act::Key("collection"));
         if page.tracks.is_empty() {
             out.add(B { kind: K::Empty, title: tr("Nessun brano").into(), subtitle: tr("Questa raccolta non contiene brani riproducibili.").into(), ..Default::default() });
             return out;
         }
+        let mut cards = self.page_cards(&page.title);
+        cards.push(self.save_card(&album_url(id)));
+        out.strip(cards, Act::Key("coll-strip"));
         let list = Rc::new(page.tracks.clone());
+        let first = out.blocks.len();
         self.tracks_into(&mut out, &list, &page.title, Origin::Plain, false, true);
+        // Le righe di un album non hanno copertina: è quella in cima.
+        for b in &mut out.blocks[first..] {
+            b.flag2 = true;
+        }
         out
     }
 
     fn build_ytlist(&self, id: &str, title: &str, load: &Load<crate::ytmusic::PlaylistPage>) -> Built {
         let mut out = Built::new();
         out.back_title = title.to_string();
+        out.bar = BAR_DETAIL;
         let page = match load {
             Load::Loading => {
                 out.add(B::titled(K::Loading, ""));
@@ -1382,24 +1527,18 @@ impl App {
             Load::Ready(p) => p,
         };
         let name = if page.title.is_empty() { title.to_string() } else { page.title.clone() };
-        out.push(
-            B {
-                kind: K::Collection,
-                title: name.clone(),
-                subtitle: page.subtitle.clone(),
-                meta: count_label(page.tracks.len()),
-                cover: page.thumb.clone(),
-                value: 240.0,
-                flag: true,
-                favorite: self.saved_uid(&playlist_url(id)).is_some(),
-                ..Default::default()
-            },
-            Act::Key("collection"),
-        );
+        let mut lines = Vec::new();
+        header_line(&mut lines, Ic::Person, page.subtitle.clone(), false);
+        header_line(&mut lines, Ic::Note, count_label(page.tracks.len()), false);
+        out.backdrop = Some((page.thumb.clone(), false));
+        out.push(B { kind: K::Collection, title: name.clone(), cover: page.thumb.clone(), cards: lines, ..Default::default() }, Act::Key("collection"));
         if page.tracks.is_empty() {
             out.add(B { kind: K::Empty, title: tr("Nessun brano").into(), subtitle: tr("Questa raccolta non contiene brani riproducibili.").into(), ..Default::default() });
             return out;
         }
+        let mut cards = self.page_cards(&name);
+        cards.push(self.save_card(&playlist_url(id)));
+        out.strip(cards, Act::Key("coll-strip"));
         let list = Rc::new(page.tracks.clone());
         self.tracks_into(&mut out, &list, &name, Origin::Plain, false, false);
         out
@@ -1430,59 +1569,27 @@ impl App {
             return out;
         };
         out.back_title = pl.name.clone();
-        out.back_actions = vec![
-            icon_card(tr("Cerca nella playlist"), Ic::Search, v.searching),
-            icon_card(tr("Seleziona brani"), Ic::Select, v.selection.is_some()),
-            icon_card(tr("Modifica ordine"), Ic::Drag, v.edit),
-            icon_card(tr("Rinomina"), Ic::Edit, false),
-        ];
-        // Copertina scelta a mano (Android: "Cambia copertina" sulla copertina grande).
-        out.back_actions.push(icon_card(tr("Cambia copertina"), Ic::Image, false));
-        if crate::playlistcover::get(&v.uid).is_some() {
-            out.back_actions.push(icon_card(tr("Usa la copertina del primo brano"), Ic::Restore, false));
+        out.bar = BAR_DETAIL;
+        let all = self.lib.playlist_tracks(&v.uid);
+        // In cima cerca e menu (le altre azioni sono nel menu: playlist_menu in actions.rs).
+        out.back_actions = Vec::new();
+        if !all.is_empty() {
+            out.back_actions.push(icon_card(tr("Cerca nella playlist"), Ic::Search, v.searching));
         }
-        out.back_actions.push(icon_card(tr("Elimina playlist"), Ic::Delete, false));
-        // Barre fisse: ricerca, selezione, modifica, annulla.
+        out.back_actions.push(icon_card(tr("Altre azioni"), Ic::More, false));
+        // Barre fisse: ricerca, modifica, annulla. La selezione sta in basso.
         if v.searching {
             out.fix(B::new(K::Space), Act::None);
             out.field_at = 0;
-            out.placeholder = tr("Cerca in questa playlist").into();
+            out.field_search = true;
+            out.placeholder = tr("Cerca titolo, artista o album").into();
         }
-        if let Some(sel) = &v.selection {
+        if v.edit && v.selection.is_none() {
             out.fix(
                 B {
                     kind: K::Bar,
-                    title: if sel.is_empty() { tr("Seleziona i brani").into() } else if sel.len() == 1 { tr("1 selezionato").into() } else { format!("{} selezionati", sel.len()) },
-                    // Azioni della BulkBar di Android 1.30+, nello stesso ordine (selection_act).
-                    cards: {
-                        let all_fav = !sel.is_empty() && sel.iter().all(|id| self.lib.is_favorite(id));
-                        [
-                            tr("Tutti"),
-                            tr("Riproduci"),
-                            tr("Riproduci dopo"),
-                            tr("In coda"),
-                            tr("Aggiungi a playlist"),
-                            tr("Sposta"),
-                            tr("Scarica"),
-                            if all_fav { tr("Togli dai preferiti") } else { tr("Preferiti") },
-                            tr("Tag…"),
-                            tr("Rimuovi"),
-                            tr("Fine"),
-                        ]
-                        .iter()
-                        .enumerate()
-                        .map(|(i, t)| C { title: (*t).into(), state: if i == 0 || i == 10 || !sel.is_empty() { 0 } else { 1 }, ..Default::default() })
-                        .collect()
-                    },
-                    ..Default::default()
-                },
-                Act::Key("selection-bar"),
-            );
-        } else if v.edit {
-            out.fix(
-                B {
-                    kind: K::Bar,
-                    title: tr("Trascina per riordinare, − per togliere").into(),
+                    mode: 1,
+                    title: tr("Tocca − per togliere, trascina per spostare").into(),
                     cards: vec![C { title: tr("Aggiungi brani").into(), ..Default::default() }, C { title: tr("Fine").into(), ..Default::default() }],
                     ..Default::default()
                 },
@@ -1492,25 +1599,30 @@ impl App {
         if let Some((_, removed)) = &v.undo {
             let n = removed.len();
             out.fix(
-                B { kind: K::Bar, title: if n == 1 { tr("1 brano rimosso").into() } else { tf!("{n} brani rimossi"; n = n) }, cards: vec![C { title: tr("Annulla").into(), ..Default::default() }, C { title: tr("Chiudi").into(), ..Default::default() }], ..Default::default() },
+                B { kind: K::Bar, mode: 2, title: if n == 1 { tr("1 brano rimosso").into() } else { tf!("{n} brani rimossi"; n = n) }, cards: vec![C { title: tr("Annulla").into(), ..Default::default() }, C { title: tr("Chiudi").into(), ..Default::default() }], ..Default::default() },
                 Act::Key("undo-bar"),
             );
         }
         let (visible, total) = self.local_visible(v);
         let skipped = self.lib.skipped(&v.uid);
         let cover = self.lib.playlists().into_iter().find(|p| p.uid == v.uid).map(|p| p.thumb).unwrap_or_default();
+        let offline = offline_set();
+        let downloaded = all.iter().filter(|t| offline.contains(&t.id)).count();
+        if let Some(sel) = &v.selection {
+            out.dock.push(selection_bar(sel, &visible, |id| self.lib.is_favorite(id)));
+            out.dock_acts.push(Act::Key("selection-bar"));
+        }
+        out.backdrop = Some((cover.clone(), false));
         out.push(
             B {
                 kind: K::Collection,
                 title: pl.name.clone(),
-                subtitle: source_name(&pl.source).into(),
-                meta: count_label(total),
                 extra: if skipped.is_empty() { String::new() } else { skipped_title(&skipped) },
                 cover,
-                value: 180.0,
                 mode: 1,
-                // "Aggiungi a questa playlist" sotto il titolo, tranne durante la selezione.
-                flag: v.selection.is_none(),
+                cards: playlist_lines(&all, downloaded, &pl.source),
+                // "Aggiungi a questa playlist" solo se è vuota (le altre volte è nel menu).
+                flag: total == 0,
                 ..Default::default()
             },
             Act::Key("collection"),
@@ -1521,27 +1633,43 @@ impl App {
         }
         let tagmap = self.lib.tag_map();
         let empty = BTreeSet::new();
-        let all = self.lib.playlist_tracks(&v.uid);
         let available = TagFilter::available(all.iter().map(|t| tagmap.get(&t.id).unwrap_or(&empty)), &v.filter);
-        let filtered = v.filter.is_active() || (v.searching && !v.query.trim().is_empty());
+        let searched = v.searching && !v.query.trim().is_empty();
+        let filtered = v.filter.is_active() || searched;
         let label = if v.filter.is_active() { format!("{} · {}", pl.name, v.filter.describe()) } else { pl.name.clone() };
         let list = Rc::new(visible);
-        if v.selection.is_none() && !v.edit {
-            self.play_buttons(&mut out, &list, &label, filtered, true, false);
+        if !v.edit {
+            // Ordinamento con il conteggio e il tasto dei tag (SortRow dentro TagFilterBar).
             let state = self.lib.sort_state(&v.uid);
-            out.add(B {
-                kind: K::Sort,
-                title: state.key.label().into(),
-                icon: if state.descending { Ic::ArrowDown } else { Ic::ArrowUp },
-                subtitle: v.meta.map(|(d, t)| tf!("Album e date {d}/{t}"; d = d, t = t)).unwrap_or_default(),
-                meta: if filtered { tf!("{} di {}", list.len(), count_label(total)) } else { String::new() },
-                ..Default::default()
-            });
-            *out.acts.last_mut().unwrap() = Act::Key("sort");
-            out.push(tagfilter_block(&available, &v.filter, v.tags_open, list.len(), total, false), Act::Key("tags"));
+            let count = match v.meta {
+                Some((d, t)) => tf!("Album e date {d}/{t}"; d = d, t = t),
+                None if filtered => tf!("{0} di {1}", list.len(), count_label(total)),
+                None => count_label(total),
+            };
+            out.push(
+                B {
+                    kind: K::Sort,
+                    title: state.key.label().into(),
+                    icon: if state.descending { Ic::ArrowDown } else { Ic::ArrowUp },
+                    meta: count,
+                    flag: v.tags_open,
+                    flag2: v.filter.is_active(),
+                    ..Default::default()
+                },
+                Act::Key("sort"),
+            );
+            if v.tags_open || v.filter.is_active() {
+                let mut tags = tagfilter_block(&available, &v.filter, v.tags_open, list.len(), total, false);
+                tags.mode = 1;
+                out.push(tags, Act::Key("tags"));
+            }
+            if v.selection.is_none() && !list.is_empty() {
+                self.play_buttons(&mut out, &list, &label, filtered, true, false);
+            }
         }
         if list.is_empty() {
-            out.add(B { kind: K::Empty, title: tr("Nessun brano trovato").into(), subtitle: tr("Cambia la ricerca o i filtri.").into(), ..Default::default() });
+            let body = if searched { tf!("Nessun titolo, artista o album contiene \"{0}\".", v.query.trim()) } else { tr("Cambia i filtri o tocca Azzera.").into() };
+            out.add(B { kind: K::Empty, title: tr("Nessun brano trovato").into(), subtitle: body, ..Default::default() });
             return out;
         }
         let state = self.lib.sort_state(&v.uid);
@@ -1558,6 +1686,7 @@ impl App {
                 last_group = g;
             }
             let mut b = track_block(t, t.id == self.current_id(), self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
+            mark_offline(&mut b, &offline, &t.id);
             if let Some(sel) = &v.selection {
                 b.mode = 1;
                 b.flag = sel.contains(&t.id);
@@ -1596,7 +1725,8 @@ impl App {
     fn build_stats(&self, period: Period, offset: i32) -> Built {
         let mut out = Built::new();
         out.back_title = tr("Le tue statistiche").into();
-        out.fix(B { kind: K::Chips, cards: Period::ALL.iter().map(|p| chip(p.label(), *p == period)).collect(), ..Default::default() }, Act::Key("stats-period"));
+        out.bar = BAR_PAGE;
+        out.fix(B { kind: K::Segmented, mode: 1, cards: Period::ALL.iter().map(|p| chip(p.label(), *p == period)).collect(), ..Default::default() }, Act::Key("stats-period"));
         let today = timeutil::today();
         let range = stats::range(period, offset, today);
         out.fix(B { kind: K::Pager, title: range.label.clone(), flag: period != Period::All, flag2: offset < 0, ..Default::default() }, Act::Key("stats-pager"));
@@ -1638,19 +1768,16 @@ impl App {
         );
         let bars = minute_bars(&s);
         if !bars.is_empty() {
-            out.section(tr("Minuti di ascolto"));
             let hi = bars.iter().enumerate().max_by_key(|(_, b)| b.1).map(|(i, _)| i);
-            out.add(bars_block(&bars, hi));
+            out.add(B { title: tr("Minuti di ascolto").into(), ..bars_block(&bars, hi) });
         }
         let (kind, line) = stats::listener_type(s.peak_hour());
-        out.section(tr("Quando ascolti"));
         let head = match s.peak_hour() {
             Some(h) => tf!("{kind} · picco alle {h}:00"; kind = kind, h = h),
             None => kind.to_string(),
         };
-        out.add(B { kind: K::Text, title: head, subtitle: line.into(), flag: true, value: 14.0, ..Default::default() });
         let hours: Vec<(String, i64)> = s.by_hour.iter().enumerate().map(|(h, m)| (if h % 6 == 0 { h.to_string() } else { String::new() }, *m)).collect();
-        out.add(bars_block(&hours, s.peak_hour().map(|h| h as usize)));
+        out.add(B { title: tr("Quando ascolti").into(), meta: head, subtitle: line.into(), ..bars_block(&hours, s.peak_hour().map(|h| h as usize)) });
         if !s.top_tracks.is_empty() {
             out.section(tr("Brani più ascoltati"));
             let tracks: Vec<Track> = s.top_tracks.iter().map(|t| Track { id: t.track_id.clone(), title: t.title.clone(), artists: t.artist.clone(), thumbnail: t.thumb_url.clone(), ..Default::default() }).collect();
@@ -1669,7 +1796,7 @@ impl App {
                 };
                 out.push(b, Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false }));
             }
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Riproduci"), Ic::Play, 0), button(tr("Salva playlist"), Ic::PlaylistAdd, 1)], ..Default::default() }, Act::Key("stats-top"));
+            out.strip(vec![button(tr("Riproduci"), Ic::Play, 0), button(tr("Salva playlist"), Ic::PlaylistAdd, 2)], Act::Key("stats-top"));
         }
         if !s.top_artists.is_empty() {
             out.section(tr("Artisti più ascoltati"));
@@ -2171,5 +2298,86 @@ mod tests {
         let bars = minute_bars(&s);
         assert_eq!(bars.len(), 12);
         assert_eq!(bars[0].0, "G");
+    }
+
+    fn song(id: &str, duration: &str) -> Track {
+        Track { id: id.into(), title: id.into(), duration: duration.into(), ..Default::default() }
+    }
+
+    fn titles(cards: &[C]) -> Vec<(Ic, String)> {
+        cards.iter().map(|c| (c.icon, c.title.clone())).collect()
+    }
+
+    #[test]
+    fn header_lines_of_a_playlist_with_no_one_and_many_tracks() {
+        // Vuota: solo il conteggio (niente durata, scaricati o provenienza locale).
+        let empty = playlist_lines(&[], 0, "local");
+        assert_eq!(titles(&empty), vec![(Ic::Note, count_label(0))]);
+        // Un brano di 45 secondi scaricato, da YouTube.
+        let one = playlist_lines(&[song("a", "0:45")], 1, "youtube");
+        assert_eq!(
+            titles(&one),
+            vec![(Ic::Note, count_label(1)), (Ic::Clock, tf!("{0} s", 45)), (Ic::DownloadDone, tr("1 scaricato").to_string()), (Ic::Link, source_name("youtube").to_string())]
+        );
+        // Mille brani da 3:32, uno senza durata: la somma è "circa".
+        let mut many: Vec<Track> = (0..999).map(|i| song(&i.to_string(), "3:32")).collect();
+        many.push(song("x", ""));
+        let lines = playlist_lines(&many, 1000, "spotify");
+        let secs = 999u64 * 212;
+        assert_eq!(lines[1].title, tf!("circa {0}", tf!("{0} h {1} min", secs / 3600, secs / 60 % 60)));
+        assert_eq!(lines[2].title, tf!("{0} scaricati", 1000));
+        assert_eq!(lines[3].icon, Ic::Link);
+        // Nessuna durata nota: la riga non c'è.
+        assert_eq!(duration_line(&[song("a", "")]), "");
+    }
+
+    #[test]
+    fn header_line_without_text_is_left_out() {
+        let mut lines = Vec::new();
+        header_line(&mut lines, Ic::Person, "  ", true);
+        header_line(&mut lines, Ic::Disc, "", false);
+        header_line(&mut lines, Ic::Person, "Coldplay", true);
+        assert_eq!(lines.len(), 1);
+        assert_eq!((lines[0].title.as_str(), lines[0].state), ("Coldplay", 1));
+    }
+
+    #[test]
+    fn selection_bar_keeps_every_bulk_action_in_order() {
+        let list: Vec<Track> = vec![song("a", "1:00"), song("b", "1:00")];
+        let none = selection_bar(&BTreeSet::new(), &list, |_| false);
+        // Gli stessi indici di `selection_act`: tutti/nessuno, 9 azioni, fine.
+        assert_eq!(none.cards.len(), 11);
+        assert_eq!(none.title, tf!("{0} di {1}", 0, count_label(2)));
+        assert_eq!(none.cards[0].title, tr("Seleziona tutti"));
+        assert_eq!(none.cards[10].title, tr("Fine selezione"));
+        // Senza scelta le nove azioni sono spente, ma "tutti" e "fine" no.
+        assert!(none.cards[1..10].iter().all(|c| c.state == 1));
+        assert_eq!((none.cards[0].state, none.cards[10].state), (0, 0));
+        let icons: Vec<Ic> = none.cards[1..10].iter().map(|c| c.icon).collect();
+        assert_eq!(icons, vec![Ic::Play, Ic::PlayNext, Ic::Queue, Ic::PlaylistAdd, Ic::MoveTo, Ic::Download, Ic::Heart, Ic::Tag, Ic::RemoveCircle]);
+        let all: BTreeSet<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+        let full = selection_bar(&all, &list, |_| true);
+        assert_eq!(full.cards[0].title, tr("Nessuno"));
+        assert_eq!(full.cards[7].title, tr("Togli dai preferiti"));
+        assert!(full.cards.iter().all(|c| c.state == 0));
+        // Lista vuota (filtro senza risultati): niente "Nessuno".
+        assert_eq!(selection_bar(&BTreeSet::new(), &[], |_| false).cards[0].title, tr("Seleziona tutti"));
+    }
+
+    #[test]
+    fn episode_rows_show_where_you_were() {
+        let mut t = song("e", "10:00");
+        t.artists = "Programma".into();
+        t.plays = "3 mag".into();
+        let fresh = episode_block(&t, false, 0, false);
+        assert_eq!((fresh.mode, fresh.value, fresh.extra.as_str()), (EPISODE, 0.0, ""));
+        assert_eq!(fresh.subtitle, "Programma • 3 mag");
+        let half = episode_block(&t, false, 300_000, true);
+        assert!((half.value - 0.5).abs() < 0.001 && half.favorite);
+        assert_eq!(half.extra, tf!("Riprende da {0}", "5:00"));
+        // Posizione oltre la fine: la barra non esce; durata ignota: niente barra, resta il testo.
+        assert_eq!(episode_block(&t, false, 9_000_000, false).value, 1.0);
+        let unknown = episode_block(&song("u", ""), false, 61_000, false);
+        assert_eq!((unknown.value, unknown.extra.is_empty()), (0.0, false));
     }
 }

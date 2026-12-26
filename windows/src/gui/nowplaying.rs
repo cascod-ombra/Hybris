@@ -348,8 +348,10 @@ impl App {
             Repeat::One => 2,
         });
         self.now.smart = qv.shuffle == ShuffleMode::Smart;
+        // Anche una coda nuova ridisegna: Pausa e Casuale della pagina seguono la lista in ascolto.
+        let other_list = self.now.source != qv.source;
         self.now.source = qv.source.clone();
-        if qv.shuffle != self.now.list_shuffle {
+        if qv.shuffle != self.now.list_shuffle || other_list {
             self.now.list_shuffle = qv.shuffle;
             if !self.stack.is_empty() {
                 self.render();

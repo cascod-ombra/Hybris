@@ -3,6 +3,7 @@
 //! dell'interfaccia (`APP`); la rete gira su thread separati e torna qui con `spawn`.
 
 mod accent;
+mod backdrop;
 pub(crate) mod sleep;
 mod actions;
 mod cloud;
@@ -226,6 +227,9 @@ pub(crate) struct App {
     pub libv: LibraryView,
     pub page: List,
     pub fixed: List,
+    /// Barra in basso della pagina (selezione multipla).
+    pub dock: List,
+    pub backdrop: backdrop::Backdrops,
     pub dialog_list: List,
     pub queue_list: List,
     /// Schede del player: "In coda" e "Artisti e album" (playercards.rs).
@@ -542,6 +546,7 @@ impl App {
     fn render_scrolled(&mut self, y: f32) {
         self.page.clear();
         self.fixed.clear();
+        self.dock.clear();
         self.render();
         self.ui.set_page_y(-y);
     }
@@ -550,6 +555,11 @@ impl App {
     pub fn render(&mut self) {
         let mut built = self.build();
         built.bottom_inset(self.now.queue.current.is_some());
+        // Spazio anche per la barra di selezione in basso (due righe di azioni se è stretta).
+        if !built.dock.is_empty() {
+            let value = if self.ui.get_page_width() >= 640.0 { 132.0 } else { 198.0 };
+            built.push(model::B { kind: BlockKind::Space, value, ..Default::default() }, pages::Act::None);
+        }
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
         self.ui.set_back_title(built.back_title.as_str().into());
@@ -562,11 +572,15 @@ impl App {
         self.ui.set_has_halo(built.halo.is_some());
         self.ui.set_page_halo(model::rgb(built.halo));
         self.ui.set_flat_top(built.flat_top);
+        self.ui.set_bar_style(built.bar);
         if self.stack.is_empty() && self.tab == 1 && self.search.query.trim().is_empty() {
             self.refresh_browse_covers();
         }
         self.fixed.sync(built.fixed, built.fixed_acts, &ui);
         self.page.sync(built.blocks, built.acts, &ui);
+        self.dock.sync(built.dock, built.dock_acts, &ui);
+        self.backdrop.set_want(built.backdrop);
+        self.apply_backdrop();
     }
 
     /// Carica quello che serve alla pagina in cima appena aperta.
@@ -723,6 +737,9 @@ impl App {
         }
         self.page.cover_arrived(&url, &ui);
         self.fixed.cover_arrived(&url, &ui);
+        if self.backdrop.wants(&url) {
+            self.apply_backdrop();
+        }
         self.dialog_list.cover_arrived(&url, &ui);
         self.queue_list.cover_arrived(&url, &ui);
         self.upnext_list.cover_arrived(&url, &ui);
@@ -814,6 +831,8 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         libv: LibraryView { section: 0, filter: TagFilter::default(), tags_open: false, personal_gen: 0 },
         page: List::new(),
         fixed: List::new(),
+        dock: List::new(),
+        backdrop: Default::default(),
         dialog_list: List::new(),
         queue_list: List::new(),
         upnext_list: List::new(),
@@ -839,6 +858,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     };
     ui.set_page_blocks(app.page.rc());
     ui.set_fixed_blocks(app.fixed.rc());
+    ui.set_dock_blocks(app.dock.rc());
     ui.set_queue_blocks(app.queue_list.rc());
     ui.global::<NowPlaying>().set_up_next(app.upnext_list.rc());
     ui.global::<NowPlaying>().set_links(app.links_list.rc());
@@ -936,12 +956,12 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("statistiche", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("album", 8), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
         Ok(only) => steps.into_iter().filter(|s| s.0 == "home" || s.0 == "fine" || only.split(',').any(|o| o.trim() == s.0)).collect(),
-        Err(_) => steps.into_iter().filter(|s| !matches!(s.0, "ordina" | "ordina-inverso" | "casuale-spento" | "casuale-attivo" | "statistiche")).collect(),
+        Err(_) => steps.into_iter().filter(|s| !matches!(s.0, "ordina" | "ordina-inverso" | "casuale-spento" | "casuale-attivo") && !["lista-", "statistiche", "cerca-artista", "artista", "album", "cerca-podcast", "podcast"].iter().any(|p| s.0.starts_with(p) && !matches!(s.0, "lista-sel" | "lista-attiva" | "lista-pausa"))).collect(),
     };
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
@@ -1000,17 +1020,6 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 let _ = slint::quit_event_loop();
                 return;
             }
-            // Stati simulati subito prima dello snapshot: nessun comando al player.
-            let list_state = if matches!(name, "casuale-spento" | "casuale-attivo") {
-                let ln = ui.global::<ListNow>();
-                let state = (ln.get_has_current(), ln.get_source(), ln.get_shuffle());
-                ln.set_has_current(true);
-                ln.set_source("Demo".into());
-                ln.set_shuffle(if name == "casuale-attivo" { 1 } else { 0 });
-                Some(state)
-            } else {
-                None
-            };
             if name == "finto" {
                 ui.global::<NowPlaying>().set_connected(true);
                 ui.global::<NowPlaying>().set_progress(0.295);
@@ -1023,13 +1032,6 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     }
                 }
                 Err(e) => diag::log(format!("shots: {e}")),
-            }
-            if let Some((has_current, source, shuffle)) = list_state {
-                let ln = ui.global::<ListNow>();
-                ln.set_has_current(has_current);
-                ln.set_source(source);
-                ln.set_shuffle(shuffle);
-                with_app(|app| app.ui.set_page_blocks(app.page.rc()));
             }
             // HYBRIS_SHOTS_BURST=<schermata>: altri 4 fotogrammi di quella schermata a 0,9 s l'uno
             // dall'altro, per vedere le animazioni (es. i titoli lunghi che scorrono).
@@ -1118,20 +1120,84 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 }),
                 Some("ordina") => with_app(|app| app.on_menu("page", "sort", 0, 0, 300.0, 250.0)),
                 Some("ordina-inverso") => with_app(|app| app.menu_picked(0)),
-                Some("casuale-spento" | "casuale-attivo") => {
+                // La striscia dei pulsanti con il casuale spento e acceso (dati finti, nessun comando).
+                Some(step @ ("casuale-spento" | "casuale-attivo")) => {
                     with_app(|app| app.close_menu());
                     ui.set_page_y(0.0);
-                    ui.set_page_blocks(ModelRc::new(VecModel::from(vec![
-                        Block { kind: BlockKind::Artist, title: "Demo".into(), ..Default::default() },
-                        Block { kind: BlockKind::Collection, title: "Demo".into(), value: 120.0, ..Default::default() },
-                    ])));
+                    let icons = ui.global::<Icons>();
+                    let on = step == "casuale-attivo";
+                    let cards = vec![
+                        Card { title: tr("Riproduci").into(), icon: icons.get_play(), ..Default::default() },
+                        Card { title: tr("Casuale").into(), icon: icons.get_shuffle(), selected: on, ..Default::default() },
+                    ];
+                    ui.set_page_blocks(ModelRc::new(VecModel::from(vec![Block {
+                        kind: BlockKind::Buttons,
+                        mode: pages::STRIP,
+                        cards: ModelRc::new(VecModel::from(cards)),
+                        ..Default::default()
+                    }])));
                 }
+                Some("lista-menu") => with_app(|app| {
+                    let w = app.ui.get_page_width();
+                    app.bar_action(1, w - 24.0, 60.0);
+                }),
+                Some("lista-cerca") => with_app(|app| {
+                    app.close_menu();
+                    app.back_action(0);
+                }),
+                Some("lista-modifica") => with_app(|app| {
+                    app.back_action(0);
+                    app.back_action(2);
+                }),
+                // Playlist di prova con questi nomi (se nei dati ci sono): vuota, un brano, titolo
+                // lunghissimo, mille brani.
+                Some(step @ ("lista-vuota" | "lista-uno" | "lista-titolo" | "lista-mille")) => {
+                    let uid = step.trim_start_matches("lista-").to_string();
+                    with_app(|app| {
+                        app.close_menu();
+                        if app.lib.playlists().iter().any(|p| p.uid == uid) {
+                            app.open_target(pages::Target::Local(uid));
+                        }
+                    });
+                }
+                Some("lista-mille-giu") => ui.set_page_y(-20000.0),
+                Some("statistiche-giu") => ui.set_page_y(-520.0),
+                Some("statistiche-sempre") => with_app(|app| {
+                    if let Some((Page::Stats { period, .. }, _)) = app.stack.last_mut() {
+                        *period = Period::All;
+                    }
+                    app.page.clear();
+                    app.render_scrolled_top();
+                }),
+                Some("cerca-artista" | "cerca-podcast") => {
+                    let podcast = steps.get(i + 1).is_some_and(|s| s.0 == "cerca-podcast");
+                    with_app(move |app| {
+                        app.close_menu();
+                        app.set_tab(1);
+                        app.search.podcast = podcast;
+                        app.search_for("coldplay");
+                    });
+                }
+                // Il primo risultato dell'artista, poi il primo album della sua pagina, poi il primo programma.
+                Some("artista") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Artist { .. }))),
+                Some("artista-giu") => ui.set_page_y(-520.0),
+                Some("album") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Album { .. }))),
+                Some("podcast") => with_app(|app| app.shot_open(|t| matches!(t, pages::Target::Podcast(_)))),
                 Some("statistiche") => with_app(|app| {
                     app.close_menu();
                     app.open_target(pages::Target::Stats);
                 }),
                 // Barra di selezione (tasto "Seleziona brani" della playlist aperta).
-                Some("lista-sel") => with_app(|app| app.back_action(1)),
+                Some("lista-sel") => with_app(|app| {
+                    app.close_menu();
+                    if app.top_local().is_none() {
+                        app.set_tab(2);
+                        if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
+                            app.open_target(pages::Target::Local(p.uid));
+                        }
+                    }
+                    app.back_action(1);
+                }),
                 Some("lista-attiva") => with_app(|app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
                         let list = app.lib.playlist_tracks(&p.uid);
@@ -1274,7 +1340,7 @@ fn wire(ui: &AppWindow) {
     // Connect dal mini player: dove suona la musica (questo PC o un telefono).
     ui.on_connect_clicked(|| with_app(|app| app.open_devices()));
     ui.on_back(|| with_app(|app| app.back()));
-    ui.on_back_action(|i| with_app(move |app| app.back_action(i as usize)));
+    ui.on_back_action(|i, x, y| with_app(move |app| app.bar_action(i.max(0) as usize, x, y)));
     ui.on_field_edited(|t| with_app(move |app| app.field_edited(t.to_string())));
     ui.on_field_focus_changed(|f| with_app(move |app| app.field_focus_changed(f)));
     ui.on_field_accepted(|t| with_app(move |app| app.field_accepted(t.to_string())));
@@ -1358,7 +1424,7 @@ mod tests {
             assert_eq!(actual, expected, "{android}");
             checked += 1;
         }
-        assert_eq!(checked, 79);
+        assert_eq!(checked, 80);
         assert!(kotlin.contains("const val DOT = 2.7f"));
         assert!(kotlin.contains("const val STROKE = 1.8f"));
         assert!(Glyph::default().outlined);

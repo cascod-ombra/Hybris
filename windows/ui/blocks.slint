@@ -2,7 +2,7 @@
 // item di una LazyColumn su Android). `BlockView` disegna un blocco secondo il suo tipo; le azioni
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
-import { Theme, Glyph, Icons, Bridge, Logo, ListNow } from "theme.slint";
+import { Theme, Glyph, Icons, Bridge, Logo } from "theme.slint";
 import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
@@ -101,7 +101,7 @@ component TrackRowView inherits Rectangle {
     property <length> handle-dy: 0px;
     accessible-role: button;
     accessible-label: root.b.title;
-    accessible-description: root.b.subtitle;
+    accessible-description: root.b.current ? @tr("ui" => "In riproduzione") + ", " + root.b.subtitle : root.b.subtitle;
     accessible-action-default => { root.act(root.b.mode == 1 ? "select" : "play", 0); }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -120,18 +120,38 @@ component TrackRowView inherits Rectangle {
     }
     HorizontalLayout {
         y: root.handle-dy;
-        padding-left: root.b.mode == 1 || root.b.mode == 2 ? 4px : 16px;
-        padding-right: 4px;
+        padding-left: root.b.mode == 2 ? 4px : 16px;
+        // Senza i pulsanti in coda (es. "10×" delle statistiche) serve il margine intero.
+        padding-right: root.b.meta != "" ? 16px : 4px;
         padding-top: 6px;
         padding-bottom: 6px;
         spacing: 12px;
+        // SelectTick di Android: tondo pieno col segno quando il brano è scelto.
         if root.b.mode == 1: VerticalLayout {
             alignment: center;
-            IconBtn {
-                icon: root.b.flag ? Icons.checkbox-on : Icons.checkbox-off;
-                tint: root.b.flag ? Theme.accent : Theme.text-secondary;
-                label: @tr("ui" => "Seleziona");
-                clicked => { root.act("select", 0); }
+            padding-right: 2px;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: root.b.flag ? Theme.accent : transparent;
+                border-width: root.b.flag ? 0px : 2px;
+                border-color: Theme.text-secondary;
+                accessible-role: checkbox;
+                accessible-label: @tr("ui" => "Seleziona");
+                accessible-checkable: true;
+                accessible-checked: root.b.flag;
+                accessible-action-default => { root.act("select", 0); }
+                if root.b.flag: Icon {
+                    width: 16px;
+                    height: 16px;
+                    glyph: Icons.done;
+                    tint: Theme.on-accent;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.act("select", 0); }
+                }
             }
         }
         if root.b.mode == 2: VerticalLayout {
@@ -147,7 +167,7 @@ component TrackRowView inherits Rectangle {
             width: 28px;
             text: root.b.number;
             color: root.b.current ? Theme.accent : Theme.text-secondary;
-            font-size: 16px;
+            font-size: 15px;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
@@ -157,7 +177,7 @@ component TrackRowView inherits Rectangle {
                 opacity: root.b.dim ? 0.4 : 1;
                 width: root.b.number > 0 ? 44px : 52px;
                 height: self.width;
-                border-radius: 6px;
+                border-radius: 10px;
                 source: root.b.cover;
                 url: root.b.cover-url;
             }
@@ -166,18 +186,45 @@ component TrackRowView inherits Rectangle {
             alignment: center;
             horizontal-stretch: 1;
             spacing: 2px;
-            ScrollText {
-                text: root.b.title;
-                active: ta.has-hover;
-                color: root.b.current ? Theme.accent : Theme.text;
-                font-size: 16px;
-                font-weight: 500;
+            HorizontalLayout {
+                spacing: 5px;
+                // Brano in ascolto: l'equalizzatore davanti al titolo (NowPlayingRow).
+                if root.b.current: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        width: 16px;
+                        height: 16px;
+                        glyph: Icons.equalizer;
+                        tint: Theme.accent;
+                    }
+                }
+                ScrollText {
+                    horizontal-stretch: 1;
+                    text: root.b.title;
+                    active: ta.has-hover;
+                    color: root.b.current ? Theme.accent : Theme.text;
+                    font-size: 16px;
+                    font-weight: 500;
+                }
             }
-            ScrollText {
-                text: root.b.extra != "" ? root.b.subtitle + root.b.extra : root.b.subtitle;
-                active: ta.has-hover;
-                color: Theme.text-secondary;
-                font-size: 13px;
+            HorizontalLayout {
+                spacing: 4px;
+                if root.b.icon != Icons.none: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        width: 14px;
+                        height: 14px;
+                        glyph: root.b.icon;
+                        tint: Theme.accent;
+                    }
+                }
+                ScrollText {
+                    horizontal-stretch: 1;
+                    text: root.b.extra != "" ? root.b.subtitle + root.b.extra : root.b.subtitle;
+                    active: ta.has-hover;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                }
             }
             if root.b.tags != "": Text {
                 text: root.b.tags;
@@ -227,6 +274,122 @@ component TrackRowView inherits Rectangle {
                 if (n != 0) {
                     root.act("move", n);
                 }
+            }
+        }
+    }
+}
+
+// Riga di una puntata (EpisodeRow di Android): titolo su due righe, autore e data, dove eri
+// arrivato, segnalibro.
+component EpisodeRow inherits Rectangle {
+    in property <Block> b;
+    callback act(string, int);
+    callback menu(string, int, length, length);
+    height: max(72px, col.preferred-height + 14px);
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.b.title;
+    accessible-description: (root.b.current ? @tr("ui" => "In riproduzione") + ", " : "") + root.b.subtitle + (root.b.extra != "" ? ", " + root.b.extra : "");
+    accessible-action-default => { root.act("play", 0); }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.act("play", 0); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
+                root.menu("track", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Cover {
+                width: 52px;
+                height: 52px;
+                border-radius: 10px;
+                opacity: root.b.dim ? 0.4 : 1;
+                source: root.b.cover;
+                url: root.b.cover-url;
+            }
+        }
+        col := VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            HorizontalLayout {
+                spacing: 5px;
+                if root.b.current: VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Icon {
+                        width: 16px;
+                        height: 16px;
+                        glyph: Icons.equalizer;
+                        tint: Theme.accent;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.b.title;
+                    color: root.b.current ? Theme.accent : Theme.text;
+                    font-size: 15px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    height: min(self.preferred-height, 38px);
+                }
+            }
+            Text {
+                min-width: 0px;
+                text: root.b.subtitle;
+                color: Theme.text-secondary;
+                font-size: 12px;
+                overflow: elide;
+            }
+            if root.b.value > 0: Rectangle {
+                height: 7px;
+                Rectangle {
+                    x: 0px;
+                    y: 3px;
+                    width: 120px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.text.with-alpha(0.15);
+                    Rectangle {
+                        x: 0px;
+                        width: parent.width * root.b.value;
+                        border-radius: 1.5px;
+                        background: Theme.accent;
+                    }
+                }
+            }
+            if root.b.value <= 0 && root.b.extra != "": Text {
+                text: root.b.extra;
+                color: Theme.accent;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: root.b.favorite ? Icons.bookmark-solid : Icons.bookmark;
+                tint: root.b.favorite ? Theme.accent : Theme.text-secondary;
+                label: root.b.favorite ? @tr("ui" => "Togli dalle puntate salvate") : @tr("ui" => "Salva la puntata");
+                clicked => { root.act("bookmark", 0); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: Icons.more;
+                label: @tr("ui" => "Altre azioni");
+                tint: Theme.text-secondary;
+                clicked => { root.menu("track", 0, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
             }
         }
     }
@@ -465,7 +628,7 @@ component TileRow inherits Rectangle {
 component SegmentedSwitch inherits Rectangle {
     in property <[Card]> cards;
     callback picked(int);
-    property <int> sel: root.cards.length > 2 && root.cards[2].selected ? 2 : root.cards.length > 1 && root.cards[1].selected ? 1 : 0;
+    property <int> sel: root.cards.length > 3 && root.cards[3].selected ? 3 : root.cards.length > 2 && root.cards[2].selected ? 2 : root.cards.length > 1 && root.cards[1].selected ? 1 : 0;
     property <length> seg: (root.width - 6px) / max(1, root.cards.length);
     property <float> pos: root.sel;
     animate pos { duration: 180ms; easing: ease-out; }
@@ -968,200 +1131,259 @@ component BrowseRow inherits Rectangle {
     }
 }
 
-// Intestazione della pagina artista: foto grande con sfumatura, nome, ascoltatori, Segui, play.
+// Intestazione della pagina artista: in alto il nome in fondo alla foto (che è il fondo della
+// pagina, app.slint), sotto (mode 1) gli ascoltatori e Segui.
 component ArtistHeader inherits VerticalLayout {
-    // Questa pagina è la lista in ascolto: Pausa e Casuale acceso come nel player.
-    property <bool> mine: ListNow.has-current && ListNow.source != "" && ListNow.source == root.b.title;
     in property <Block> b;
     callback act(string, int);
-    Rectangle {
-        height: 300px;
-        clip: true;
-        Cover {
-            width: parent.width;
-            height: parent.height;
-            border-radius: 0px;
-            source: root.b.cover;
-            url: root.b.cover-url;
-            size-hint: 1280;
-            person: true;
-        }
-        Rectangle {
-            background: @linear-gradient(180deg, transparent 35%, Theme.background 100%);
-        }
+    if root.b.mode == 0: Rectangle {
+        // 340 di Android meno la barra in cima; sulle finestre larghe un po' di più, sennò della foto
+        // resta una fetta.
+        height: clamp(root.width * 0.34, 284px, 440px);
         Text {
             x: 16px;
-            y: parent.height - self.height - 12px;
+            y: parent.height - self.height - 8px;
             width: parent.width - 32px;
+            height: min(self.preferred-height, 84px);
             text: root.b.title;
             color: Theme.text;
-            font-size: 40px;
-            font-weight: 900;
+            font-size: 34px;
+            font-weight: 700;
             wrap: word-wrap;
+            overflow: elide;
         }
     }
-    if root.b.subtitle != "": HorizontalLayout {
-        padding-left: 16px;
-        Text {
-        text: root.b.subtitle;
-        color: Theme.text-secondary;
-        font-size: 14px;
-        }
-    }
-    HorizontalLayout {
+    if root.b.mode == 1: HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        padding-top: 8px;
-        padding-bottom: 8px;
+        padding-top: 4px;
+        padding-bottom: 4px;
         spacing: 12px;
         VerticalLayout {
+            horizontal-stretch: 1;
             alignment: center;
-            Pill {
-                text: root.b.flag ? @tr("ui" => "Segui già") : @tr("ui" => "Segui");
-                style: 1;
-                pill-height: 34px;
-                clicked => { root.act("follow", 0); }
+            Text {
+                min-width: 0px;
+                text: root.b.subtitle;
+                color: Theme.text-secondary;
+                font-size: 13px;
+                overflow: elide;
             }
         }
         VerticalLayout {
             alignment: center;
-            // ListShuffleButton di Android: lo shuffle di Apple Music a tratto, 28 dp, bianco e
-            // col colore del tema quando la lista suona in casuale.
-            IconBtn {
-                icon: Icons.shuffle;
-                size: 54px;
-                border-radius: 18px;
-                icon-size: 24px;
-                label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
-                background: root.mine && ListNow.shuffle == 1 ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(0.09);
-                border-width: root.mine && ListNow.shuffle == 1 ? 1.5px : 0px;
-                border-color: Theme.accent;
-                clicked => { root.act("shuffle", 0); }
+            Chip {
+                chip-height: 36px;
+                text: root.b.flag ? @tr("ui" => "Segui già") : @tr("ui" => "Segui");
+                selected: root.b.flag;
+                clicked => { root.act("follow", 0); }
             }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-        }
-        PlayPause {
-            size: 56px;
-            filled: true;
-            playing: root.mine && ListNow.playing;
-            clicked => { root.act("play", 0); }
         }
     }
 }
 
-// Intestazione di album e playlist: copertina centrata, titolo, autore, dati, comandi.
-component CollectionHeader inherits VerticalLayout {
-    // Questa pagina è la lista in ascolto: Pausa e Casuale acceso come nel player.
-    property <bool> mine: ListNow.has-current && ListNow.source != "" && ListNow.source == root.b.title;
-    in property <Block> b;
-    callback act(string, int);
-    property <length> size: root.b.value > 0 ? root.b.value * 1px : 240px;
-    padding-left: 16px;
-    padding-right: 16px;
-    padding-top: 8px;
-    padding-bottom: 8px;
-    spacing: 6px;
-    HorizontalLayout {
+// Riga sotto il titolo con la sua icona (HeaderLine); state 1: si apre (artista dell'album).
+component HeaderLine inherits HorizontalLayout {
+    in property <Card> c;
+    callback clicked;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    spacing: 8px;
+    VerticalLayout {
         alignment: center;
-        padding-bottom: 10px;
-        Cover {
-            width: root.size;
-            height: root.size;
-            border-radius: root.size > 200px ? 22px : 20px;
-            source: root.b.cover;
-            url: root.b.cover-url;
-            size-hint: 544;
+        Icon {
+            width: 18px;
+            height: 18px;
+            glyph: root.c.icon;
+            tint: Theme.text.with-alpha(0.85);
         }
     }
     Text {
-        text: root.b.title;
-        color: Theme.text;
-        font-size: 24px;
-        font-weight: 700;
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: root.c.title;
+        color: Theme.text.with-alpha(0.85);
+        font-size: 14px;
+        font-weight: root.c.state == 1 ? 600 : 400;
         wrap: word-wrap;
-    }
-    if root.b.subtitle != "": Rectangle {
-        height: owner.preferred-height;
-        owner := Text {
-            width: parent.width;
-            text: root.b.subtitle;
-            color: root.b.flag2 ? Theme.text : Theme.text-secondary;
-            font-size: 14px;
-            font-weight: root.b.flag2 ? 600 : 400;
-            overflow: elide;
-        }
-        TouchArea {
-            enabled: root.b.flag2;
-            mouse-cursor: root.b.flag2 ? pointer : default;
-            clicked => { root.act("owner", 0); }
-        }
-    }
-    if root.b.meta != "": Text {
-        text: root.b.meta;
-        color: Theme.text-secondary;
-        font-size: 13px;
-        wrap: word-wrap;
-    }
-    if root.b.extra != "": HorizontalLayout {
-        alignment: start;
-        Pill {
-            text: root.b.extra;
-            icon: Icons.info;
-            style: 2;
-            pill-height: 32px;
-            clicked => { root.act("skipped", 0); }
-        }
-    }
-    // Playlist locale: "Aggiungi a questa playlist" (AddToThisPlaylistButton di Android).
-    if root.b.mode == 1 && root.b.flag: HorizontalLayout {
-        alignment: start;
-        padding-top: 6px;
-        Pill {
-            text: @tr("ui" => "Aggiungi a questa playlist");
-            icon: Icons.add-circle;
-            style: 1;
-            pill-height: 36px;
-            clicked => { root.act("add", 0); }
-        }
-    }
-    if root.b.mode == 0: HorizontalLayout {
-        spacing: 8px;
-        if root.b.flag: VerticalLayout {
-            alignment: center;
-            IconBtn {
-                icon: root.b.favorite ? Icons.check-circle-solid : Icons.add-circle;
-                tint: root.b.favorite ? Theme.accent : Theme.text-secondary;
-                icon-size: 28px;
-                label: root.b.favorite ? @tr("ui" => "Nella libreria") : @tr("ui" => "Salva nella libreria");
-                clicked => { root.act("save", 0); }
+        overflow: elide;
+        height: min(self.preferred-height, 38px);
+        vertical-alignment: center;
+        if root.c.state == 1: Rectangle {
+            accessible-role: button;
+            accessible-label: root.c.title;
+            accessible-action-default => { root.clicked(); }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clicked(); }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            IconBtn {
-                icon: Icons.shuffle;
-                size: 54px;
-                border-radius: 18px;
-                icon-size: 24px;
-                tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
-                background: root.mine && ListNow.shuffle == 1 ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(0.09);
-                border-width: root.mine && ListNow.shuffle == 1 ? 1.5px : 0px;
-                border-color: Theme.accent;
-                label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
-                clicked => { root.act("shuffle", 0); }
+    }
+}
+
+// Intestazione di playlist, album e podcast (DetailHeader): copertina a sinistra, titolo e righe
+// a destra. mode 1: playlist del PC (copertina e titolo si toccano per cambiarli).
+component CollectionHeader inherits Rectangle {
+    in property <Block> b;
+    callback act(string, int);
+    callback menu(string, int, length, length);
+    // Dentro un rettangolo: la misura della copertina segue la larghezza senza rincorrersi.
+    property <length> size: root.width >= 600px ? 180px : 148px;
+    property <bool> short-title: root.b.title.character-count <= 24;
+    height: column.preferred-height;
+    column := VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: self.preferred-height;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 12px;
+            padding-bottom: 20px;
+            spacing: 16px;
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    width: root.size;
+                    height: root.size;
+                    border-radius: 18px;
+                    background: Theme.elevated;
+                    drop-shadow-blur: 14px;
+                    drop-shadow-offset-y: 4px;
+                    drop-shadow-color: #00000052;
+                    Cover {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 18px;
+                        source: root.b.cover;
+                        url: root.b.cover-url;
+                        size-hint: 192;
+                    }
+                    if root.b.mode == 1: Rectangle {
+                        accessible-role: button;
+                        accessible-label: @tr("ui" => "Cambia copertina");
+                        accessible-action-default => { root.menu("cover", 0, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2); }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.menu("cover", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                padding-top: 4px;
+                Text {
+                    min-width: 0px;
+                    text: root.b.title;
+                    color: Theme.text;
+                    font-size: root.short-title ? 26px : 20px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    // Quattro righe al massimo (max-height da solo non le ferma).
+                    height: min(self.preferred-height, root.short-title ? 128px : 100px);
+                    if root.b.mode == 1: Rectangle {
+                        accessible-role: button;
+                        accessible-label: @tr("ui" => "Rinomina playlist");
+                        accessible-description: root.b.title;
+                        accessible-action-default => { root.act("rename", 0); }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.act("rename", 0); }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 12px;
+                }
+                for c[j] in root.b.cards: HeaderLine {
+                    c: c;
+                    clicked => { root.act("owner", 0); }
+                }
             }
         }
-        Rectangle {
-            horizontal-stretch: 1;
+        if root.b.extra != "": HorizontalLayout {
+            padding-left: 8px;
+            alignment: start;
+            TextBtn {
+                text: @tr("ui" => "{0} · Vedi quali", root.b.extra);
+                tint: Theme.accent;
+                clicked => { root.act("skipped", 0); }
+            }
         }
-        PlayPause {
-            size: 56px;
-            filled: true;
-            playing: root.mine && ListNow.playing;
-            clicked => { root.act("play", 0); }
+        // Playlist vuota: "Aggiungi a questa playlist" (AddToThisPlaylistButton di Android).
+        if root.b.mode == 1 && root.b.flag: HorizontalLayout {
+            padding-bottom: 8px;
+            alignment: center;
+            Pill {
+                text: @tr("ui" => "Aggiungi a questa playlist");
+                icon: Icons.add-circle;
+                style: 1;
+                pill-height: 40px;
+                clicked => { root.act("add", 0); }
+            }
+        }
+    }
+}
+
+// Riproduci largo e i tasti quadrati accanto (ListActions): state non conta, il primo è il largo;
+// selected = acceso (casuale in corso, salvata, seguito). Il largo si ferma a 360.
+component PlayStrip inherits Rectangle {
+    in property <[Card]> cards;
+    callback act(string, int);
+    property <length> main-w: clamp(self.width - 32px - (self.cards.length - 1) * 64px, 96px, 360px);
+    height: 70px;
+    for c[j] in root.cards: Rectangle {
+        property <bool> wide: j == 0;
+        property <color> ink: self.wide ? (c.selected ? Theme.text : Theme.on-accent) : c.selected ? Theme.accent : Theme.text;
+        x: 16px + (j == 0 ? 0px : root.main-w + 10px + (j - 1) * 64px);
+        y: 8px;
+        width: self.wide ? root.main-w : 54px;
+        height: 54px;
+        border-radius: 18px;
+        background: self.wide
+            ? (c.selected ? Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.09) : ta.has-hover ? Theme.accent-light : Theme.accent)
+            : c.selected ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.09);
+        border-width: !self.wide && c.selected ? 1.5px : 0px;
+        border-color: Theme.accent;
+        accessible-role: button;
+        accessible-label: c.title;
+        accessible-action-default => { root.act("button", j); }
+        if self.wide: HorizontalLayout {
+            alignment: center;
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 24px;
+                    height: 24px;
+                    glyph: c.icon;
+                    tint: ink;
+                }
+            }
+            Text {
+                text: c.title;
+                color: ink;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        if !self.wide: Icon {
+            width: 24px;
+            height: 24px;
+            glyph: c.icon;
+            tint: parent.ink;
+        }
+        ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.act("button", j); }
         }
     }
 }
@@ -1172,12 +1394,14 @@ component TagFilter inherits VerticalLayout {
     callback act(string, int);
     padding-left: 4px;
     padding-right: 8px;
-    HorizontalLayout {
+    // mode 1: il tasto dei tag sta nella riga di ordinamento, qui resta solo il riassunto.
+    if root.b.mode == 0 || root.b.flag2: HorizontalLayout {
         spacing: 4px;
-        IconBtn {
+        padding-left: root.b.mode == 1 ? 12px : 0px;
+        if root.b.mode == 0: IconBtn {
             icon: Icons.tag;
             tint: root.b.flag || root.b.flag2 ? Theme.accent : Theme.text-secondary;
-            label: @tr("ui" => "Filtra per tag");
+            label: root.b.flag ? @tr("ui" => "Chiudi filtro per tag") : @tr("ui" => "Filtra per tag");
             clicked => { root.act("toggle", 0); }
         }
         Text {
@@ -1380,7 +1604,18 @@ export component BlockView inherits VerticalLayout {
         }
     }
     // Musica o Podcast in Cerca.
-    if root.block.kind == BlockKind.segmented: Rectangle {
+    // mode 1: largo quanto la pagina (periodo delle statistiche).
+    if root.block.kind == BlockKind.segmented && root.block.mode == 1: Rectangle {
+        height: 60px;
+        SegmentedSwitch {
+            x: 16px;
+            y: 8px;
+            width: parent.width - 32px;
+            cards: root.block.cards;
+            picked(j) => { root.act("pill", j); }
+        }
+    }
+    if root.block.kind == BlockKind.segmented && root.block.mode == 0: Rectangle {
         height: 56px;
         SegmentedSwitch {
             width: min(264px, parent.width - 32px);
@@ -1560,7 +1795,12 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    if root.block.kind == BlockKind.track: TrackRowView {
+    if root.block.kind == BlockKind.track && root.block.mode == 4: EpisodeRow {
+        b: root.block;
+        act(k, s) => { root.act(k, s); }
+        menu(k, s, x, y) => { root.menu(k, s, x, y); }
+    }
+    if root.block.kind == BlockKind.track && root.block.mode != 4: TrackRowView {
         b: root.block;
         act(k, s) => { root.act(k, s); }
         menu(k, s, x, y) => { root.menu(k, s, x, y); }
@@ -1699,7 +1939,7 @@ export component BlockView inherits VerticalLayout {
         clicked => { root.act("button", 0); }
     }
     if root.block.kind == BlockKind.loading: VerticalLayout {
-        padding: 32px;
+        padding: 48px;
         spacing: 12px;
         alignment: center;
         HorizontalLayout {
@@ -1750,7 +1990,11 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    if root.block.kind == BlockKind.buttons && !root.block.flag: HorizontalLayout {
+    if root.block.kind == BlockKind.buttons && !root.block.flag && root.block.mode == 1: PlayStrip {
+        cards: root.block.cards;
+        act(k, s) => { root.act(k, s); }
+    }
+    if root.block.kind == BlockKind.buttons && !root.block.flag && root.block.mode != 1: HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 8px;
@@ -1830,6 +2074,7 @@ export component BlockView inherits VerticalLayout {
     if root.block.kind == BlockKind.collection: CollectionHeader {
         b: root.block;
         act(k, s) => { root.act(k, s); }
+        menu(k, s, x, y) => { root.menu(k, s, x, y); }
     }
     if root.block.kind == BlockKind.text: VerticalLayout {
         padding-left: 16px;
@@ -2153,17 +2398,17 @@ export component BlockView inherits VerticalLayout {
     if root.block.kind == BlockKind.kpis: Rectangle {
         property <int> cols: root.block.flag ? 1 : 2;
         property <length> cell: (self.width - 32px - (self.cols - 1) * 8px) / self.cols;
-        height: ceil(root.block.cards.length / self.cols) * 92px;
+        height: ceil(root.block.cards.length / self.cols) * 104px;
         for c[j] in root.block.cards: Rectangle {
             x: 16px + Math.mod(j, parent.cols) * (parent.cell + 8px);
-            y: floor(j / parent.cols) * 92px;
+            y: 4px + floor(j / parent.cols) * 104px;
             width: parent.cell;
-            height: 84px;
-            border-radius: 12px;
+            height: 96px;
+            border-radius: 20px;
             background: Theme.card;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
+                padding-left: 16px;
+                padding-right: 16px;
                 alignment: center;
                 spacing: 2px;
                 Text {
@@ -2188,108 +2433,347 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
+    // ChartCard: titolo (e per le ore tipo di ascoltatore e frase), poi le barre.
     if root.block.kind == BlockKind.bars: Rectangle {
-        property <int> n: max(1, root.block.cards.length);
-        property <length> slot: (self.width - 32px) / self.n;
-        height: 150px;
-        for c[j] in root.block.cards: Rectangle {
-            x: 16px + j * parent.slot;
-            y: 0;
-            width: parent.slot;
-            height: 150px;
-            Rectangle {
-                x: parent.width * 0.15;
-                width: parent.width * 0.7;
-                height: max(2px, 110px * c.value);
-                y: 116px - self.height;
-                border-radius: min(4px, self.width / 2);
-                background: c.selected ? Theme.accent : Theme.text-secondary;
-            }
-            if c.title != "": Text {
-                x: (parent.width - self.width) / 2;
-                y: 124px;
-                text: c.title;
-                color: Theme.text-secondary;
-                font-size: 11px;
-            }
-        }
-    }
-    if root.block.kind == BlockKind.pager: HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
-        IconBtn {
-            icon: Icons.back;
-            label: @tr("ui" => "Periodo precedente");
-            enabled: root.block.flag;
-            clicked => { root.act("prev", 0); }
-        }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            Text {
-                text: root.block.title;
-                color: Theme.text;
-                font-size: 16px;
-                font-weight: 600;
-                horizontal-alignment: center;
-                overflow: elide;
-            }
-            if root.block.subtitle != "": Text {
-                text: root.block.subtitle;
-                color: Theme.text-secondary;
-                font-size: 12px;
-                horizontal-alignment: center;
-            }
-        }
-        IconBtn {
-            icon: Icons.chevron;
-            label: @tr("ui" => "Periodo successivo");
-            enabled: root.block.flag2;
-            clicked => { root.act("next", 0); }
-        }
-    }
-    // Barra con molte azioni (selezione nella playlist, BulkBar di Android): il titolo sopra e i
-    // pulsanti che vanno a capo, tutti in vista.
-    if root.block.kind == BlockKind.bar && root.block.cards.length > 3: Rectangle {
-        height: bulk.preferred-height + 8px;
-        bulk := Rectangle {
+        height: chart.preferred-height + 16px;
+        chart := Rectangle {
             x: 16px;
-            y: 4px;
+            y: 8px;
             width: parent.width - 32px;
             height: self.preferred-height;
-            border-radius: 12px;
-            background: Theme.elevated;
+            border-radius: 20px;
+            background: Theme.card;
             VerticalLayout {
-                padding: 8px;
-                padding-left: 16px;
-                spacing: 2px;
+                padding: 16px;
+                spacing: 4px;
                 Text {
                     text: root.block.title;
                     color: Theme.text;
-                    font-size: 14px;
-                    font-weight: 600;
-                    overflow: elide;
+                    font-size: 20px;
+                    font-weight: 700;
+                    wrap: word-wrap;
                 }
-                FlexboxLayout {
-                    spacing: 4px;
-                    for c[j] in root.block.cards: TextBtn {
-                        text: c.title;
-                        enabled: c.state == 0;
-                        clicked => { root.act("button", j); }
+                if root.block.meta != "": Text {
+                    text: root.block.meta;
+                    color: Theme.accent;
+                    font-size: 14px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+                if root.block.subtitle != "": Text {
+                    text: root.block.subtitle;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    height: 8px;
+                }
+                Rectangle {
+                    property <int> n: max(1, root.block.cards.length);
+                    property <length> slot: self.width / self.n;
+                    height: 130px;
+                    for c[j] in root.block.cards: Rectangle {
+                        x: j * parent.slot;
+                        y: 0;
+                        width: parent.slot;
+                        height: 130px;
+                        Rectangle {
+                            x: 1px;
+                            width: max(1px, parent.width - 2px);
+                            height: 110px * c.value;
+                            y: 110px - self.height;
+                            border-top-left-radius: min(3px, self.width / 2);
+                            border-top-right-radius: min(3px, self.width / 2);
+                            background: c.selected ? Theme.accent : Theme.text.with-alpha(0.14);
+                        }
+                        if c.title != "": Text {
+                            x: (parent.width - self.width) / 2;
+                            y: 116px;
+                            text: c.title;
+                            color: Theme.text-secondary;
+                            font-size: 10px;
+                        }
                     }
                 }
             }
         }
     }
-    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3: Rectangle {
+    if root.block.kind == BlockKind.pager: Rectangle {
         height: 64px;
         Rectangle {
             x: 16px;
             y: 4px;
             width: parent.width - 32px;
             height: 56px;
-            border-radius: 12px;
-            background: Theme.elevated;
+            border-radius: 20px;
+            background: Theme.card;
+            HorizontalLayout {
+                padding: 4px;
+                IconBtn {
+                    // Con "Sempre" non c'è un periodo prima o dopo.
+                    visible: root.block.flag;
+                    icon: Icons.back;
+                    label: @tr("ui" => "Periodo precedente");
+                    enabled: root.block.flag;
+                    clicked => { root.act("prev", 0); }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Text {
+                        min-width: 0px;
+                        text: root.block.title;
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.block.subtitle != "": Text {
+                        text: root.block.subtitle;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                    }
+                }
+                IconBtn {
+                    visible: root.block.flag;
+                    icon: Icons.chevron;
+                    label: @tr("ui" => "Periodo successivo");
+                    enabled: root.block.flag2;
+                    clicked => { root.act("next", 0); }
+                }
+            }
+        }
+    }
+    // Barra di selezione (SelectionBar di Android), in basso sopra il mini player: chiudi, quanti,
+    // tutti/nessuno, poi le nove azioni (card 1..9; 0 e 10 stanno nell'intestazione).
+    if root.block.kind == BlockKind.bar && root.block.cards.length > 3: Rectangle {
+        property <int> per-row: self.width >= 600px ? 9 : 5;
+        property <length> cell: (self.width - 16px) / self.per-row;
+        height: self.per-row >= 9 ? 122px : 188px;
+        border-radius: 24px;
+        background: Theme.card;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.08);
+        drop-shadow-blur: 18px;
+        drop-shadow-color: #00000040;
+        // Il tocco sul fondo della barra non va alle righe sotto.
+        TouchArea { }
+        HorizontalLayout {
+            x: 8px;
+            y: 6px;
+            width: parent.width - 16px;
+            height: 48px;
+            spacing: 4px;
+            IconBtn {
+                icon: Icons.close;
+                label: root.block.cards[10].title;
+                clicked => { root.act("button", 10); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.block.title;
+                color: Theme.text;
+                font-size: 16px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            VerticalLayout {
+                alignment: center;
+                TextBtn {
+                    text: root.block.cards[0].title;
+                    tint: Theme.accent;
+                    clicked => { root.act("button", 0); }
+                }
+            }
+        }
+        for c[j] in root.block.cards: Rectangle {
+            property <bool> off: c.state != 0;
+            property <color> ink: self.off ? Theme.text-secondary.with-alpha(0.5) : Theme.text;
+            visible: j >= 1 && j <= 9;
+            x: 8px + Math.mod(j - 1, parent.per-row) * parent.cell;
+            y: 56px + floor((j - 1) / parent.per-row) * 64px;
+            width: parent.cell;
+            height: 62px;
+            border-radius: 14px;
+            background: cta.has-hover && !self.off ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: c.title;
+            accessible-enabled: !self.off;
+            accessible-action-default => {
+                if (c.state == 0) {
+                    root.act("button", j);
+                }
+            }
+            Icon {
+                x: (parent.width - self.width) / 2;
+                y: 6px;
+                width: 24px;
+                height: 24px;
+                glyph: c.icon;
+                tint: parent.ink;
+            }
+            Text {
+                x: 1px;
+                y: 33px;
+                width: parent.width - 2px;
+                height: 28px;
+                text: c.title;
+                color: parent.ink;
+                font-size: parent.width < 72px ? 11px : 12px;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                overflow: elide;
+            }
+            cta := TouchArea {
+                enabled: !parent.off;
+                mouse-cursor: pointer;
+                clicked => { root.act("button", j); }
+            }
+        }
+    }
+    // Modifica della playlist (EditBar): aggiungi, "Fine" e come si fa.
+    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3 && root.block.mode == 1: Rectangle {
+        height: edit.preferred-height + 8px;
+        edit := Rectangle {
+            x: 16px;
+            y: 4px;
+            width: parent.width - 32px;
+            height: self.preferred-height;
+            border-radius: 20px;
+            background: Theme.card;
+            VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 4px;
+                padding-bottom: 10px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    Rectangle {
+                        width: add-row.preferred-width;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: ata.has-hover ? Theme.hover : transparent;
+                        accessible-role: button;
+                        accessible-label: root.block.cards[0].title;
+                        accessible-action-default => { root.act("button", 0); }
+                        add-row := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    width: 22px;
+                                    height: 22px;
+                                    glyph: Icons.add-circle;
+                                    tint: Theme.accent;
+                                }
+                            }
+                            Text {
+                                text: root.block.cards[0].title;
+                                color: Theme.accent;
+                                font-size: 14px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+                        ata := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.act("button", 0); }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        TextBtn {
+                            text: root.block.cards[1].title;
+                            clicked => { root.act("button", 1); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    Text {
+                        text: root.block.title;
+                        color: Theme.text-secondary;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+    // Brani rimossi (UndoBar): "Annulla" e la chiusura.
+    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3 && root.block.mode == 2: Rectangle {
+        height: 60px;
+        Rectangle {
+            x: 16px;
+            y: 4px;
+            width: parent.width - 32px;
+            height: 52px;
+            border-radius: 20px;
+            background: Theme.card;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 2px;
+                spacing: 4px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    text: root.block.title;
+                    color: Theme.text;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TextBtn {
+                        text: root.block.cards[0].title;
+                        tint: Theme.accent;
+                        clicked => { root.act("button", 0); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    IconBtn {
+                        icon: Icons.close;
+                        icon-size: 20px;
+                        label: root.block.cards[1].title;
+                        tint: Theme.text-secondary;
+                        clicked => { root.act("button", 1); }
+                    }
+                }
+            }
+        }
+    }
+    // "Mostra tutto", "Mostra tutta la discografia" (TextButton di Android).
+    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3 && root.block.mode == 3: HorizontalLayout {
+        padding-left: 8px;
+        alignment: start;
+        for c[j] in root.block.cards: TextBtn {
+            text: c.title;
+            tint: Theme.text-secondary;
+            clicked => { root.act("button", j); }
+        }
+    }
+    if root.block.kind == BlockKind.bar && root.block.cards.length <= 3 && root.block.mode == 0: Rectangle {
+        height: 64px;
+        Rectangle {
+            x: 16px;
+            y: 4px;
+            width: parent.width - 32px;
+            height: 56px;
+            border-radius: 20px;
+            background: Theme.card;
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 4px;
@@ -2326,60 +2810,73 @@ export component BlockView inherits VerticalLayout {
         b: root.block;
         act(k, s) => { root.act(k, s); }
     }
+    // SortRow: ordinamento a sinistra, conteggio (o album e date) a destra, poi il tasto dei tag.
     if root.block.kind == BlockKind.sort: HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 16px;
+        padding-left: 12px;
+        padding-right: 8px;
         height: 44px;
         spacing: 8px;
-        Rectangle {
-            width: sl.preferred-width + 16px;
-            border-radius: 18px;
-            background: sta.has-hover ? Theme.hover : transparent;
-            accessible-role: button;
-            accessible-label: @tr("ui" => "Ordina per {}", root.block.title);
-            sl := HorizontalLayout {
-                x: 8px;
-                spacing: 6px;
-                VerticalLayout {
-                    alignment: center;
-                    Icon { width: 18px; height: 18px; glyph: Icons.sort; }
-                }
-                Text {
-                    text: root.block.title;
-                    color: Theme.text;
-                    font-size: 13px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Icon {
-                        width: 16px;
-                        height: 16px;
-                        glyph: root.block.icon;
-                        tint: Theme.accent;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: sl.preferred-width;
+                height: 34px;
+                border-radius: 17px;
+                background: sta.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: @tr("ui" => "Ordina per {}", root.block.title);
+                accessible-action-default => { root.menu("sort", 0, self.absolute-position.x + 8px, self.absolute-position.y + self.height); }
+                sl := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 6px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon { width: 18px; height: 18px; glyph: Icons.sort; }
+                    }
+                    Text {
+                        text: root.block.title;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            width: 16px;
+                            height: 16px;
+                            glyph: root.block.icon;
+                            tint: Theme.accent;
+                        }
                     }
                 }
-            }
-            sta := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.menu("sort", 0, self.absolute-position.x + 8px, self.absolute-position.y + self.height); }
+                sta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.menu("sort", 0, self.absolute-position.x + 8px, self.absolute-position.y + self.height); }
+                }
             }
         }
         Text {
             horizontal-stretch: 1;
-            text: root.block.subtitle;
-            color: Theme.text-secondary;
-            font-size: 12px;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-            overflow: elide;
-        }
-        Text {
+            min-width: 0px;
             text: root.block.meta;
             color: Theme.text-secondary;
             font-size: 12px;
             vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn {
+                size: 40px;
+                icon-size: 22px;
+                icon: Icons.tag;
+                tint: root.block.flag || root.block.flag2 ? Theme.accent : Theme.text-secondary;
+                label: root.block.flag ? @tr("ui" => "Chiudi filtro per tag") : @tr("ui" => "Filtra per tag");
+                clicked => { root.act("tag", 0); }
+            }
         }
     }
     if root.block.kind == BlockKind.footer: Text {
