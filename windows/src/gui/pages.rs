@@ -9,7 +9,7 @@ use super::model::{B, C, Ic};
 use super::{App, ArtistView, Load, LocalView, Page, SearchState, SettingsPage};
 use super::BlockKind as K;
 use crate::extractor::AudioQuality;
-use crate::library::{count_label, skipped_title, source_name};
+use crate::library::{count_label, skipped_title, source_name, PlaylistSummary};
 use crate::queue::{format_duration, Track};
 use crate::releases::{self, Release};
 use crate::searchhist::{RecentKind, RecentSearch};
@@ -116,6 +116,81 @@ pub fn country_of_language(lang: &str) -> &'static str {
     }
 }
 
+/// Lato delle copertine nelle file di Home e Cerca (CoverCard di Android).
+pub const CARD: f32 = 136.0;
+
+/// Sezioni della Libreria, nell'ordine di Android (LibrarySection). La cronologia è una pagina a
+/// parte (Home › "Vedi tutto" e Libreria › ⋮).
+pub const LIB_PLAYLISTS: usize = 0;
+pub const LIB_FAVORITES: usize = 1;
+pub const LIB_OFFLINE: usize = 2;
+pub const LIB_PODCAST: usize = 3;
+pub const LIB_FILES: usize = 4;
+
+/// Colonne della Libreria a griglia in una pagina larga `width`: tessere di almeno 100 px, 16 ai
+/// lati e 12 tra una e l'altra (GridCells.Adaptive(100.dp) di Android).
+pub fn grid_columns(width: f32) -> usize {
+    (((width - 32.0 + 12.0) / 112.0).floor() as isize).max(1) as usize
+}
+
+/// Riga fissa in cima alle playlist: Brani preferiti (sezione 1) o Download (sezione 2).
+fn pinned(favs: usize, offline: usize) -> [(C, usize); 2] {
+    let tile = |title: &str, n: usize, icon: Ic, from: Rgb, to: Rgb| C {
+        title: title.into(),
+        subtitle: count_label(n),
+        icon,
+        color: Some(from),
+        color2: Some(to),
+        state: 1,
+        ..Default::default()
+    };
+    [
+        (tile(tr("Brani preferiti"), favs, Ic::HeartSolid, Rgb(0x4F, 0x2B, 0xD9), Rgb(0x7F, 0x8F, 0xF0)), LIB_FAVORITES),
+        (tile(tr("Download"), offline, Ic::DownloadDone, Rgb(0x0B, 0x6B, 0x45), Rgb(0x16, 0x8A, 0x4C)), LIB_OFFLINE),
+    ]
+}
+
+/// Le playlist della Libreria: riga "N playlist" con l'interruttore, poi Brani preferiti,
+/// Download e le playlist, a griglia (un blocco per riga di `cols` tessere, così la lista crea
+/// solo le righe in vista) o a elenco.
+pub(super) fn playlists_section(out: &mut Built, pls: &[PlaylistSummary], favs: usize, offline: usize, grid: bool, cols: usize) {
+    if pls.is_empty() && favs == 0 && offline == 0 {
+        out.add(B { kind: K::Empty, title: tr("Nessuna playlist").into(), subtitle: tr("Crea una playlist con + oppure importala da un link YouTube o Spotify.").into(), ..Default::default() });
+        return;
+    }
+    let count = if pls.len() == 1 { tr("1 playlist").to_string() } else { tf!("{0} playlist", pls.len()) };
+    // Il pulsante mostra l'altra vista.
+    let (icon, label) = if grid { (Ic::ListLines, tr("Mostra a elenco")) } else { (Ic::Grid, tr("Mostra a griglia")) };
+    out.push(B { kind: K::LibHead, title: count, icon, extra: label.into(), ..Default::default() }, Act::Key("library-view"));
+    if grid {
+        let tiles: Vec<(C, Act)> = pinned(favs, offline)
+            .into_iter()
+            .map(|(c, section)| (c, Act::KeyN("library-pinned", section)))
+            .chain(pls.iter().map(|p| {
+                (C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }, Act::Open(Target::Local(p.uid.clone())))
+            }))
+            .collect();
+        let cols = cols.max(1);
+        for (i, row) in tiles.chunks(cols).enumerate() {
+            let (cards, acts): (Vec<C>, Vec<Act>) = row.iter().cloned().unzip();
+            out.push(B { kind: K::LibGrid, number: cols as i32, flag: i == 0, cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
+        }
+        return;
+    }
+    for (c, section) in pinned(favs, offline) {
+        out.push(
+            B { kind: K::Pinned, title: c.title, subtitle: c.subtitle, icon: c.icon, color: c.color, color2: c.color2, number: section as i32, ..Default::default() },
+            Act::KeyN("library-pinned", section),
+        );
+    }
+    for p in pls {
+        out.push(
+            B { kind: K::Browse, title: p.name.clone(), subtitle: format!("{} • {}", source_name(&p.source), count_label(p.count)), cover: p.thumb.clone(), value: 52.0, flag: true, mode: 2, ..Default::default() },
+            Act::Open(Target::Local(p.uid.clone())),
+        );
+    }
+}
+
 /// Filtri della Home, come su Spotify: Tutto, solo playlist o solo brani.
 pub const HOME_FILTERS: [&str; 3] = ["Tutto", "Playlist", "Brani"];
 
@@ -164,6 +239,7 @@ pub enum Target {
     /// Categoria di "Sfoglia tutto" (browse.rs).
     Category { key: String, title: String },
     Podcast(crate::ytmusic::PodcastItem),
+    History,
 }
 
 #[derive(Clone)]
@@ -449,6 +525,11 @@ fn button(title: &str, icon: Ic, state: i32) -> C {
     C { title: title.into(), icon, state, ..Default::default() }
 }
 
+/// Riga dei suggerimenti (SearchRow di Android): immagine da 48, o lente in un riquadro.
+fn search_row(thumb: &str) -> B {
+    B { value: 48.0, mode: if thumb.is_empty() { 3 } else { 0 }, ..Default::default() }
+}
+
 fn chip(title: &str, selected: bool) -> C {
     C { title: title.into(), selected, ..Default::default() }
 }
@@ -621,6 +702,7 @@ impl App {
             }
             Page::Stats { period, offset } => self.build_stats(*period, *offset),
             Page::Category { key, title } => self.build_category(key, title),
+            Page::History { filter, tags_open } => self.build_history(filter, *tags_open),
             Page::Settings(s) => self.build_settings_page(*s),
         }
     }
@@ -654,12 +736,13 @@ impl App {
         }
         let recent = Rc::new(self.lib.recent(20));
         if !recent.is_empty() && show_tracks {
-            out.section(tr("Ascoltati di recente"));
+            // "Vedi tutto" apre la cronologia (SectionTitle con onMore di Android).
+            out.push(B { kind: K::Section, title: tr("Ascoltati di recente").into(), meta: tr("Vedi tutto").into(), mode: 2, ..Default::default() }, Act::Key("history"));
             let src: Rc<str> = tr("Ascoltati di recente").into();
             out.push(
                 B {
                     kind: K::Cards,
-                    value: 148.0,
+                    value: CARD,
                     cards: recent.iter().map(|t| C { title: t.title.clone(), subtitle: t.artists.clone(), cover: t.low_thumb(), selected: t.id == self.current_id(), ..Default::default() }).collect(),
                     ..Default::default()
                 },
@@ -679,7 +762,7 @@ impl App {
             } else {
                 let src: Rc<str> = tr("Nuove uscite").into();
                 out.push(
-                    B { kind: K::Cards, flag: true, cards: list.iter().map(|r| release_card(r, true)).collect(), ..Default::default() },
+                    B { kind: K::Cards, value: CARD, flag: true, cards: list.iter().map(|r| release_card(r, true)).collect(), ..Default::default() },
                     Act::Cards(Rc::new(list.into_iter().map(|r| Act::Release(Rc::new(r), src.clone())).collect())),
                 );
             }
@@ -691,7 +774,7 @@ impl App {
                 out.push(
                     B {
                         kind: K::Cards,
-                        value: 156.0,
+                        value: CARD,
                         cards: list
                             .iter()
                             .map(|(id, t, s)| C { title: (*t).into(), subtitle: tr(s).into(), cover: self.yt_lists.get(*id).map(|p| p.thumb.clone()).unwrap_or_default(), ..Default::default() })
@@ -706,7 +789,7 @@ impl App {
             out.section(tr("Le tue playlist"));
             let others: Vec<_> = playlists.iter().skip(8).collect();
             out.push(
-                B { kind: K::Cards, cards: others.iter().map(|p| C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                B { kind: K::Cards, value: CARD, cards: others.iter().map(|p| C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                 Act::Cards(Rc::new(others.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
             );
         }
@@ -718,7 +801,7 @@ impl App {
                 icon: Ic::None,
                 ..Default::default()
             });
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Cerca un brano"), Ic::Search, 0), button(tr("Importa playlist"), Ic::None, 1)], ..Default::default() }, Act::Key("welcome"));
+            out.push(B { kind: K::Buttons, flag: true, cards: vec![button(tr("Cerca un brano"), Ic::None, 0), button(tr("Importa playlist"), Ic::None, 1)], ..Default::default() }, Act::Key("welcome"));
         }
         out
     }
@@ -761,17 +844,20 @@ impl App {
         let mut out = Built::new();
         out.fix(B::titled(K::Title, tr("Cerca")), Act::None);
         let typed = self.search.query.trim();
-        // Come Android: i filtri solo con del testo scritto; senza, uno spazio di 10 dp. Il blocco
-        // resta comunque, perché il campo sta sopra il blocco 1.
+        // Come Android: sotto il campo, con del testo scritto, Musica o Podcast e poi i filtri
+        // della musica. Sono sempre due blocchi (vuoti senza testo): il campo sta sopra il blocco 1
+        // e una lista di lunghezza diversa lo ricreerebbe, togliendogli il cursore.
+        let nothing = || B { kind: K::Space, ..Default::default() };
         if typed.is_empty() {
-            out.fix(B { kind: K::Space, value: 10.0, ..Default::default() }, Act::None);
+            out.fix(nothing(), Act::None);
         } else {
-            // Musica o Podcast (le prime due), poi i filtri della musica.
-            let mut cards = vec![chip(tr("Musica"), !self.search.podcast), chip(tr("Podcast"), self.search.podcast)];
-            if !self.search.podcast {
-                cards.extend(SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)));
-            }
-            out.fix(B { kind: K::Chips, cards, ..Default::default() }, Act::Key("search-filter"));
+            out.fix(B { kind: K::Segmented, cards: vec![chip(tr("Musica"), !self.search.podcast), chip(tr("Podcast"), self.search.podcast)], ..Default::default() }, Act::Key("search-mode"));
+        }
+        if typed.is_empty() || self.search.podcast {
+            out.fix(nothing(), Act::None);
+        } else {
+            let cards = SearchFilter::ALL.iter().map(|f| chip(f.label(), *f == self.search.filter)).collect();
+            out.fix(B { kind: K::Chips, value: 36.0, cards, ..Default::default() }, Act::Key("search-filter"));
         }
         out.field_at = 1;
         out.field_search = true;
@@ -806,9 +892,21 @@ impl App {
         out
     }
 
+    /// Fondo del risultato principale: la tinta della copertina sulla superficie delle schede
+    /// (TopResultCard di Android). Finché la copertina non c'è, superficie piena.
+    fn tinted(&self, mut b: B) -> B {
+        if let Some(tone) = super::model::tone(&b.cover, crate::covers::MEDIUM) {
+            let p = self.palette();
+            b.color = Some(p.card_tint(tone));
+            b.color2 = Some(p.card_surface);
+            b.flag2 = true;
+        }
+        b
+    }
+
     fn recent_searches(&self, out: &mut Built) {
         let list = &self.search.recents;
-        out.push(B { kind: K::Section, title: tr("Ricerche recenti").into(), meta: tr("Cancella").into(), ..Default::default() }, Act::Key("recent-clear"));
+        out.push(B { kind: K::Section, title: tr("Ricerche recenti").into(), meta: tr("Cancella").into(), mode: 3, ..Default::default() }, Act::Key("recent-clear"));
         for r in list {
             let inner = match r.kind {
                 RecentKind::Query => Act::Search(r.id.as_str().into()),
@@ -827,7 +925,8 @@ impl App {
                     subtitle: r.subtitle.clone(),
                     cover: r.thumb.clone(),
                     round: r.kind == RecentKind::Artist,
-                    mode: if r.thumb.is_empty() { 3 } else { 0 },
+                    value: 48.0,
+                    mode: if !r.thumb.is_empty() { 0 } else if r.kind == RecentKind::Query { 4 } else { 3 },
                     icon: Ic::Close,
                     extra: tf!("Togli {}", r.title),
                     ..Default::default()
@@ -842,7 +941,7 @@ impl App {
     fn suggestions(&self, out: &mut Built) {
         let s = &self.search.suggest;
         for l in &s.local {
-            let b = B { kind: K::Browse, title: l.title.clone(), subtitle: l.subtitle.clone(), cover: l.thumb.clone(), round: l.kind == RecentKind::Artist, current: true, ..Default::default() };
+            let b = B { kind: K::Browse, title: l.title.clone(), subtitle: l.subtitle.clone(), cover: l.thumb.clone(), round: l.kind == RecentKind::Artist, current: true, ..search_row(&l.thumb) };
             let a = match l.kind {
                 RecentKind::Song => {
                     let t = track_of(&l.id, &l.title, &l.artist, &l.thumb, 0);
@@ -856,19 +955,19 @@ impl App {
         for i in &s.items {
             let (b, a) = match i {
                 Filtered::Song(t) => (
-                    B { kind: K::Browse, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.low_thumb(), ..Default::default() },
+                    B { kind: K::Browse, title: t.title.clone(), subtitle: tf!("Brano • {}", t.artists), cover: t.low_thumb(), ..search_row(&t.low_thumb()) },
                     Act::Track(TrackAct { list: Rc::new(vec![t.clone()]), index: 0, source: format!("Ricerca: {}", t.title).into(), origin: Origin::Plain, filtered: false }),
                 ),
                 Filtered::Artist(x) => (
-                    B { kind: K::Browse, title: x.name.clone(), subtitle: if x.subtitle.is_empty() { tr("Artista").into() } else { tf!("Artista • {}", x.subtitle) }, cover: x.thumb.clone(), round: true, ..Default::default() },
+                    B { kind: K::Browse, title: x.name.clone(), subtitle: if x.subtitle.is_empty() { tr("Artista").into() } else { tf!("Artista • {}", x.subtitle) }, cover: x.thumb.clone(), round: true, ..search_row(&x.thumb) },
                     Act::Open(Target::Artist { id: x.id.clone(), name: x.name.clone() }),
                 ),
                 Filtered::Album(x) => (
-                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..search_row(&x.thumb) },
                     Act::Open(Target::Album { id: x.id.clone(), title: x.title.clone() }),
                 ),
                 Filtered::Playlist(x) => (
-                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..Default::default() },
+                    B { kind: K::Browse, title: x.title.clone(), subtitle: x.subtitle.clone(), cover: x.thumb.clone(), ..search_row(&x.thumb) },
                     Act::Open(Target::YtList { id: x.id.clone(), title: x.title.clone() }),
                 ),
             };
@@ -876,7 +975,7 @@ impl App {
             out.push(b, a);
         }
         for t in &s.texts {
-            out.push(B { kind: K::Browse, title: t.clone(), mode: 3, ..Default::default() }, Act::Search(t.as_str().into()));
+            out.push(B { kind: K::Browse, title: t.clone(), value: 48.0, mode: 5, ..Default::default() }, Act::Search(t.as_str().into()));
         }
     }
 
@@ -887,7 +986,7 @@ impl App {
             if !r.shows.is_empty() {
                 out.section(tr("Programmi"));
                 out.push(
-                    B { kind: K::Cards, cards: r.shows.iter().map(|s| C { title: s.title.clone(), subtitle: s.author.clone(), cover: s.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                    B { kind: K::Cards, value: CARD, cards: r.shows.iter().map(|s| C { title: s.title.clone(), subtitle: s.author.clone(), cover: s.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                     Act::Cards(Rc::new(r.shows.iter().map(|s| Act::Open(Target::Podcast(s.clone()))).collect())),
                 );
             }
@@ -920,7 +1019,7 @@ impl App {
                         )
                     }
                 };
-                out.push(b, a);
+                out.push(self.tinted(b), a);
             }
             if !results.is_empty() {
                 out.section(if r.is_fallback { tr("Video") } else { tr("Brani") });
@@ -934,21 +1033,21 @@ impl App {
             if !r.artists.is_empty() {
                 out.section(tr("Artisti"));
                 out.push(
-                    B { kind: K::Cards, cards: r.artists.iter().map(|a| C { title: a.name.clone(), subtitle: tr("Artista").into(), cover: a.thumb.clone(), round: true, ..Default::default() }).collect(), ..Default::default() },
+                    B { kind: K::Cards, value: 130.0, cards: r.artists.iter().map(|a| C { title: a.name.clone(), subtitle: tr("Artista").into(), cover: a.thumb.clone(), round: true, ..Default::default() }).collect(), ..Default::default() },
                     Act::Cards(Rc::new(r.artists.iter().map(|a| Act::Open(Target::Artist { id: a.id.clone(), name: a.name.clone() })).collect())),
                 );
             }
             if !r.albums.is_empty() {
                 out.section(tr("Album"));
                 out.push(
-                    B { kind: K::Cards, cards: r.albums.iter().map(|a| C { title: a.title.clone(), subtitle: a.subtitle.clone(), cover: a.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                    B { kind: K::Cards, value: CARD, cards: r.albums.iter().map(|a| C { title: a.title.clone(), subtitle: a.subtitle.clone(), cover: a.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                     Act::Cards(Rc::new(r.albums.iter().map(|a| Act::Open(Target::Album { id: a.id.clone(), title: a.title.clone() })).collect())),
                 );
             }
             if !r.playlists.is_empty() {
                 out.section(tr("Playlist"));
                 out.push(
-                    B { kind: K::Cards, cards: r.playlists.iter().map(|p| C { title: p.title.clone(), subtitle: p.subtitle.clone(), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
+                    B { kind: K::Cards, value: CARD, cards: r.playlists.iter().map(|p| C { title: p.title.clone(), subtitle: p.subtitle.clone(), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                     Act::Cards(Rc::new(r.playlists.iter().map(|p| Act::Open(Target::YtList { id: p.id.clone(), title: p.title.clone() })).collect())),
                 );
             }
@@ -973,53 +1072,47 @@ impl App {
 
     fn build_library(&self) -> Built {
         let mut out = Built::new();
+        // Titolo corto e due azioni (LibraryScreen di Android): + e ⋮ aprono un menu (state 1).
+        let menu = |title: &str, icon| C { state: 1, ..icon_card(title, icon, false) };
         out.fix(
-            B {
-                kind: K::Title,
-                title: tr("La tua libreria").into(),
-                cards: vec![icon_card(tr("Statistiche"), Ic::Chart, false), icon_card(tr("Importa playlist"), Ic::Link, false), icon_card(tr("Nuova playlist"), Ic::Add, false)],
-                ..Default::default()
-            },
+            B { kind: K::Title, title: tr("Libreria").into(), cards: vec![menu(tr("Aggiungi"), Ic::Add), menu(tr("Altre azioni"), Ic::More)], ..Default::default() },
             Act::Key("library-title"),
         );
-        let labels = [tr("Playlist"), tr("Preferiti"), tr("Offline"), tr("Cronologia"), tr("I tuoi file"), tr("Podcast")];
-        out.fix(B { kind: K::Chips, cards: labels.iter().enumerate().map(|(i, l)| chip(l, i == self.libv.section)).collect(), ..Default::default() }, Act::Key("library-section"));
+        let labels = [tr("Playlist"), tr("Preferiti"), tr("Offline"), tr("Podcast"), tr("I tuoi file")];
+        out.fix(B { kind: K::Chips, value: 36.0, cards: labels.iter().enumerate().map(|(i, l)| chip(l, i == self.libv.section)).collect(), ..Default::default() }, Act::Key("library-section"));
         match self.libv.section {
-            0 => {
-                let pls = self.lib.playlists();
-                // Righe fisse in cima, come "Brani che ti piacciono" e "Download" su Spotify.
+            LIB_PLAYLISTS => {
                 let (favs, offline) = (self.lib.favorites().len(), self.offline_tracks().len());
-                let pinned = [
-                    (tr("Brani preferiti"), tf!("Playlist • {}", count_label(favs)), Ic::HeartSolid, Rgb(0x4F, 0x2B, 0xD9), Rgb(0x9B, 0xB8, 0xF0)),
-                    (tr("Download"), tf!("Offline • {}", count_label(offline)), Ic::DownloadDone, Rgb(0x0B, 0x6B, 0x45), Rgb(0x1D, 0xB9, 0x54)),
-                ];
-                for (i, (t, s, ic, c1, c2)) in pinned.into_iter().enumerate() {
-                    out.push(B { kind: K::Pinned, title: t.into(), subtitle: s, icon: ic, color: Some(c1), color2: Some(c2), number: i as i32 + 1, ..Default::default() }, Act::Key("library-pinned"));
-                }
-                if pls.is_empty() && favs == 0 && offline == 0 {
-                    out.add(B { kind: K::Empty, title: tr("Nessuna playlist").into(), subtitle: tr("Crea una playlist con + oppure importala da un link YouTube o Spotify.").into(), ..Default::default() });
-                }
-                for p in pls {
-                    out.push(
-                        B { kind: K::Browse, title: p.name.clone(), subtitle: format!("{} · {}", source_name(&p.source), count_label(p.count)), cover: p.thumb.clone(), flag: true, mode: 2, ..Default::default() },
-                        Act::Open(Target::Local(p.uid.clone())),
-                    );
-                }
+                let cols = grid_columns(self.ui.get_page_width());
+                playlists_section(&mut out, &self.lib.playlists(), favs, offline, self.settings.library_grid, cols);
             }
-            4 => self.personal_section(&mut out),
-            5 => self.podcast_section(&mut out),
+            LIB_PODCAST => self.podcast_section(&mut out),
+            LIB_FILES => self.personal_section(&mut out),
             s => {
-                let (tracks, source, empty_t, empty_b) = match s {
-                    1 => (self.lib.favorites(), tr("Preferiti"), tr("Nessun preferito"), tr("Tocca il cuore su un brano per salvarlo qui.")),
-                    2 => (self.offline_tracks(), tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal suo menu per ascoltarlo senza rete.")),
-                    _ => (self.lib.recent(200), tr("Cronologia"), tr("Cronologia vuota"), tr("I brani che ascolti compariranno qui.")),
+                let (tracks, source, empty_t, empty_b) = if s == LIB_FAVORITES {
+                    (self.lib.favorites(), tr("Preferiti"), tr("Nessun preferito"), tr("Tocca il cuore su un brano per salvarlo qui."))
+                } else {
+                    (self.offline_tracks(), tr("Brani offline"), tr("Nessun brano offline"), tr("Scarica un brano dal suo menu per ascoltarlo senza rete."))
                 };
                 if tracks.is_empty() {
                     out.add(B { kind: K::Empty, title: empty_t.into(), subtitle: empty_b.into(), ..Default::default() });
                     return out;
                 }
-                self.filtered_list(&mut out, tracks, source, &self.libv.filter, self.libv.tags_open, None, s == 2);
+                self.filtered_list(&mut out, tracks, source, &self.libv.filter, self.libv.tags_open, None, s == LIB_OFFLINE);
             }
+        }
+        out
+    }
+
+    /// Cronologia (HistoryScreen di Android): i brani ascoltati, dal più recente.
+    fn build_history(&self, filter: &TagFilter, tags_open: bool) -> Built {
+        let mut out = Built::new();
+        out.back_title = tr("Cronologia").into();
+        let tracks = self.lib.recent(200);
+        if tracks.is_empty() {
+            out.add(B { kind: K::Empty, title: tr("Cronologia vuota").into(), subtitle: tr("I brani che ascolti compariranno qui.").into(), ..Default::default() });
+        } else {
+            self.filtered_list(&mut out, tracks, tr("Cronologia"), filter, tags_open, None, false);
         }
         out
     }
@@ -1968,7 +2061,93 @@ pub fn playlist_url(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::actions::sub_act as actions_sub;
     use crate::timeutil::Date;
+
+    fn playlists(n: usize) -> Vec<PlaylistSummary> {
+        (0..n).map(|i| PlaylistSummary { uid: format!("u{i}"), name: format!("Lista {i}"), source: "local".into(), count: i, thumb: String::new() }).collect()
+    }
+
+    fn opens(a: &Act, uid: &str) -> bool {
+        matches!(a, Act::Open(Target::Local(u)) if u == uid)
+    }
+
+    #[test]
+    fn library_columns_follow_the_page_width() {
+        // Adaptive(100 dp) con 16 ai lati e 12 tra le tessere.
+        for (width, cols) in [(360.0, 3), (412.0, 3), (700.0, 6), (880.0, 7), (1280.0, 11), (1520.0, 13)] {
+            assert_eq!(grid_columns(width), cols, "larghezza {width}");
+        }
+        // Soglia esatta: la seconda colonna entra a 244 px.
+        assert_eq!((grid_columns(243.9), grid_columns(244.0)), (1, 2));
+        // Larghezza non ancora nota o assurda: almeno una colonna.
+        for width in [0.0, -50.0, 1.0] {
+            assert_eq!(grid_columns(width), 1);
+        }
+        // Le tessere non scendono mai sotto i 100 px (dove ci sta almeno una colonna).
+        for width in 144..2000 {
+            let n = grid_columns(width as f32) as f32;
+            assert!((width as f32 - 32.0 - (n - 1.0) * 12.0) / n >= 100.0, "{width}");
+        }
+    }
+
+    #[test]
+    fn library_grid_has_one_block_per_row_and_each_tile_keeps_its_action() {
+        let pls = playlists(200);
+        let mut out = Built::new();
+        playlists_section(&mut out, &pls, 1, 0, true, 3);
+        let rows: Vec<_> = out.blocks.iter().zip(&out.acts).skip(1).collect();
+        // 202 tessere (due fisse) a tre per riga: 68 righe, l'ultima con una sola.
+        assert_eq!(rows.len(), 68);
+        assert!(rows.iter().all(|(b, _)| b.kind == K::LibGrid && b.number == 3 && !b.cards.is_empty() && b.cards.len() <= 3));
+        assert_eq!(rows.iter().map(|(b, _)| b.cards.len()).sum::<usize>(), 202);
+        assert_eq!(rows.iter().filter(|(b, _)| b.flag).count(), 1, "solo la prima riga ha il margine sopra");
+        assert_eq!(out.blocks[0].kind, K::LibHead);
+        assert_eq!(out.blocks[0].title, tf!("{0} playlist", 200));
+        assert_eq!(out.blocks[0].icon, Ic::ListLines);
+        assert!(matches!(out.acts[0], Act::Key("library-view")));
+        // Prima riga: Brani preferiti, Download, la prima playlist.
+        let (first, act) = rows[0];
+        assert_eq!(first.cards[0].title, tr("Brani preferiti"));
+        assert_eq!(first.cards[0].subtitle, count_label(1));
+        assert_eq!((first.cards[0].state, first.cards[1].state, first.cards[2].state), (1, 1, 0));
+        let at = |a: &Act, j| actions_sub(a.clone(), j);
+        assert!(matches!(at(act, 0), Act::KeyN("library-pinned", LIB_FAVORITES)));
+        assert!(matches!(at(act, 1), Act::KeyN("library-pinned", LIB_OFFLINE)));
+        assert!(opens(&at(act, 2), "u0"));
+        assert!(matches!(at(act, 3), Act::None), "tessera che non c'è");
+        // Ogni tessera apre la sua playlist, anche l'ultima.
+        let all: Vec<Act> = rows.iter().flat_map(|(b, a)| (0..b.cards.len() as i32).map(|j| at(a, j))).collect();
+        assert!(all.iter().skip(2).enumerate().all(|(i, a)| opens(a, &format!("u{i}"))));
+    }
+
+    #[test]
+    fn library_list_and_empty_cases() {
+        let mut out = Built::new();
+        playlists_section(&mut out, &playlists(2), 0, 3, false, 11);
+        let kinds: Vec<_> = out.blocks.iter().map(|b| b.kind).collect();
+        assert_eq!(kinds, [K::LibHead, K::Pinned, K::Pinned, K::Browse, K::Browse]);
+        assert_eq!(out.blocks[0].icon, Ic::Grid);
+        assert_eq!(out.blocks[2].subtitle, count_label(3));
+        assert!(matches!(out.acts[1], Act::KeyN("library-pinned", LIB_FAVORITES)));
+        assert!(matches!(out.acts[2], Act::KeyN("library-pinned", LIB_OFFLINE)));
+        // Maniglia per riordinare e menu ⋮, come prima.
+        assert!(out.blocks[3].mode == 2 && out.blocks[3].flag && opens(&out.acts[3], "u0") && opens(&out.acts[4], "u1"));
+        for grid in [true, false] {
+            // Niente di niente: solo il messaggio.
+            let mut out = Built::new();
+            playlists_section(&mut out, &[], 0, 0, grid, 3);
+            assert_eq!(out.blocks.iter().map(|b| b.kind).collect::<Vec<_>>(), [K::Empty]);
+            // Nessuna playlist ma un preferito: restano le tessere fisse.
+            let mut out = Built::new();
+            playlists_section(&mut out, &[], 1, 0, grid, 0);
+            assert_eq!(out.blocks[0].title, tf!("{0} playlist", 0));
+            assert_eq!(out.blocks.len(), 3, "colonne 0 vale 1: due righe da una tessera");
+        }
+        let mut out = Built::new();
+        playlists_section(&mut out, &playlists(1), 0, 0, false, 3);
+        assert_eq!(out.blocks[0].title, tr("1 playlist"));
+    }
 
     #[test]
     fn labels_match_android() {

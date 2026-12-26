@@ -106,6 +106,9 @@ export component AppWindow inherits Window {
     out property <bool> side-wide: root.width >= 900px;
     out property <bool> side-shown: root.side-wide && root.side-open && NowPlaying.has-current;
     property <length> side-w: root.side-shown ? clamp(root.width * 0.28, 300px, 400px) : 0px;
+    // Larghezza della pagina (senza il pannello): Rust ci calcola le colonne della Libreria.
+    out property <length> page-width: root.width - root.side-w;
+    changed page-width => { root.page-resized(); }
     changed side-shown => { root.side-changed(self.side-shown); }
     in property <[Block]> queue-blocks;
     in-out property <length> queue-y;
@@ -121,6 +124,7 @@ export component AppWindow inherits Window {
     callback player-opened(bool);
     callback queue-opened(bool);
     callback side-changed(bool);
+    callback page-resized();
     callback side-toggled(bool);
     // Player, coda e Wrapped sono scuri anche con un tema chiaro: anche menu, finestre e avvisi
     // aperti sopra di loro (PlayerOverlayTheme di Android). Rust rimette i colori del tema.
@@ -208,16 +212,22 @@ export component AppWindow inherits Window {
                 }
                 Text {
                     horizontal-stretch: 1;
+                    min-width: 0px;
                     text: root.back-title;
                     color: Theme.text;
                     font-size: 18px;
                     font-weight: 600;
                     vertical-alignment: center;
                     overflow: elide;
+                    // Con tanti pulsanti (playlist a 360 px) restava solo "…": il nome e' gia'
+                    // scritto grande sotto.
+                    opacity: self.width < 80px && self.preferred-width > self.width ? 0 : 1;
                 }
                 for a[j] in root.back-actions: VerticalLayout {
                     alignment: center;
                     IconBtn {
+                        // Sette pulsanti non stanno in 360 px alla misura piena.
+                        size: min(48px, (root.page-width - 56px) / root.back-actions.length);
                         icon: a.icon;
                         label: a.title;
                         tint: a.selected ? Theme.accent : Theme.text;
@@ -229,8 +239,8 @@ export component AppWindow inherits Window {
                 if i == root.field-at: HorizontalLayout {
                     padding-left: 16px;
                     padding-right: 16px;
-                    padding-top: 4px;
-                    padding-bottom: 4px;
+                    padding-top: root.field-search ? 6px : 4px;
+                    padding-bottom: root.field-search ? 6px : 4px;
                     Field {
                         text <=> root.field-text;
                         placeholder: root.field-placeholder;

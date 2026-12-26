@@ -146,6 +146,8 @@ pub(crate) enum Page {
     Stats { period: Period, offset: i32 },
     Settings(SettingsPage),
     Category { key: String, title: String },
+    /// Cronologia: brani ascoltati, col suo filtro per tag.
+    History { filter: TagFilter, tags_open: bool },
 }
 
 pub(crate) enum SearchState {
@@ -484,6 +486,15 @@ impl App {
         }
     }
 
+    /// Finestra o pannello cambiati di larghezza: la Libreria a griglia si rifà solo se cambia il
+    /// numero di colonne.
+    fn page_resized(&mut self) {
+        let cols = pages::grid_columns(self.ui.get_page_width()) as i32;
+        if self.page.data.iter().any(|b| b.kind == BlockKind::LibGrid && b.number != cols) {
+            self.render();
+        }
+    }
+
     /// Dati della pagina arrivati dalla rete: la lista si ricostruisce da zero alla stessa posizione.
     /// La ListView di Slint stima l'altezza delle righe da quelle già viste: passando da una sola
     /// riga "caricamento" a decine di righe, senza questo i brani di un album comparivano solo
@@ -671,6 +682,10 @@ impl App {
     fn cover_arrived(&mut self, done: covers::Loaded) {
         let (url, size, entry) = model::store(done);
         let ui = self.ui.clone_strong();
+        // Risultato principale: il fondo prende il colore della copertina appena arrivata.
+        if self.page.data.iter().any(|b| b.kind == BlockKind::Top && b.cover == url) {
+            self.render();
+        }
         self.page.cover_arrived(&url, &ui);
         self.fixed.cover_arrived(&url, &ui);
         self.dialog_list.cover_arrived(&url, &ui);
@@ -885,7 +900,7 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("statistiche", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("statistiche", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
@@ -902,6 +917,22 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
         Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
     }) {
         ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
+    // Con HYBRIS_SHOTS_PANEL un brano finto, senza audio: il pannello In riproduzione resta aperto
+    // e si vede la pagina più stretta.
+    if std::env::var_os("HYBRIS_SHOTS_PANEL").is_some() {
+        // Ripetuto: il primo giro di "In riproduzione" (senza brano) lo richiuderebbe.
+        let weak = ui.as_weak();
+        let fake = Box::leak(Box::new(slint::Timer::default()));
+        fake.start(slint::TimerMode::Repeated, Duration::from_millis(300), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let np = ui.global::<NowPlaying>();
+            if !np.get_has_current() {
+                np.set_has_current(true);
+                np.set_title("Canzone di prova".into());
+                np.set_artist("Artista di prova".into());
+            }
+        });
     }
     // Con HYBRIS_SHOTS_PLAY si carica l'ultimo brano ascoltato (e si mette subito in pausa), per
     // vedere mini player e colore Adattivo.
@@ -982,12 +1013,61 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
             // Prepara la schermata successiva.
             match steps.get(i + 1).map(|s| s.0) {
                 Some("cerca") => with_app(|app| app.set_tab(1)),
+                // Ricerche recenti finte (in memoria, niente su disco) e suggerimenti mentre si scrive.
+                Some("cerca-recenti") => with_app(|app| {
+                    use crate::searchhist::{RecentKind, RecentSearch};
+                    let cover = app.lib.recent(1).first().map(|t| t.low_thumb()).unwrap_or_default();
+                    app.set_tab(1);
+                    app.search.focused = true;
+                    app.search.recents = vec![
+                        RecentSearch::new(RecentKind::Query, "lucio dalla", "lucio dalla", "Ricerca", ""),
+                        RecentSearch::new(RecentKind::Song, "a", "Un brano dal titolo davvero molto lungo che non ci sta", "Brano • Artista", &cover),
+                        RecentSearch::new(RecentKind::Artist, "b", "Artista di prova", "Artista", &cover),
+                        RecentSearch::new(RecentKind::Album, "c", "Album senza copertina", "Album • 2025", ""),
+                    ];
+                    app.render_scrolled_top();
+                }),
+                Some("cerca-suggerimenti") => with_app(|app| {
+                    app.set_tab(1);
+                    app.ui.set_field_text("never".into());
+                    app.field_edited("never".into());
+                }),
                 Some("categoria") => with_app(|app| app.open_target(pages::Target::Category { key: "pop".into(), title: tr("Pop").into() })),
                 Some("ricerca") => with_app(|app| {
                     app.set_tab(1);
                     app.search_for("lucio dalla");
                 }),
-                Some("libreria") => with_app(|app| app.set_tab(2)),
+                Some("libreria") => with_app(|app| {
+                    app.set_tab(2);
+                    app.libv.section = pages::LIB_PLAYLISTS;
+                    app.settings.library_grid = true;
+                    app.page.clear();
+                    app.render_scrolled_top();
+                }),
+                // L'altra vista della Libreria (senza salvare la scelta).
+                Some("libreria-elenco") => with_app(|app| {
+                    app.set_tab(2);
+                    app.settings.library_grid = false;
+                    app.page.clear();
+                    app.render_scrolled_top();
+                }),
+                Some("libreria-piu") => with_app(|app| {
+                    app.set_tab(2);
+                    let w = app.ui.get_page_width();
+                    app.on_menu("fixed", "title", 0, 0, w - 60.0, 64.0);
+                }),
+                Some("libreria-altro") => with_app(|app| {
+                    app.close_menu();
+                    app.settings.library_grid = true;
+                    app.page.clear();
+                    app.render_scrolled_top();
+                    let w = app.ui.get_page_width();
+                    app.on_menu("fixed", "title", 0, 1, w - 20.0, 64.0);
+                }),
+                Some("cronologia") => with_app(|app| {
+                    app.close_menu();
+                    app.open_target(pages::Target::History);
+                }),
                 // Pulsanti di una playlist: normali, poi Pausa e Casuale accesi mentre suona, poi in pausa.
                 Some("lista") => with_app(|app| {
                     if let Some(p) = app.lib.playlists().into_iter().find(|p| p.count > 0) {
@@ -1176,6 +1256,7 @@ fn wire(ui: &AppWindow) {
     ui.on_dark_overlay_changed(|on| with_app(move |app| app.set_dark_overlay(on)));
     // Pannello In riproduzione: comparso (finestra allargata, primo brano) → testo e schede.
     ui.on_side_changed(|_| with_app(|app| app.lyrics_visibility_changed()));
+    ui.on_page_resized(|| with_app(|app| app.page_resized()));
     ui.on_side_toggled(|open| {
         with_app(move |app| {
             app.settings.side_panel = open;
@@ -1241,7 +1322,7 @@ mod tests {
             assert_eq!(actual, expected, "{android}");
             checked += 1;
         }
-        assert_eq!(checked, 77);
+        assert_eq!(checked, 79);
         assert!(kotlin.contains("const val DOT = 2.7f"));
         assert!(kotlin.contains("const val STROKE = 1.8f"));
         assert!(Glyph::default().outlined);

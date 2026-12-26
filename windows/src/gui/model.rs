@@ -38,11 +38,13 @@ pub enum Ic {
     Flag,
     Folder,
     Globe,
+    Grid,
     Headphones,
     HeartSolid,
     Image,
     Info,
-    Link,
+    ListLines,
+    More,
     Pause,
     Phone,
     Play,
@@ -84,11 +86,13 @@ pub fn icon(i: &Icons, ic: Ic) -> Glyph {
         Ic::Flag => i.get_flag(),
         Ic::Folder => i.get_folder(),
         Ic::Globe => i.get_globe(),
+        Ic::Grid => i.get_grid(),
         Ic::Headphones => i.get_headphones(),
         Ic::HeartSolid => i.get_heart_solid(),
         Ic::Image => i.get_image(),
         Ic::Info => i.get_info(),
-        Ic::Link => i.get_link(),
+        Ic::ListLines => i.get_list_lines(),
+        Ic::More => i.get_more(),
         Ic::Pause => i.get_pause(),
         Ic::Phone => i.get_phone(),
         Ic::Play => i.get_play(),
@@ -412,6 +416,19 @@ pub fn image(url: &str, size: u32) -> Image {
 
 pub fn cached(url: &str, size: u32) -> Option<CoverEntry> {
     COVERS.with(|c| c.borrow_mut().get(&covers::key(url, size)))
+}
+
+/// Colore scurito della copertina già caricata (None finché non arriva).
+pub fn tone(url: &str, size: u32) -> Option<Rgb> {
+    let e = cached(url, size)?;
+    let [r, g, b] = match e.tint {
+        Some(t) => t,
+        None => {
+            let px = e.image.to_rgba8()?;
+            covers::tone(&image::RgbaImage::from_raw(px.width(), px.height(), px.as_bytes().to_vec())?)
+        }
+    };
+    Some(Rgb(r, g, b))
 }
 
 /// Chiede la copertina (una volta sola). Restituisce true se è già in cache.

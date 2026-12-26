@@ -202,11 +202,16 @@ impl App {
     pub(crate) fn browse_all(&self, out: &mut Built) {
         let cards = CATEGORIES
             .iter()
-            .map(|c| C {
-                title: tr(c.title).into(),
-                cover: self.browse.get(c.playlists[0].0).map(|u| duo_url(c.color, u)).unwrap_or_default(),
-                color: Some(rgb_of(c.color)),
-                ..Default::default()
+            .map(|c| {
+                // Come Android: un po' più scuro dove serve, il nome bianco si deve leggere.
+                let base = crate::theme::readable_on(rgb_of(c.color), Rgb(255, 255, 255), 4.5);
+                let tint = u32::from_be_bytes([0, base.0, base.1, base.2]);
+                C {
+                    title: tr(c.title).into(),
+                    cover: self.browse.get(c.playlists[0].0).map(|u| duo_url(tint, u)).unwrap_or_default(),
+                    color: Some(base),
+                    ..Default::default()
+                }
             })
             .collect();
         let acts = CATEGORIES.iter().map(|c| Act::Open(Target::Category { key: c.key.into(), title: tr(c.title).into() })).collect();

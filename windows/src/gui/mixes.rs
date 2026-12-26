@@ -435,7 +435,7 @@ impl App {
         picks.truncate(8);
         out.section(tr("Mix per te"));
         out.push(
-            B { kind: K::Cards, value: 156.0, cards: picks.iter().map(|(c, p)| card(c, p)).collect(), ..Default::default() },
+            B { kind: K::Cards, value: super::pages::CARD, cards: picks.iter().map(|(c, p)| card(c, p)).collect(), ..Default::default() },
             Act::Cards(Rc::new(picks.iter().map(|(c, _)| Act::Mix(c.key)).collect())),
         );
     }

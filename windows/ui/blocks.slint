@@ -8,7 +8,8 @@ import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptySta
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
     error, buttons, banner, artist, collection, text, about, category, radio, toggle, themes, info, kpis,
-    bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero, eq
+    bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero, eq,
+    segmented, lib-head, lib-grid
 }
 
 // Colori di un'anteprima di tema (Aspetto); `top` è l'alone dell'Adattivo sfumato.
@@ -260,34 +261,37 @@ component TileArt inherits Rectangle {
     }
 }
 
-// "Sfoglia tutto" (BrowseAllGrid di Android): riquadri 16:9 con angoli da 14 px nel colore della
-// categoria, la copertina a destra e il nome in basso a sinistra. Due colonne come sul tablet;
+// "Sfoglia tutto" (BrowseAllGrid di Android): riquadri 2:1 con angoli da 20 px nel colore della
+// categoria, la copertina a destra e il nome in basso a sinistra. Due colonne come sul telefono;
 // con la finestra larga, una colonna in più ogni 300 px.
 component TileGrid inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
-    property <int> cols: max(2, floor((root.width - 40px + 12px) / (300px + 12px)));
-    property <length> cell: (root.width - 40px - (root.cols - 1) * 12px) / root.cols;
-    property <length> tile-h: root.cell * 9 / 16;
+    property <int> cols: max(2, floor((root.width - 32px + 12px) / (300px + 12px)));
+    property <length> cell: (root.width - 32px - (root.cols - 1) * 12px) / root.cols;
+    property <length> tile-h: root.cell / 2;
     property <int> rows: ceil(root.b.cards.length / root.cols);
-    property <length> head: 40px;
-    height: root.head + root.rows * (root.tile-h + 12px) + 4px;
+    property <length> head: 58px;
+    height: root.head + root.rows * (root.tile-h + 12px) - 8px;
     Text {
-        x: 20px;
-        y: 6px;
+        x: 16px;
+        y: 16px;
+        width: parent.width - 32px;
         height: 30px;
         text: root.b.title;
         color: Theme.text;
-        font-size: 20px;
-        font-weight: 700;
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: -0.4px;
         vertical-alignment: center;
+        overflow: elide;
     }
     for c[j] in root.b.cards: Rectangle {
-        x: 20px + Math.mod(j, root.cols) * (root.cell + 12px);
+        x: 16px + Math.mod(j, root.cols) * (root.cell + 12px);
         y: root.head + floor(j / root.cols) * (root.tile-h + 12px);
         width: root.cell;
         height: root.tile-h;
-        border-radius: 14px;
+        border-radius: 20px;
         clip: true;
         background: c.color;
         accessible-role: button;
@@ -304,16 +308,18 @@ component TileGrid inherits Rectangle {
         if tta.has-hover: Rectangle {
             background: #FFFFFF14;
         }
-        Text {
-            x: 13px;
-            y: parent.height - self.height - 11px;
-            width: parent.width - 23px;
+        // Ombra del nome: Slint non sfoca il testo, basta una copia scura spostata di 1 px.
+        for shade in 2: Text {
+            x: 14px;
+            y: parent.height - self.height - 12px + (shade == 0 ? 1px : 0px);
+            width: parent.width - 24px;
             text: c.title;
-            color: #FFFFFF;
+            color: shade == 0 ? (Theme.light ? #00000020 : #00000040) : #FFFFFF;
             font-size: 17px;
             font-weight: 600;
             wrap: word-wrap;
             overflow: elide;
+            accessible-role: none;
         }
         tta := TouchArea {
             mouse-cursor: pointer;
@@ -322,15 +328,156 @@ component TileGrid inherits Rectangle {
     }
 }
 
-// Copertina con titolo e sottotitolo (CoverCard / ArtistCircle / ReleaseCard).
+// Riga di tessere della Libreria a griglia (PlaylistGrid di Android): copertine quadrate con
+// angoli da 12, Brani preferiti e Download col loro colore (state 1). Ogni riga è un blocco, così
+// con molte playlist la lista crea solo quelle in vista. `number` = colonne (da Rust).
+component TileRow inherits Rectangle {
+    in property <Block> b;
+    callback act(string, int);
+    callback menu(string, int, length, length);
+    property <int> cols: max(1, root.b.number);
+    property <length> cell: (root.width - 32px - (root.cols - 1) * 12px) / root.cols;
+    height: row.preferred-height;
+    row := HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: root.b.flag ? 6px : 0px;
+        padding-bottom: 14px;
+        spacing: 12px;
+        alignment: start;
+        for c[j] in root.b.cards: Rectangle {
+            width: root.cell;
+            height: caption.preferred-height;
+            y: 0;
+            accessible-role: button;
+            accessible-label: c.title;
+            accessible-description: c.subtitle;
+            accessible-action-default => { root.act("card", j); }
+            caption := VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                Rectangle {
+                    height: root.cell;
+                    if c.state == 1: Rectangle {
+                        border-radius: 12px;
+                        background: @linear-gradient(135deg, c.color 0%, c.color2 100%);
+                        Icon {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 34px;
+                            height: 34px;
+                            glyph: c.icon;
+                            tint: #FFFFFF;
+                        }
+                    }
+                    if c.state != 1: Cover {
+                        width: parent.width;
+                        height: parent.height;
+                        border-radius: 12px;
+                        source: c.cover;
+                        url: c.cover-url;
+                        size-hint: 192;
+                    }
+                    if ta.has-hover: Rectangle {
+                        border-radius: 12px;
+                        background: #FFFFFF1F;
+                    }
+                }
+                Rectangle { height: 6px; }
+                Text {
+                    text: c.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 500;
+                    wrap: word-wrap;
+                    overflow: elide;
+                    // Due righe al massimo (max-height da solo non le ferma).
+                    height: min(self.preferred-height, 33px);
+                }
+                Text {
+                    text: c.subtitle;
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            ta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.act("card", j); }
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && c.state != 1) {
+                        root.menu("browse", j, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// SegmentedSwitch di Android (PageControls.kt): pillola di CardSurface alta 44, il segmento
+// scelto è una pillola piena del colore del tema che scorre.
+component SegmentedSwitch inherits Rectangle {
+    in property <[Card]> cards;
+    callback picked(int);
+    property <int> sel: root.cards.length > 2 && root.cards[2].selected ? 2 : root.cards.length > 1 && root.cards[1].selected ? 1 : 0;
+    property <length> seg: (root.width - 6px) / max(1, root.cards.length);
+    property <float> pos: root.sel;
+    animate pos { duration: 180ms; easing: ease-out; }
+    height: 44px;
+    border-radius: 22px;
+    background: Theme.card;
+    Rectangle {
+        x: 3px + root.pos * root.seg;
+        y: 3px;
+        width: root.seg;
+        height: 38px;
+        border-radius: 19px;
+        background: Theme.accent;
+    }
+    for c[j] in root.cards: Rectangle {
+        x: 3px + j * root.seg;
+        y: 3px;
+        width: root.seg;
+        height: 38px;
+        border-radius: 19px;
+        background: sta.has-hover && !c.selected ? Theme.hover : transparent;
+        accessible-role: tab;
+        accessible-label: c.title;
+        accessible-item-selected: c.selected;
+        accessible-action-default => { root.picked(j); }
+        Text {
+            x: 4px;
+            width: parent.width - 8px;
+            height: parent.height;
+            text: c.title;
+            color: c.selected ? Theme.on-accent : Theme.text;
+            font-size: 14px;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        sta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(j); }
+        }
+    }
+}
+
+// Copertina con titolo e sottotitolo (CoverCard + CoverCaption di Android): angoli da 12, titolo
+// su due righe al massimo, sottotitolo su una (due per le uscite). Il brano in ascolto ha il
+// titolo nel colore del tema con l'equalizzatore davanti.
 component CoverCard inherits Rectangle {
     in property <Card> c;
     in property <length> size: 156px;
     in property <int> lines: 1;
     callback clicked;
     width: root.size;
-    height: root.size + (root.lines > 1 ? 66px : 50px);
-    border-radius: 10px;
+    height: root.size + (root.lines > 1 ? 72px : 56px);
+    border-radius: 12px;
     background: ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.c.title;
@@ -341,34 +488,50 @@ component CoverCard inherits Rectangle {
         y: 0;
         width: root.size;
         height: root.size;
-        border-radius: root.c.round ? root.size / 2 : 8px;
+        border-radius: root.c.round ? root.size / 2 : 12px;
         source: root.c.cover;
         url: root.c.cover-url;
         size-hint: 192;
         person: root.c.round;
     }
-    Text {
+    VerticalLayout {
         x: 0;
-        y: root.size + 8px;
+        y: root.size + 6px;
         width: root.size;
-        text: root.c.title;
-        color: Theme.text;
-        font-size: 14px;
-        font-weight: 600;
-        overflow: elide;
-        horizontal-alignment: root.c.round ? center : left;
-    }
-    Text {
-        x: 0;
-        y: root.size + 28px;
-        width: root.size;
-        height: root.lines > 1 ? 34px : 17px;
-        text: root.c.subtitle;
-        color: Theme.text-secondary;
-        font-size: 12px;
-        overflow: elide;
-        wrap: root.lines > 1 ? word-wrap : no-wrap;
-        horizontal-alignment: root.c.round ? center : left;
+        height: root.height - self.y;
+        alignment: start;
+        HorizontalLayout {
+            spacing: 5px;
+            if root.c.selected && !root.c.round: VerticalLayout {
+                alignment: start;
+                Icon {
+                    width: 16px;
+                    height: 16px;
+                    glyph: Icons.equalizer;
+                    tint: Theme.accent;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.c.title;
+                color: root.c.selected && !root.c.round ? Theme.accent : Theme.text;
+                font-size: 13px;
+                font-weight: 500;
+                wrap: word-wrap;
+                overflow: elide;
+                height: min(self.preferred-height, 33px);
+                horizontal-alignment: root.c.round ? center : left;
+            }
+        }
+        Text {
+            text: root.c.subtitle;
+            color: Theme.text-secondary;
+            font-size: 12px;
+            overflow: elide;
+            wrap: root.lines > 1 ? word-wrap : no-wrap;
+            height: min(self.preferred-height, root.lines > 1 ? 32px : 16px);
+            horizontal-alignment: root.c.round ? center : left;
+        }
     }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -381,7 +544,7 @@ component CardRow inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
     property <length> w: root.b.value > 0 ? root.b.value * 1px : 156px;
-    property <length> card-h: root.w + (root.b.flag ? 66px : 50px);
+    property <length> card-h: root.w + (root.b.flag ? 72px : 56px);
     height: root.card-h + 4px;
     fl := Flickable {
         width: root.width;
@@ -445,18 +608,18 @@ component CardGrid inherits Rectangle {
     }
 }
 
-// Scorciatoie della Home: due colonne di playlist.
+// Scorciatoie della Home (ShortcutCard di Android): due colonne di playlist.
 component Shortcuts inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
     property <length> cell: (root.width - 32px - 8px) / 2;
-    height: ceil(root.b.cards.length / 2) * 64px + 4px;
+    height: ceil(root.b.cards.length / 2) * 64px + 8px;
     for c[j] in root.b.cards: Rectangle {
         x: 16px + Math.mod(j, 2) * (root.cell + 8px);
-        y: floor(j / 2) * 64px;
+        y: 12px + floor(j / 2) * 64px;
         width: root.cell;
         height: 56px;
-        border-radius: 6px;
+        border-radius: 14px;
         clip: true;
         background: sta.has-hover ? Theme.elevated : Theme.card;
         accessible-role: button;
@@ -468,20 +631,24 @@ component Shortcuts inherits Rectangle {
             width: 56px;
             height: 56px;
             border-radius: 0px;
+            border-top-left-radius: 14px;
+            border-bottom-left-radius: 14px;
             source: c.cover;
             url: c.cover-url;
         }
         Text {
             x: 66px;
+            y: (parent.height - self.height) / 2;
             width: parent.width - 74px;
-            height: parent.height;
+            // Alto quanto il testo, al massimo due righe: con l'allineamento al centro il taglio
+            // si mangiava la prima riga.
+            height: min(self.preferred-height, 33px);
             text: c.title;
             color: Theme.text;
             font-size: 13px;
-            font-weight: 700;
+            font-weight: 600;
             wrap: word-wrap;
             overflow: elide;
-            vertical-alignment: center;
         }
         sta := TouchArea {
             mouse-cursor: pointer;
@@ -497,6 +664,7 @@ component ChipRow inherits Rectangle {
     in property <int> sel-state: -1;
     in property <color> tint: Theme.accent;
     in property <Glyph> icon;
+    in property <length> chip-height: 32px;
     callback act(string, int);
     height: 48px;
     Flickable {
@@ -510,6 +678,7 @@ component ChipRow inherits Rectangle {
             for c[j] in root.cards: VerticalLayout {
                 alignment: center;
                 Chip {
+                    chip-height: root.chip-height;
                     text: c.title;
                     // state 2 senza scelta per stato: riservato a Hybris Pro, più tenue.
                     opacity: root.sel-state < 0 && c.state == 2 ? 0.45 : 1.0;
@@ -657,7 +826,7 @@ component BrowseRow inherits Rectangle {
     property <length> handle-dy: 0px;
     // value > 0: copertina più piccola (48 nelle righe con "+" della playlist, come Android).
     property <length> cover-size: root.b.value > 0 ? root.b.value * 1px : 56px;
-    property <length> pad: root.b.value > 0 ? 6px : 8px;
+    property <length> pad: root.b.mode == 5 ? 0px : root.b.value > 0 ? 6px : 8px;
     height: root.cover-size + 2 * root.pad;
     z: handle-dy != 0 ? 10 : 0;
     background: handle-dy != 0 ? Theme.elevated : ta.has-hover ? Theme.hover : transparent;
@@ -686,12 +855,14 @@ component BrowseRow inherits Rectangle {
             Cover {
                 width: root.cover-size;
                 height: root.cover-size;
-                border-radius: root.b.round ? root.cover-size / 2 : 6px;
+                border-radius: root.b.round ? root.cover-size / 2 : root.b.value == 48 ? 8px : 10px;
                 source: root.b.cover;
                 url: root.b.cover-url;
                 person: root.b.round;
-                // mode 3: testo da cercare (suggerimento o ricerca recente senza immagine)
-                glyph: root.b.mode == 3 ? Icons.search : Icons.none;
+                // Senza immagine (SearchRow di Android): 3 lente, 4 cronologia (testo cercato),
+                // 5 frase suggerita, lente senza riquadro.
+                glyph: root.b.mode == 3 || root.b.mode == 5 ? Icons.search : root.b.mode == 4 ? Icons.history : Icons.none;
+                fill: root.b.mode == 5 ? transparent : root.b.mode == 3 || root.b.mode == 4 ? Theme.card : Theme.elevated;
             }
         }
         VerticalLayout {
@@ -703,7 +874,7 @@ component BrowseRow inherits Rectangle {
                 active: ta.has-hover;
                 color: root.b.current ? Theme.accent : Theme.text;
                 font-size: 16px;
-                font-weight: 500;
+                font-weight: root.b.current ? 700 : 500;
             }
             if root.b.subtitle != "": ScrollText {
                 text: root.b.subtitle;
@@ -1147,58 +1318,47 @@ export component BlockView inherits VerticalLayout {
         height: root.block.value * 1px;
     }
     // Intestazione della Home (HomeHeader di Android): il logo a sinistra, dove Spotify mette la
-    // foto profilo, e i filtri Tutto / Playlist / Brani con "Playlist" esattamente al centro.
+    // foto profilo, e il segmentato Tutto / Playlist / Brani al centro della finestra.
     if root.block.kind == BlockKind.logo: Rectangle {
-        height: 60px;
+        height: 64px;
         HybrisMark {
             x: 16px;
-            y: (parent.height - self.height) / 2;
+            y: 8px + (56px - self.height) / 2;
             size: 30px;
         }
-        if root.block.cards.length >= 3: Rectangle {
-            width: parent.width;
-            height: parent.height;
-            property <length> gap: 8px;
-            property <length> mid-x: max(self.width / 2 - p1.width / 2, 58px + p0.width + self.gap);
-            p0 := Chip {
-                x: parent.mid-x - parent.gap - self.width;
-                y: (parent.height - self.height) / 2;
-                width: self.min-width;
-                text: root.block.cards[0].title;
-                selected: root.block.cards[0].selected;
-                clicked => { root.act("pill", 0); }
-            }
-            p1 := Chip {
-                x: parent.mid-x;
-                y: (parent.height - self.height) / 2;
-                width: self.min-width;
-                text: root.block.cards[1].title;
-                selected: root.block.cards[1].selected;
-                clicked => { root.act("pill", 1); }
-            }
-            Chip {
-                x: parent.mid-x + p1.width + parent.gap;
-                y: (parent.height - self.height) / 2;
-                width: self.min-width;
-                text: root.block.cards[2].title;
-                selected: root.block.cards[2].selected;
-                clicked => { root.act("pill", 2); }
-            }
+        SegmentedSwitch {
+            width: min(264px, parent.width - 120px);
+            x: (parent.width - self.width) / 2;
+            y: 14px;
+            cards: root.block.cards;
+            picked(j) => { root.act("pill", j); }
         }
     }
+    // Musica o Podcast in Cerca.
+    if root.block.kind == BlockKind.segmented: Rectangle {
+        height: 56px;
+        SegmentedSwitch {
+            width: min(264px, parent.width - 32px);
+            x: (parent.width - self.width) / 2;
+            y: 6px;
+            cards: root.block.cards;
+            picked(j) => { root.act("pill", j); }
+        }
+    }
+    // ScreenHeader di Android: titolo 28, azioni e logo. Le azioni con state 1 aprono un menu.
     if root.block.kind == BlockKind.title: HorizontalLayout {
         padding-left: 16px;
-        padding-right: 8px;
-        padding-top: 16px;
-        padding-bottom: 8px;
-        min-height: 64px;
+        padding-right: 12px;
+        padding-top: 8px;
+        height: 64px;
+        spacing: 2px;
         Text {
             horizontal-stretch: 1;
             text: root.block.title;
             color: Theme.text;
-            font-size: 26px;
-            font-weight: 800;
-            letter-spacing: -0.5px;
+            font-size: 28px;
+            font-weight: 700;
+            letter-spacing: -0.4px;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -1208,17 +1368,121 @@ export component BlockView inherits VerticalLayout {
                 icon: c.icon;
                 label: c.title;
                 tint: c.selected ? Theme.accent : Theme.text;
-                clicked => { root.act("icon", j); }
+                clicked => {
+                    if (c.state == 1) {
+                        root.menu("title", j, self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height);
+                    } else {
+                        root.act("icon", j);
+                    }
+                }
             }
         }
         VerticalLayout {
             alignment: center;
-            padding-left: 6px;
+            padding-left: 4px;
             padding-right: 4px;
             HybrisMark { size: 28px; }
         }
     }
-    if root.block.kind == BlockKind.section: HorizontalLayout {
+    // Riga "N playlist" con il pulsante che passa tra griglia ed elenco (LibraryScreen di Android).
+    if root.block.kind == BlockKind.lib-head: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        height: 48px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.block.title;
+            color: Theme.text-secondary;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            IconBtn {
+                icon: root.block.icon;
+                icon-size: 22px;
+                tint: Theme.text-secondary;
+                label: root.block.extra;
+                clicked => { root.act("toggle", 0); }
+            }
+        }
+    }
+    if root.block.kind == BlockKind.lib-grid: TileRow {
+        b: root.block;
+        act(k, s) => { root.act(k, s); }
+        menu(k, s, x, y) => { root.menu(k, s, x, y); }
+    }
+    // Sezione con "Vedi tutto" (mode 2): tutta la riga si tocca.
+    if root.block.kind == BlockKind.section && root.block.mode == 2: Rectangle {
+        height: 70px;
+        Rectangle {
+            y: 14px;
+            height: parent.height - 14px;
+            background: mta.has-hover ? Theme.hover : transparent;
+            accessible-role: button;
+            accessible-label: root.block.title + ", " + root.block.meta;
+            accessible-action-default => { root.act("more", 0); }
+            mta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.act("more", 0); }
+            }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 10px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.block.title;
+                    color: Theme.text;
+                    font-size: 22px;
+                    font-weight: 800;
+                    letter-spacing: -0.4px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.block.meta;
+                    color: Theme.text-secondary;
+                    font-size: 13px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        width: 20px;
+                        height: 20px;
+                        glyph: Icons.chevron;
+                        tint: Theme.text-secondary;
+                    }
+                }
+            }
+        }
+    }
+    // "Ricerche recenti" con "Cancella" (mode 3).
+    if root.block.kind == BlockKind.section && root.block.mode == 3: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 4px;
+        padding-top: 8px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.block.title;
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 700;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        TextBtn {
+            text: root.block.meta;
+            tint: Theme.text-secondary;
+            clicked => { root.act("more", 0); }
+        }
+    }
+    if root.block.kind == BlockKind.section && root.block.mode < 2: HorizontalLayout {
         padding-left: 16px;
         padding-right: 8px;
         padding-top: 26px;
@@ -1296,6 +1560,7 @@ export component BlockView inherits VerticalLayout {
     }
     if root.block.kind == BlockKind.chips: ChipRow {
         cards: root.block.cards;
+        chip-height: root.block.value > 0 ? root.block.value * 1px : 32px;
         act(k, s) => { root.act(k, s); }
     }
     if root.block.kind == BlockKind.eq: EqBands {
@@ -1312,29 +1577,39 @@ export component BlockView inherits VerticalLayout {
         act(k, s) => { root.act(k, s); }
         menu(k, s, x, y) => { root.menu(k, s, x, y); }
     }
+    // TopResultCard di Android: sfuma dal colore della copertina (flag2) al fondo delle schede.
     if root.block.kind == BlockKind.top: Rectangle {
-        height: 128px;
+        height: 116px;
         Rectangle {
             x: 16px;
             y: 0;
             width: parent.width - 32px;
-            height: 128px;
-            border-radius: 12px;
-            background: tta.has-hover ? Theme.elevated : Theme.card;
+            height: 116px;
+            border-radius: 20px;
+            background: Theme.card;
             accessible-role: button;
             accessible-label: root.block.title;
+            accessible-description: root.block.subtitle;
             accessible-action-default => { root.act("open", 0); }
+            if root.block.flag2: Rectangle {
+                border-radius: 20px;
+                background: @linear-gradient(90deg, root.block.color 0%, root.block.color2 100%);
+            }
+            if tta.has-hover: Rectangle {
+                border-radius: 20px;
+                background: Theme.hover;
+            }
             tta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.act("open", 0); }
             }
             HorizontalLayout {
-                padding: 16px;
-                spacing: 16px;
+                padding: 12px;
+                spacing: 14px;
                 Cover {
-                    width: 96px;
-                    height: 96px;
-                    border-radius: root.block.round ? 48px : 8px;
+                    width: 92px;
+                    height: 92px;
+                    border-radius: root.block.round ? 46px : 12px;
                     source: root.block.cover;
                     url: root.block.cover-url;
                     size-hint: 192;
@@ -1346,14 +1621,16 @@ export component BlockView inherits VerticalLayout {
                     spacing: 4px;
                     Text {
                         text: root.block.title;
-                        color: Theme.text;
-                        font-size: 22px;
+                        color: root.block.current ? Theme.accent : Theme.text;
+                        font-size: 18px;
                         font-weight: 700;
+                        wrap: word-wrap;
                         overflow: elide;
+                        height: min(self.preferred-height, 46px);
                     }
                     Text {
                         text: root.block.subtitle;
-                        color: Theme.text-secondary;
+                        color: Theme.text.with-alpha(0.85);
                         font-size: 14px;
                         overflow: elide;
                     }
@@ -1400,7 +1677,35 @@ export component BlockView inherits VerticalLayout {
         button: @tr("ui" => "Riprova");
         clicked => { root.act("retry", 0); }
     }
-    if root.block.kind == BlockKind.buttons: HorizontalLayout {
+    // Home vuota (flag): pulsanti centrati, alti 48; se non ci stanno in fila vanno uno sotto l'altro.
+    if root.block.kind == BlockKind.buttons && root.block.flag: Rectangle {
+        property <bool> wide: self.width >= 440px;
+        height: self.wide ? 64px : 16px + root.block.cards.length * 58px - 10px;
+        if self.wide: HorizontalLayout {
+            padding: 8px;
+            spacing: 10px;
+            alignment: center;
+            for c[j] in root.block.cards: Pill {
+                text: c.title;
+                style: c.state == 0 ? 0 : 3;
+                pill-height: 48px;
+                clicked => { root.act("button", j); }
+            }
+        }
+        if !self.wide: VerticalLayout {
+            padding: 8px;
+            padding-left: 32px;
+            padding-right: 32px;
+            spacing: 10px;
+            for c[j] in root.block.cards: Pill {
+                text: c.title;
+                style: c.state == 0 ? 0 : 3;
+                pill-height: 48px;
+                clicked => { root.act("button", j); }
+            }
+        }
+    }
+    if root.block.kind == BlockKind.buttons && !root.block.flag: HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 8px;
@@ -1413,60 +1718,61 @@ export component BlockView inherits VerticalLayout {
         }
     }
     // Striscia compatta del Wrapped (WrappedBannerCard di Android 1.21): una riga sola.
+    // Wrapped settimanale (WrappedBannerCard di Android): Home e Statistiche.
     if root.block.kind == BlockKind.banner: Rectangle {
-        height: 44px;
-        // Colori dal tema, non dal blocco: con Adattivo sfumano insieme al resto dell'app invece
-        // di scattare a sfumatura finita.
-        property <color> ink: Theme.cta-ink;
+        height: 82px;
         Rectangle {
             x: 16px;
-            y: 8px;
+            y: 18px;
             width: parent.width - 32px;
-            height: 36px;
-            border-radius: 12px;
-            background: @linear-gradient(90deg, Theme.cta1 0%, Theme.cta2 100%);
+            height: 64px;
+            border-radius: 20px;
+            background: bta.has-hover ? Theme.elevated : Theme.card;
             accessible-role: button;
             accessible-label: root.block.title;
+            accessible-description: root.block.subtitle;
             accessible-action-default => { root.act("open", 0); }
             HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 10px;
-                spacing: 8px;
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 14px;
                 VerticalLayout {
                     alignment: center;
                     Icon {
-                        width: 16px;
-                        height: 16px;
+                        width: 24px;
+                        height: 24px;
                         glyph: Icons.smart;
-                        tint: ink;
+                        tint: Theme.accent;
                     }
                 }
-                Text {
-                    text: root.block.title;
-                    color: ink;
-                    font-size: 13px;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Text {
+                VerticalLayout {
                     horizontal-stretch: 1;
-                    text: "·  " + root.block.subtitle;
-                    color: ink.with-alpha(0.8);
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
+                    alignment: center;
+                    Text {
+                        text: root.block.title;
+                        color: Theme.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.block.subtitle;
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
                     Icon {
-                        width: 18px;
-                        height: 18px;
+                        width: 22px;
+                        height: 22px;
                         glyph: Icons.chevron;
-                        tint: ink;
+                        tint: Theme.text-secondary;
                     }
                 }
             }
-            TouchArea {
+            bta := TouchArea {
                 mouse-cursor: pointer;
                 clicked => { root.act("open", 0); }
             }
@@ -1578,8 +1884,9 @@ export component BlockView inherits VerticalLayout {
         }
     }
     // Riga fissa della libreria (PinnedLibraryRow): riquadro 56 a sfumatura con l'icona, titolo e conteggio.
+    // Brani preferiti e Download nell'elenco (PinnedLibraryRow di Android).
     if root.block.kind == BlockKind.pinned: Rectangle {
-        height: 72px;
+        height: 64px;
         background: pta.has-hover ? Theme.hover : transparent;
         accessible-role: button;
         accessible-label: root.block.title;
@@ -1592,19 +1899,19 @@ export component BlockView inherits VerticalLayout {
         HorizontalLayout {
             padding-left: 16px;
             padding-right: 16px;
-            padding-top: 8px;
-            padding-bottom: 8px;
+            padding-top: 6px;
+            padding-bottom: 6px;
             spacing: 12px;
             Rectangle {
-                width: 56px;
-                height: 56px;
-                border-radius: 4px;
+                width: 52px;
+                height: 52px;
+                border-radius: 10px;
                 background: @linear-gradient(135deg, root.block.color 0%, root.block.color2 100%);
                 Icon {
-                    x: 15px;
-                    y: 15px;
-                    width: 26px;
-                    height: 26px;
+                    x: 14px;
+                    y: 14px;
+                    width: 24px;
+                    height: 24px;
                     glyph: root.block.icon;
                     tint: #FFFFFF;
                 }

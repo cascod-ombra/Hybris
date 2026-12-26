@@ -72,6 +72,9 @@ pub struct Settings {
     /// Paese delle Tendenze in Home: "" = dalla lingua, oppure "IT", "US", "FR", "ES".
     #[serde(default)]
     pub country: String,
+    /// Libreria › Playlist a griglia (come Android, di base) o a elenco. Manca nei file delle
+    /// versioni prima → griglia.
+    pub library_grid: bool,
 }
 
 impl Default for Settings {
@@ -100,6 +103,7 @@ impl Default for Settings {
             volume_curve: true,
             language: String::new(),
             country: String::new(),
+            library_grid: true,
         }
     }
 }
@@ -247,6 +251,31 @@ mod tests {
         assert_eq!(s.active_theme(true), "adattivo_pieno");
         std::fs::remove_file(p).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn library_view_is_saved_and_old_files_get_the_grid() {
+        let dir = std::env::temp_dir().join(format!("hybris-libreria-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("settings.json");
+        // File nuovo, assente o illeggibile: griglia, come Android.
+        assert!(Settings::load_from(&p).library_grid);
+        std::fs::write(&p, "{non json").unwrap();
+        assert!(Settings::load_from(&p).library_grid);
+        // File di una versione precedente, senza la chiave: griglia, e il resto resta com'era.
+        std::fs::write(&p, r#"{"theme":"cyan","volumeCurve":true,"language":"fr","sidePanel":false}"#).unwrap();
+        let mut s = Settings::load_from(&p);
+        assert!(s.library_grid);
+        assert_eq!((s.theme.as_str(), s.language.as_str(), s.side_panel), ("cyan", "fr", false));
+        // La scelta dell'elenco si salva e si rilegge; poi di nuovo griglia.
+        for grid in [false, true] {
+            s.library_grid = grid;
+            s.save_to(&p).unwrap();
+            assert!(std::fs::read_to_string(&p).unwrap().contains(&format!("\"libraryGrid\": {grid}")));
+            s = Settings::load_from(&p);
+            assert_eq!(s.library_grid, grid);
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

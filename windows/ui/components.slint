@@ -190,9 +190,10 @@ export component Cover inherits Rectangle {
     in property <bool> on-dark;
     /// Icona al posto della copertina quando manca (vuota: nota o persona).
     in property <Glyph> glyph;
+    /// Fondo di chi non ha copertina.
+    in property <color> fill: root.on-dark ? Theme.dark-elevated : Theme.elevated;
     border-radius: 10px;
     clip: true;
-    background: root.on-dark ? Theme.dark-elevated : Theme.elevated;
     init => {
         if (root.url != "" && root.source.width == 0) {
             Bridge.need-cover(root.url, root.size-hint);
@@ -209,6 +210,16 @@ export component Cover inherits Rectangle {
         if (root.missing) {
             Bridge.need-cover(root.url, root.size-hint);
         }
+    }
+    // Fondo di chi non ha copertina: un rettangolo suo, perche' quello di un rettangolo che
+    // ritaglia (clip) il renderer Leggero lo disegna con gli angoli vivi.
+    if root.source.width == 0: Rectangle {
+        border-radius: root.border-radius;
+        border-top-left-radius: root.border-top-left-radius;
+        border-top-right-radius: root.border-top-right-radius;
+        border-bottom-left-radius: root.border-bottom-left-radius;
+        border-bottom-right-radius: root.border-bottom-right-radius;
+        background: root.fill;
     }
     if root.source.width == 0: Icon {
         width: root.width * 0.45;
@@ -295,9 +306,11 @@ export component Chip inherits Rectangle {
     in property <bool> selected;
     in property <color> tint: Theme.accent;
     in property <Glyph> icon;
+    // 36 per i chip di Cerca e Libreria (PillChip di Android), 32 altrove.
+    in property <length> chip-height: 32px;
     callback clicked;
     // Pillola piena col colore del tema quando attiva, grigia altrimenti (PillChip di Android).
-    height: 32px;
+    height: root.chip-height;
     min-width: lbl.preferred-width + (root.icon != Icons.none ? 50px : 28px);
     border-radius: root.height / 2;
     background: root.selected ? root.tint : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.08);
@@ -364,7 +377,8 @@ export component HybrisMark inherits Rectangle {
 }
 
 // Pulsante a pillola: pieno (accent), con bordo o tenue.
-// style: 0 pieno, 1 bordo, 2 tenue (sfondo elevato).
+// style: 0 pieno, 1 bordo, 2 tenue (sfondo elevato), 3 vetro (TextPrimary al 12 %, OutlinedButton
+// di Android).
 export component Pill inherits Rectangle {
     in property <string> text;
     in property <Glyph> icon;
@@ -382,7 +396,7 @@ export component Pill inherits Rectangle {
     border-radius: root.pill-height / 2;
     opacity: root.enabled ? 1 : 0.4;
     background: root.on-story ? (root.style == 0 ? (ta.has-hover ? #E6E6E6 : #FFFFFF) : (ta.has-hover ? #FFFFFF33 : #FFFFFF1F))
-        : root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 2 ? (ta.has-hover ? Theme.elevated.mix(Theme.text, 0.9) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
+        : root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 3 ? Theme.text.with-alpha(ta.has-hover ? 0.18 : 0.12) : root.style == 2 ? (ta.has-hover ? Theme.elevated.mix(Theme.text, 0.9) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
     border-width: root.style == 1 && !root.on-story ? 1px : 0px;
     border-color: root.active ? Theme.accent : Theme.outline;
     animate border-color { duration: Theme.fading ? 0ms : 200ms; }
@@ -504,8 +518,9 @@ export component Field inherits Rectangle {
         if root.icon != Icons.none: VerticalLayout {
             alignment: center;
             Icon {
-                width: 24px;
-                height: 24px;
+                // Ricerca: lente da 22 (SearchField di Android).
+                width: root.search ? 22px : 24px;
+                height: self.width;
                 glyph: root.icon;
                 tint: Theme.text-secondary;
             }
@@ -574,7 +589,7 @@ export component EmptyState inherits VerticalLayout {
     Text {
         text: root.title;
         color: Theme.text;
-        font-size: 20px;
+        font-size: 18px;
         font-weight: 700;
         horizontal-alignment: center;
         wrap: word-wrap;

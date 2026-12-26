@@ -37,7 +37,15 @@ pub struct MenuItem {
     pub action: MenuAction,
 }
 
+#[derive(Debug, PartialEq)]
 pub enum MenuAction {
+    /// Menu + e ⋮ della Libreria (LibraryScreen di Android).
+    NewPlaylist,
+    Import,
+    AddFiles,
+    History,
+    Stats,
+    Reorder,
     PlayNext(Track),
     Enqueue(Track),
     Links(Track),
@@ -105,6 +113,32 @@ thread_local! {
     static STORY: RefCell<Option<Story>> = const { RefCell::new(None) };
 }
 
+/// Le voci di + (`which` 0) e di ⋮ (1) della Libreria. "Riordina a mano" serve solo con almeno
+/// due playlist e quando non si è già nell'elenco (dove ci sono le maniglie).
+pub(super) fn library_menu(which: i32, playlists: usize, grid: bool, section: usize) -> Vec<MenuItem> {
+    let item = |label: &str, action| MenuItem { label: label.into(), action };
+    if which == 0 {
+        return vec![
+            item(tr("Nuova playlist"), MenuAction::NewPlaylist),
+            item(tr("Importa da YouTube o Spotify"), MenuAction::Import),
+            item(tr("Aggiungi i tuoi file"), MenuAction::AddFiles),
+        ];
+    }
+    let mut v = vec![item(tr("Cronologia"), MenuAction::History), item(tr("Statistiche"), MenuAction::Stats)];
+    if playlists > 1 && (grid || section != pages::LIB_PLAYLISTS) {
+        v.push(item(tr("Riordina a mano"), MenuAction::Reorder));
+    }
+    v
+}
+
+/// L'azione dell'elemento `sub` di un blocco a più elementi (tessere), altrimenti quella del blocco.
+pub(super) fn sub_act(a: Act, sub: i32) -> Act {
+    match a {
+        Act::Cards(v) => v.get(sub.max(0) as usize).cloned().unwrap_or(Act::None),
+        a => a,
+    }
+}
+
 fn card(title: &str) -> C {
     C { title: title.into(), ..Default::default() }
 }
@@ -145,6 +179,12 @@ impl App {
                     SortKey::Tag => icons.get_tag(),
                 },
                 MovePlaylist(_, d) => if *d < 0 { icons.get_arrow_up() } else { icons.get_arrow_down() },
+                NewPlaylist => icons.get_add(),
+                Import => icons.get_link(),
+                AddFiles => icons.get_folder(),
+                History => icons.get_history(),
+                Stats => icons.get_chart(),
+                Reorder => icons.get_drag(),
                 Rename(_) => icons.get_edit(),
                 Delete(_) | DeleteDownload(_) => icons.get_delete(),
                 Download(_) => icons.get_download(),
@@ -163,7 +203,11 @@ impl App {
             }
             super::MenuEntry { label: m.label.as_str().into(), icon, trailing, accessible_label: accessible_label.into() }
         }).collect();
-        ms.set_heading(if matches!(items.first().map(|m| &m.action), Some(MenuAction::Sort(..))) { tr("Ordina per").into() } else { "".into() });
+        ms.set_heading(match items.first().map(|m| &m.action) {
+            Some(MenuAction::Sort(..)) => tr("Ordina per").into(),
+            Some(MenuAction::NewPlaylist) => tr("Aggiungi").into(),
+            _ => "".into(),
+        });
         ms.set_items(ModelRc::new(VecModel::from(rows)));
         ms.set_x(x);
         ms.set_y(y);
@@ -194,9 +238,11 @@ impl App {
         }
     }
 
-    pub fn on_menu(&mut self, list: &str, kind: &str, block: usize, _sub: i32, x: f32, y: f32) {
-        let act = self.list_act(list, block).inner();
+    pub fn on_menu(&mut self, list: &str, kind: &str, block: usize, sub: i32, x: f32, y: f32) {
+        // Il + e il ⋮ del titolo passano `sub` come numero del pulsante; le tessere come elemento.
+        let act = if kind == "title" { self.list_act(list, block) } else { sub_act(self.list_act(list, block), sub).inner() };
         let items = match (kind, act) {
+            ("title", Act::Key("library-title")) => library_menu(sub, self.lib.playlists().len(), self.settings.library_grid, self.libv.section),
             // Puntata di podcast: niente playlist, tag né download, si salva in Libreria › Podcast.
             ("track", Act::Track(t)) if self.lib.is_podcast(&t.track().id) => {
                 let trk = t.track().clone();
@@ -298,6 +344,16 @@ impl App {
         self.ui.global::<MenuState>().set_open(false);
         let Some(item) = items.into_iter().nth(i) else { return };
         match item.action {
+            MenuAction::NewPlaylist => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new(), move_from: None }),
+            MenuAction::Import => self.open_import(),
+            MenuAction::AddFiles => self.library_section(pages::LIB_FILES),
+            MenuAction::History => self.open_target(Target::History),
+            MenuAction::Stats => self.open_target(Target::Stats),
+            MenuAction::Reorder => {
+                self.settings.library_grid = false;
+                self.save_settings();
+                self.library_section(pages::LIB_PLAYLISTS);
+            }
             MenuAction::PlayNext(t) | MenuAction::Enqueue(t) if !crate::personal::is_here(&t.id) => {
                 self.toast(tr("Questo file è solo sull'altro dispositivo"));
             }
@@ -457,6 +513,7 @@ impl App {
             Target::Stats => Page::Stats { period: Period::Week, offset: 0 },
             Target::Settings(s) => Page::Settings(s),
             Target::Category { key, title } => Page::Category { key, title },
+            Target::History => Page::History { filter: TagFilter::default(), tags_open: false },
         };
         self.open(page);
     }
@@ -566,11 +623,11 @@ impl App {
         match (k, kind) {
             ("retry", _) => self.retry_top(),
             ("home-filter", "pill") => {
-                // Toccare di nuovo il filtro attivo torna a "Tutto" (come Android).
-                let f = j.min(2) as u8;
-                self.home_filter = if self.home_filter == f && f != 0 { 0 } else { f };
+                // Segmentato come su Android: si sceglie, ritoccarlo non cambia niente.
+                self.home_filter = j.min(2) as u8;
                 self.render();
             }
+            ("history", _) => self.open_target(Target::History),
             ("welcome", "button") => {
                 if j == 0 {
                     self.set_tab(1);
@@ -584,12 +641,11 @@ impl App {
                 self.save_recents();
                 self.render();
             }
-            ("search-filter", "chip") => {
-                // 0 e 1: Musica o Podcast; poi i filtri della musica.
-                match j {
-                    0 => self.search.podcast = false,
-                    1 => self.search.podcast = true,
-                    _ => self.search.filter = SearchFilter::ALL[(j - 2).min(4)],
+            ("search-mode", "pill") | ("search-filter", "chip") => {
+                if k == "search-mode" {
+                    self.search.podcast = j == 1;
+                } else {
+                    self.search.filter = SearchFilter::ALL[j.min(4)];
                 }
                 if !self.search.query.trim().is_empty() {
                     self.do_search();
@@ -597,11 +653,13 @@ impl App {
                     self.render();
                 }
             }
-            ("library-title", "icon") => match j {
-                0 => self.open_target(Target::Stats),
-                1 => self.open_import(),
-                _ => self.open_dialog(Dialog::NewPlaylist { tracks: Vec::new(), move_from: None }),
-            },
+            ("library-view", "toggle") => {
+                self.settings.library_grid = !self.settings.library_grid;
+                self.save_settings();
+                // Altre righe e altre altezze: la lista riparte da zero, in cima.
+                self.page.clear();
+                self.render_scrolled_top();
+            }
             ("personal-add", "button") => self.personal_add(j),
             ("personal-source", "button") => {
                 if let Some(s) = crate::personal::snapshot().sources.get(j).cloned() {
@@ -609,19 +667,11 @@ impl App {
                     std::thread::spawn(move || crate::personal::remove(&s.path));
                 }
             }
-            ("library-pinned", _) => {
-                self.libv.section = j.clamp(1, 2);
-                self.libv.filter = TagFilter::default();
-                self.libv.tags_open = false;
-                self.render_scrolled_top();
-            }
+            ("library-pinned", _) => self.library_section(j.clamp(pages::LIB_FAVORITES, pages::LIB_OFFLINE)),
             ("library-section", "chip") => {
                 // Toccare di nuovo la sezione aperta torna a Playlist (come Android).
-                let s = j.min(5);
-                self.libv.section = if self.libv.section == s && s != 0 { 0 } else { s };
-                self.libv.filter = TagFilter::default();
-                self.libv.tags_open = false;
-                self.render_scrolled_top();
+                let s = j.min(pages::LIB_FILES);
+                self.library_section(if self.libv.section == s { pages::LIB_PLAYLISTS } else { s });
             }
             ("tags", _) => self.tag_filter_act(kind, j),
             ("artist-head", _) => self.artist_head(kind),
@@ -886,13 +936,21 @@ impl App {
         }
     }
 
+    /// Apre una sezione della Libreria, senza filtri e in cima.
+    fn library_section(&mut self, section: usize) {
+        self.libv.section = section;
+        self.libv.filter = TagFilter::default();
+        self.libv.tags_open = false;
+        self.render_scrolled_top();
+    }
+
     /// Mette il cursore nel campo in alto (ricerca), anche se nasce solo al prossimo disegno.
     fn focus_field(&self) {
         self.ui.set_field_autofocus(true);
         self.ui.set_field_focus(self.ui.get_field_focus() + 1);
     }
 
-    fn render_scrolled_top(&mut self) {
+    pub(super) fn render_scrolled_top(&mut self) {
         self.render();
         self.ui.set_page_y(0.0);
     }
@@ -1172,11 +1230,13 @@ impl App {
         let empty = BTreeSet::new();
         let (tracks, filter) = match self.stack.last() {
             Some((Page::Local(v), _)) => (self.lib.playlist_tracks(&v.uid), v.filter.clone()),
+            Some((Page::History { filter, .. }, _)) => (self.lib.recent(200), filter.clone()),
             _ => (
                 match self.libv.section {
-                    1 => self.lib.favorites(),
-                    2 => self.offline_tracks(),
-                    _ => self.lib.recent(200),
+                    pages::LIB_FAVORITES => self.lib.favorites(),
+                    pages::LIB_OFFLINE => self.offline_tracks(),
+                    pages::LIB_FILES => crate::personal::snapshot().entries.iter().map(crate::personal::to_track).collect(),
+                    _ => Vec::new(),
                 },
                 self.libv.filter.clone(),
             ),
@@ -1188,6 +1248,7 @@ impl App {
         let available = self.available_tags();
         let (filter, open) = match self.stack.last_mut() {
             Some((Page::Local(v), _)) => (&mut v.filter, &mut v.tags_open),
+            Some((Page::History { filter, tags_open }, _)) => (filter, tags_open),
             _ => (&mut self.libv.filter, &mut self.libv.tags_open),
         };
         match kind {
@@ -2545,4 +2606,24 @@ fn query_recent(res: &SearchResult) -> crate::searchhist::RecentSearch {
         ),
     };
     crate::searchhist::RecentSearch::new(crate::searchhist::RecentKind::Query, q, q, &what, &thumb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_menus_offer_what_android_offers() {
+        let actions = |which, pls, grid, section| library_menu(which, pls, grid, section).into_iter().map(|m| m.action).collect::<Vec<_>>();
+        use MenuAction::*;
+        assert_eq!(actions(0, 0, true, 0), [NewPlaylist, Import, AddFiles]);
+        assert_eq!(actions(1, 2, true, pages::LIB_PLAYLISTS), [History, Stats, Reorder]);
+        // Nell'elenco le maniglie ci sono già; da un'altra sezione ci si arriva.
+        assert_eq!(actions(1, 2, false, pages::LIB_PLAYLISTS), [History, Stats]);
+        assert_eq!(actions(1, 2, false, pages::LIB_PODCAST), [History, Stats, Reorder]);
+        // Con meno di due playlist non c'è niente da riordinare.
+        for n in [0, 1] {
+            assert_eq!(actions(1, n, true, pages::LIB_PLAYLISTS), [History, Stats]);
+        }
+    }
 }
