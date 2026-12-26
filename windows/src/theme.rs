@@ -1,5 +1,4 @@
-//! I sei temi di Android (Theme.kt): Verde e Oro con le palette storiche, gli altri derivati da un
-//! solo colore con le stesse mescolanze.
+//! Temi di Hybris. Chiavi e ordine di Theme.kt, colori e contrasti di Palettes.kt.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -9,7 +8,7 @@ impl Rgb {
         Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
     }
 
-    /// Come `lerp` di Compose sui canali sRGB.
+    /// Interpolazione sRGB per immagini e composizione con opacità.
     pub fn lerp(self, o: Rgb, t: f32) -> Rgb {
         let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
         Rgb(m(self.0, o.0), m(self.1, o.1), m(self.2, o.2))
@@ -18,14 +17,16 @@ impl Rgb {
     /// Come `animateColorAsState` di Compose: la sfumatura passa per lo spazio Oklab, così a metà
     /// strada tra due tinte lontane il colore resta luminoso invece di sporcarsi di grigio.
     pub fn lerp_oklab(self, o: Rgb, t: f32) -> Rgb {
+        if self == o || t <= 0.0 { return self; }
+        if t >= 1.0 { return o; }
         let (a, b) = (self.oklab(), o.oklab());
-        let mix = |x: f32, y: f32| x + (y - x) * t;
-        Rgb::from_oklab([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])])
+        let mix = |x: f64, y: f64| x + (y - x) * t as f64;
+        Rgb::channels(Rgb::from_oklab([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]))
     }
 
-    fn oklab(self) -> [f32; 3] {
+    fn oklab(self) -> [f64; 3] {
         let lin = |c: u8| {
-            let c = c as f32 / 255.0;
+            let c = (c as f32 / 255.0) as f64;
             if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
         };
         let (r, g, b) = (lin(self.0), lin(self.1), lin(self.2));
@@ -39,136 +40,181 @@ impl Rgb {
         ]
     }
 
-    fn from_oklab(c: [f32; 3]) -> Rgb {
+    fn from_oklab(c: [f64; 3]) -> [f64; 3] {
         let l = (c[0] + 0.3963377774 * c[1] + 0.2158037573 * c[2]).powi(3);
         let m = (c[0] - 0.1055613458 * c[1] - 0.0638541728 * c[2]).powi(3);
         let s = (c[0] - 0.0894841775 * c[1] - 1.2914855480 * c[2]).powi(3);
         let r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
         let g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
         let b = -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s;
-        let enc = |x: f32| {
-            let x = x.clamp(0.0, 1.0);
-            let v = if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 };
-            (v * 255.0).round().clamp(0.0, 255.0) as u8
-        };
-        Rgb(enc(r), enc(g), enc(b))
+        [r, g, b].map(|x| if x <= 0.0031308 { 12.92 * x } else { 1.055 * x.powf(1.0 / 2.4) - 0.055 })
+    }
+
+    fn channels(rgb: [f64; 3]) -> Rgb {
+        let [r, g, b] = rgb.map(|x| ((x as f32).clamp(0.0, 1.0) * 255.0).round() as u8);
+        Rgb(r, g, b)
+    }
+
+    /// Compose memorizza anche l'opacità sRGB su otto bit.
+    pub fn over(self, bg: Rgb, alpha: f32) -> Rgb {
+        bg.lerp(self, (alpha * 255.0).round() / 255.0)
     }
 }
 
 const BLACK: Rgb = Rgb(0, 0, 0);
 const WHITE: Rgb = Rgb(255, 255, 255);
-/// Fondo dell'app: nero pieno (#000000).
-pub const BASE_DARK: Rgb = Rgb::hex(0x000000);
+pub const IDLE_COVER: Rgb = Rgb::hex(0xEE2A4A);
 
-#[derive(Clone, Debug, PartialEq)]
+/// Fondo, card, rilievo, testo, secondario, accento. Gli Adattivi sono sempre scuri.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    Dark([u32; 6]),
+    Light([u32; 6]),
+    Full,
+    Halo,
+}
+
+pub const THEMES: [(&str, &str, Kind); 8] = [
+    ("scuro", "Scuro", Kind::Dark([0x18181A, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF])),
+    ("indigo", "Indaco", Kind::Dark([0x0B1220, 0x141F33, 0x23324E, 0xEEF3FC, 0xA0AEC8, 0x8FB8FF])),
+    ("prugna", "Prugna", Kind::Dark([0x160F1B, 0x231829, 0x38283F, 0xF7F0FA, 0xB7A7C2, 0xE3A6F5])),
+    ("bianco", "Bianco", Kind::Light([0xFFFFFF, 0xF1F1F4, 0xDEDEE4, 0x111114, 0x5E5E66, 0x111114])),
+    ("rosa", "Rosa", Kind::Light([0xF8DFE0, 0xFDEFEF, 0xE9BFC3, 0x37131E, 0x74404D, 0xA3183F])),
+    ("verde_chiaro", "Verde", Kind::Light([0xDDEBDD, 0xEFF7EE, 0xBFD6C1, 0x13271B, 0x445C4C, 0x1C613C])),
+    ("adattivo_pieno", "Adattivo pieno", Kind::Full),
+    ("adattivo", "Adattivo sfumato", Kind::Halo),
+];
+
+fn find(key: &str) -> Option<usize> {
+    let key = match key {
+        "lavanda" => "prugna",
+        "verde" | "oro" | "emerald" | "cyan" | "amber" | "corallo" | "cremisi" | "ghiaccio" => "scuro",
+        _ => key,
+    };
+    THEMES.iter().position(|t| t.0 == key)
+}
+
+pub fn index_of(key: &str) -> usize {
+    find(key).unwrap_or(0)
+}
+
+pub fn from_key(key: &str) -> &'static str {
+    THEMES[index_of(key)].0
+}
+
+/// Un vecchio colore senza equivalente può sostituire solo l'Adattivo iniziale.
+pub fn from_restore_key(key: &str, current: &str) -> Option<&'static str> {
+    let choice = THEMES[find(key)?].0;
+    (choice != "scuro" || key == "scuro" || from_key(current) == "adattivo").then_some(choice)
+}
+
+pub fn is_adaptive(key: &str) -> bool {
+    matches!(THEMES[index_of(key)].2, Kind::Full | Kind::Halo)
+}
+
+pub fn is_light(key: &str) -> bool {
+    matches!(THEMES[index_of(key)].2, Kind::Light(_))
+}
+
+pub fn palette(key: &str) -> Palette {
+    palette_with(key, None)
+}
+
+pub fn palette_with(key: &str, cover: Option<Rgb>) -> Palette {
+    match THEMES[index_of(key)].2 {
+        Kind::Dark(colors) => dark_palette(colors.map(Rgb::hex), None),
+        Kind::Light(colors) => light_palette(colors.map(Rgb::hex)),
+        Kind::Full => full(cover.unwrap_or(IDLE_COVER)),
+        Kind::Halo => halo(cover.unwrap_or(IDLE_COVER)),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
+    pub light: bool,
     pub background: Rgb,
     pub dark_surface: Rgb,
     pub card_surface: Rgb,
     pub elevated_surface: Rgb,
     pub accent: Rgb,
     pub on_accent: Rgb,
-    pub accent_light: Rgb,
-    pub accent_deep: Rgb,
+    pub text_primary: Rgb,
     pub text_secondary: Rgb,
     pub outline: Rgb,
+    pub danger: Rgb,
+    pub on_danger: Rgb,
+    pub halo: Option<Rgb>,
+    pub accent_light: Rgb,
+    pub accent_deep: Rgb,
     pub cta: [Rgb; 2],
     pub cta_ink: Rgb,
     pub story: [Rgb; 2],
 }
 
-/// (chiave salvata, nome mostrato, colore base, testo sopra il colore pieno).
-/// Adattivo segue la copertina in riproduzione (Cremisi se non suona niente, dalla 0.11; prima
-/// Verde), come Android.
-pub const THEMES: [(&str, &str, Rgb, Rgb); 10] = [
-    ("adattivo", "Adattivo", Rgb::hex(0xEE2A4A), BLACK),
-    ("verde", "Verde", Rgb::hex(0x1DB954), BLACK),
-    ("oro", "Oro", Rgb::hex(0xD8B25A), BLACK),
-    ("emerald", "Smeraldo", Rgb::hex(0x10B981), BLACK),
-    ("indigo", "Indaco", Rgb::hex(0x6366F1), WHITE),
-    ("cyan", "Ciano", Rgb::hex(0x06B6D4), BLACK),
-    ("amber", "Ambra", Rgb::hex(0xF59E0B), BLACK),
-    // Colori in fondo alla lista (prima riservati al Pro, ora per tutti), uguali su Android.
-    ("corallo", "Corallo", Rgb::hex(0xFF7A59), BLACK),
-    ("lavanda", "Lavanda", Rgb::hex(0xA78BFA), BLACK),
-    // Cremisi al posto di Ghiaccio dalla 0.08: "ghiaccio" salvato passa a Cremisi ([canon]).
-    ("cremisi", "Cremisi", Rgb::hex(0xEE2A4A), BLACK),
-];
-
-/// Colori in fondo alla lista (prima riservati al Pro).
-pub const PREMIUM: [&str; 3] = ["corallo", "lavanda", "cremisi"];
-
-/// Chiave salvata da una versione vecchia → chiave di oggi (Ghiaccio è diventato Cremisi).
-pub fn canon(key: &str) -> &str {
-    if key == "ghiaccio" { "cremisi" } else { key }
-}
-
-pub fn is_premium(key: &str) -> bool {
-    PREMIUM.contains(&canon(key))
-}
-
-/// Tema da mostrare: nessun colore è più riservato, resta solo la chiave vecchia → nuova.
-pub fn effective(key: &str) -> &str {
-    canon(key)
-}
-
-/// Chiave → indice in [THEMES]; Smeraldo se manca o non è valida.
-pub fn index_of(key: &str) -> usize {
-    THEMES.iter().position(|t| t.0 == canon(key)).unwrap_or(3)
-}
-
-/// Colori dell'app tra cui scegliere: Oro tolto nella 1.21 di Android (resta per chi l'aveva).
-pub fn app_choices() -> Vec<usize> {
-    (0..THEMES.len()).filter(|&i| THEMES[i].0 != "oro").collect()
-}
-
-pub fn is_adaptive(key: &str) -> bool {
-    key == "adattivo"
-}
-
-/// Palette del tema `key`; per Adattivo con l'accento della copertina (Cremisi senza).
-pub fn palette_with(key: &str, cover_accent: Option<Rgb>) -> Palette {
-    match (is_adaptive(key), cover_accent) {
-        (true, Some(a)) => derived(a, on_accent(a)),
-        (true, None) => palette("cremisi"),
-        _ => palette(key),
+pub fn dark_palette([bg, card, high, text, muted, accent]: [Rgb; 6], halo: Option<Rgb>) -> Palette {
+    Palette {
+        light: false, background: bg, dark_surface: bg.lerp_oklab(card, 0.5),
+        card_surface: card, elevated_surface: high, accent, on_accent: bg,
+        text_primary: text, text_secondary: muted, outline: high.lerp_oklab(text, 0.12),
+        danger: Rgb::hex(0xFF8F94), on_danger: Rgb::hex(0x3A0509), halo,
+        accent_light: accent.lerp_oklab(WHITE, 0.25), accent_deep: accent.lerp_oklab(BLACK, 0.45),
+        cta: [accent, accent.lerp_oklab(high, 0.18)], cta_ink: bg,
+        story: [BLACK.lerp_oklab(accent, 0.22), accent.lerp_oklab(BLACK, 0.62)],
     }
 }
 
-// ------------------------------------------------------------------ Adattivo (AdaptiveAccent.kt)
-
-/// Sotto questa saturazione la copertina è "grigia" e l'accento è neutro (0,10 dalla 1.22).
-pub const MIN_SATURATION: f32 = 0.10;
-const NEUTRAL_VALUE: f32 = 0.86;
-
-/// Accento del tema Adattivo dal colore medio (pesato sulla saturazione) di una copertina:
-/// un colore vivo e leggibile sul fondo quasi nero (contrasto ≥ 4,5:1); copertine grigie, nere o
-/// bianche → grigio chiaro con appena la loro tinta (mai Verde se il mini player non lo è).
-pub fn adaptive_accent(avg: Rgb) -> Rgb {
-    let (h, s0, v0) = rgb_to_hsv(avg);
-    if s0 < MIN_SATURATION || v0 < 0.08 {
-        return hsv(h, if v0 < 0.08 { 0.0 } else { s0.min(MIN_SATURATION) }, NEUTRAL_VALUE);
+pub fn light_palette(colors: [Rgb; 6]) -> Palette {
+    let accent = colors[5];
+    let deep = accent.lerp_oklab(BLACK, 0.3);
+    Palette {
+        light: true, on_accent: WHITE, danger: Rgb::hex(0xA81B14), on_danger: WHITE,
+        accent_light: accent.lerp_oklab(BLACK, 0.12), accent_deep: deep,
+        cta: [accent; 2], cta_ink: WHITE, story: [BLACK.lerp_oklab(accent, 0.22), deep],
+        ..dark_palette(colors, None)
     }
-    let (mut s, mut v) = (s0.clamp(0.45, 0.80), v0.clamp(0.80, 0.95));
-    let mut c = hsv(h, s, v);
-    // I blu e i viola puri sono scuri anche a luminosità piena: prima si alza la luminosità,
-    // poi si toglie saturazione (verso il pastello) finché il contrasto col fondo basta.
-    while contrast(c, BASE_DARK) < 4.5 {
-        if v < 1.0 {
-            v = (v + 0.05).min(1.0);
-        } else if s > 0.05 {
-            s = (s - 0.05).max(0.05);
-        } else {
-            break;
+}
+
+impl Palette {
+    pub fn dark_of(self) -> Self {
+        if self.light { palette("scuro") } else { self }
+    }
+
+    pub fn bar_veil(self) -> f32 { if self.light { 0.78 } else { 0.82 } }
+    pub fn bar_pill(self) -> f32 { if self.light { 0.13 } else { 0.22 } }
+    pub fn bar_icon(self) -> Rgb { if self.light { self.accent } else { self.text_primary } }
+    pub fn panel_veil(self) -> f32 { if self.light { 0.90 } else { 0.82 } }
+    pub fn panel_dim(self) -> f32 { if self.light { 0.22 } else { 0.35 } }
+
+    pub fn card_tint(self, tone: Rgb) -> Rgb {
+        self.card_surface.lerp_oklab(tone, if self.light { 0.16 } else { 0.38 })
+    }
+
+    pub fn lerp(self, other: Self, t: f32) -> Self {
+        let mix = |a: Rgb, b| a.lerp_oklab(b, t);
+        Self {
+            light: if t < 0.5 { self.light } else { other.light },
+            background: mix(self.background, other.background),
+            dark_surface: mix(self.dark_surface, other.dark_surface),
+            card_surface: mix(self.card_surface, other.card_surface),
+            elevated_surface: mix(self.elevated_surface, other.elevated_surface),
+            accent: mix(self.accent, other.accent),
+            on_accent: mix(self.on_accent, other.on_accent),
+            text_primary: mix(self.text_primary, other.text_primary),
+            text_secondary: mix(self.text_secondary, other.text_secondary),
+            outline: mix(self.outline, other.outline),
+            danger: mix(self.danger, other.danger),
+            on_danger: mix(self.on_danger, other.on_danger),
+            accent_light: mix(self.accent_light, other.accent_light),
+            accent_deep: mix(self.accent_deep, other.accent_deep),
+            cta_ink: mix(self.cta_ink, other.cta_ink),
+            cta: std::array::from_fn(|i| mix(self.cta[i], other.cta[i])),
+            story: std::array::from_fn(|i| mix(self.story[i], other.story[i])),
+            halo: match (self.halo, other.halo) {
+                (None, None) => None,
+                (a, b) => Some(mix(a.unwrap_or(self.background), b.unwrap_or(other.background))),
+            },
         }
-        c = hsv(h, s, v);
     }
-    c
-}
-
-/// Nero o bianco sopra l'accento pieno, il più leggibile.
-pub fn on_accent(a: Rgb) -> Rgb {
-    if contrast(a, BLACK) >= contrast(a, WHITE) { BLACK } else { WHITE }
 }
 
 fn luminance(c: Rgb) -> f32 {
@@ -201,82 +247,92 @@ fn rgb_to_hsv(c: Rgb) -> (f32, f32, f32) {
 }
 
 fn hsv(h: f32, s: f32, v: f32) -> Rgb {
-    let c = v * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = v - c;
-    let (r, g, b) = if h < 60.0 {
-        (c, x, 0.0)
-    } else if h < 120.0 {
-        (x, c, 0.0)
-    } else if h < 180.0 {
-        (0.0, c, x)
-    } else if h < 240.0 {
-        (0.0, x, c)
-    } else if h < 300.0 {
-        (x, 0.0, c)
-    } else {
-        (c, 0.0, x)
+    let channel = |n: f32| {
+        let k = (n + h / 60.0) % 6.0;
+        let x = v - v * s * k.min(4.0 - k).clamp(0.0, 1.0);
+        (x * 255.0).round() as u8
     };
-    let u = |f: f32| ((f + m).clamp(0.0, 1.0) * 255.0).round() as u8;
-    Rgb(u(r), u(g), u(b))
+    Rgb(channel(5.0), channel(3.0), channel(1.0))
 }
 
-pub fn palette(key: &str) -> Palette {
-    match key {
-        "verde" => Palette {
-            background: BASE_DARK,
-            dark_surface: Rgb::hex(0x0D0D0D),
-            card_surface: Rgb::hex(0x161616),
-            elevated_surface: Rgb::hex(0x242424),
-            accent: Rgb::hex(0x1DB954),
-            on_accent: BLACK,
-            accent_light: Rgb::hex(0x1ED760),
-            accent_deep: Rgb::hex(0x168D40),
-            text_secondary: Rgb::hex(0xB3B3B3),
-            outline: Rgb::hex(0x3E3E3E),
-            cta: [Rgb::hex(0x7B2FF7), Rgb::hex(0xF107A3)],
-            cta_ink: WHITE,
-            story: [Rgb::hex(0x06331A), Rgb::hex(0x1DB954)],
-        },
-        "oro" => Palette {
-            background: BASE_DARK,
-            dark_surface: Rgb::hex(0x100E0B),
-            card_surface: Rgb::hex(0x1A1611),
-            elevated_surface: Rgb::hex(0x27211A),
-            accent: Rgb::hex(0xD8B25A),
-            on_accent: BLACK,
-            accent_light: Rgb::hex(0xEBCD82),
-            accent_deep: Rgb::hex(0xB0832C),
-            text_secondary: Rgb::hex(0xA9A091),
-            outline: Rgb::hex(0x4D4537),
-            cta: [Rgb::hex(0xEBCD82), Rgb::hex(0xB0832C)],
-            cta_ink: BLACK,
-            story: [Rgb::hex(0x3A2A08), Rgb::hex(0xB0832C)],
-        },
-        _ => {
-            let (_, _, a, on) = THEMES[index_of(key)];
-            derived(a, on)
+pub fn readable_on(color: Rgb, on: Rgb, min: f32) -> Rgb {
+    let end = if luminance(on) > 0.18 { BLACK } else { WHITE };
+    (0..=20).map(|i| color.lerp_oklab(end, i as f32 / 20.0))
+        .find(|&c| contrast(c, on) >= min).unwrap_or(end)
+}
+
+pub fn on_color_for(color: Rgb) -> Rgb {
+    if contrast(BLACK, color) >= contrast(WHITE, color) { BLACK } else { WHITE }
+}
+
+/// Riduce la cromaticità finché la tinta rientra nello spazio sRGB.
+fn oklch(l: f64, mut c: f64, hue: f64) -> Rgb {
+    let (sin, cos) = hue.sin_cos();
+    loop {
+        let rgb = Rgb::from_oklab([l, c.max(0.0) * cos, c.max(0.0) * sin]);
+        if c <= 0.0 || rgb.iter().all(|v| (-0.002..=1.002).contains(v)) {
+            return Rgb::channels(rgb);
         }
+        c -= 0.004;
     }
 }
 
-/// Tutte le varianti da un solo colore (derivedPalette di Android).
-pub fn derived(a: Rgb, on: Rgb) -> Palette {
-            Palette {
-                background: BASE_DARK,
-                dark_surface: Rgb::hex(0x0D0D0D).lerp(a, 0.025),
-                card_surface: Rgb::hex(0x161616).lerp(a, 0.035),
-                elevated_surface: Rgb::hex(0x242424).lerp(a, 0.05),
-                accent: a,
-                on_accent: on,
-                accent_light: a.lerp(WHITE, 0.25),
-                accent_deep: a.lerp(BLACK, 0.3),
-                text_secondary: Rgb::hex(0xB3B3B3),
-                outline: Rgb::hex(0x3E3E3E),
-                cta: [a.lerp(WHITE, 0.2), a.lerp(BLACK, 0.35)],
-                cta_ink: on,
-                story: [BASE_DARK.lerp(a, 0.22), a.lerp(BLACK, 0.3)],
-            }
+fn tint_of(cover: Rgb) -> (f64, f64) {
+    let [_, a, b] = cover.oklab();
+    let (_, saturation, value) = rgb_to_hsv(cover);
+    let strength = if value < 0.08 { 0.0 } else {
+        (0.35 * (saturation / 0.10).min(1.0) as f64 + a.hypot(b) / 0.13).min(1.0)
+    };
+    (b.atan2(a), strength)
+}
+
+pub fn full(cover: Rgb) -> Palette {
+    let (h, s) = tint_of(cover);
+    let high = oklch(0.325, 0.055 * s, h);
+    dark_palette([
+        oklch(0.19, 0.036 * s, h), oklch(0.245, 0.045 * s, h), high,
+        oklch(0.962, 0.012 * s, h),
+        readable_on(oklch(0.75, 0.038 * s, h), high, 4.5),
+        readable_on(oklch(0.80, 0.125 * s, h), high, 4.5),
+    ], None)
+}
+
+pub fn halo(cover: Rgb) -> Palette {
+    let (h, s) = tint_of(cover);
+    let base = palette("scuro");
+    let accent = readable_on(oklch(0.80, 0.125 * s, h), base.elevated_surface, 4.5);
+    let mut l = 0.28;
+    let mut top = oklch(l, 0.042 * s, h);
+    while l > 0.20 && (contrast(base.text_secondary, top) < 4.6 || contrast(accent, top) < 4.6) {
+        l -= 0.01;
+        top = oklch(l, 0.042 * s, h);
+    }
+    dark_palette([
+        base.background, oklch(0.27, 0.012 * s, h), oklch(0.35, 0.018 * s, h),
+        base.text_primary, base.text_secondary, accent,
+    ], Some(top))
+}
+
+pub const CARD_SECONDARY: f32 = 0.85;
+pub const MINI_VEIL: f32 = 0.82;
+/// Opacità del testo bianco.
+pub const MINI_SECONDARY: f32 = 0.90;
+pub const PLAYER_SECONDARY: f32 = 0.74;
+
+pub fn player_tone(cover: Rgb) -> Rgb {
+    let (h, s, v) = rgb_to_hsv(cover);
+    let s = s.min(0.70);
+    let mut v = v.clamp(0.22, 0.40);
+    let mut tone = hsv(h, s, v);
+    while v > 0.10 && contrast(WHITE.over(tone, PLAYER_SECONDARY), tone) < 4.9 {
+        v -= 0.01;
+        tone = hsv(h, s, v);
+    }
+    tone
+}
+
+pub fn mini_tone(tone: Rgb) -> Rgb {
+    tone.lerp_oklab(BLACK, 0.22)
 }
 
 #[cfg(test)]
@@ -284,60 +340,153 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_and_derived_colours() {
-        assert_eq!(THEMES[index_of("indigo")].0, "indigo");
-        assert_eq!(THEMES[index_of("boh")].0, "emerald");
-        let p = palette("emerald");
-        assert_eq!(p.accent, Rgb(0x10, 0xB9, 0x81));
-        assert_eq!(p.on_accent, BLACK);
-        // 0x10 + (0 - 0x10) * 0.3 = 11.2 → 11
-        assert_eq!(p.accent_deep, Rgb(11, 130, 90));
-        assert_eq!(palette("indigo").cta_ink, WHITE);
-        assert_eq!(palette("oro").card_surface, Rgb(0x1A, 0x16, 0x11));
-        assert_eq!(palette("nessuno"), palette("emerald"));
-        assert_eq!(palette_with("adattivo", None), palette("cremisi"));
-        assert_eq!(palette_with("indigo", Some(Rgb(255, 0, 0))), palette("indigo"));
-        assert!(!app_choices().iter().any(|&i| THEMES[i].0 == "oro"));
-        assert_eq!(THEMES[app_choices()[0]].0, "adattivo");
+    fn exact_android_palettes_in_display_order() {
+        // Fondo, superficie, card, rilievo, testo, secondario, accento e bordo. Senza brano.
+        let expected = [
+            ("scuro", "Scuro", [0x18181A, 0x1F1F21, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF, 0x4F4F53]),
+            ("indigo", "Indaco", [0x0B1220, 0x0F1829, 0x141F33, 0x23324E, 0xEEF3FC, 0xA0AEC8, 0x8FB8FF, 0x384761]),
+            ("prugna", "Prugna", [0x160F1B, 0x1C1322, 0x231829, 0x38283F, 0xF7F0FA, 0xB7A7C2, 0xE3A6F5, 0x4C3D53]),
+            ("bianco", "Bianco", [0xFFFFFF, 0xF8F8F9, 0xF1F1F4, 0xDEDEE4, 0x111114, 0x5E5E66, 0x111114, 0xC2C2C8]),
+            ("rosa", "Rosa", [0xF8DFE0, 0xFBE7E7, 0xFDEFEF, 0xE9BFC3, 0x37131E, 0x74404D, 0xA3183F, 0xD2A8AD]),
+            ("verde_chiaro", "Verde", [0xDDEBDD, 0xE6F1E5, 0xEFF7EE, 0xBFD6C1, 0x13271B, 0x445C4C, 0x1C613C, 0xA8BFAB]),
+            ("adattivo_pieno", "Adattivo pieno", [0x220D0D, 0x2A1212, 0x331718, 0x4D2829, 0xFBEFEF, 0xC5A5A4, 0xFEA0A0, 0x613D3E]),
+            ("adattivo", "Adattivo sfumato", [0x18181A, 0x221E1F, 0x2C2424, 0x443737, 0xFFFFFF, 0xAEAEB5, 0xFEA0A0, 0x584C4C]),
+        ];
+        assert_eq!(THEMES.len(), expected.len());
+        for (i, (key, name, colors)) in expected.into_iter().enumerate() {
+            assert_eq!((THEMES[i].0, THEMES[i].1), (key, name));
+            let p = palette(key);
+            assert_eq!([p.background, p.dark_surface, p.card_surface, p.elevated_surface,
+                p.text_primary, p.text_secondary, p.accent, p.outline], colors.map(Rgb::hex), "{key}");
+            assert_eq!(p.light, (3..6).contains(&i));
+            assert_eq!(is_light(key), p.light);
+            assert_eq!(is_adaptive(key), i >= 6);
+            assert_eq!(p.halo, (i == 7).then_some(Rgb::hex(0x3B2020)));
+            assert_eq!(p.on_accent, if p.light { WHITE } else { p.background });
+            assert_eq!(p.cta_ink, p.on_accent);
+            assert_eq!((p.danger, p.on_danger), if p.light {
+                (Rgb::hex(0xA81B14), WHITE)
+            } else {
+                (Rgb::hex(0xFF8F94), Rgb::hex(0x3A0509))
+            });
+            assert_eq!(p.dark_of(), if p.light { palette("scuro") } else { p });
+        }
     }
 
     #[test]
-    fn extra_colours_are_for_everyone() {
-        for k in PREMIUM {
-            assert_eq!(THEMES[index_of(k)].0, k, "{k} è nella lista dei temi");
-            assert!(app_choices().contains(&index_of(k)), "{k} si vede nella scelta");
-            assert_eq!(effective(k), k, "nessun colore è bloccato");
-            let p = palette(k);
-            assert!(contrast(p.accent, BASE_DARK) >= 4.5, "{k} leggibile sul fondo");
-            assert_eq!(p.on_accent, on_accent(p.accent), "{k}: testo sopra il colore pieno leggibile");
+    fn old_keys_and_restore_rules() {
+        for (key, ..) in THEMES {
+            assert_eq!(from_key(key), key);
+            assert_eq!(from_restore_key(key, "rosa"), Some(key));
         }
-        // Ghiaccio è diventato Cremisi (0.08): chi l'aveva scelto vede Cremisi.
-        assert_eq!(THEMES[index_of("ghiaccio")].0, "cremisi");
-        assert!(is_premium("ghiaccio"));
-        assert_eq!(effective("ghiaccio"), "cremisi");
-        for free in ["adattivo", "verde", "emerald", "indigo", "cyan", "amber"] {
-            assert!(!is_premium(free));
-            assert_eq!(effective(free), free);
+        for key in ["verde", "oro", "emerald", "cyan", "amber", "corallo", "cremisi", "ghiaccio"] {
+            assert_eq!(from_key(key), "scuro");
+            assert_eq!(from_restore_key(key, "adattivo"), Some("scuro"));
+            for picked in ["rosa", "prugna", "adattivo_pieno"] {
+                assert_eq!(from_restore_key(key, picked), None);
+            }
         }
-        // I colori extra vengono dopo quelli base.
-        let c = app_choices();
-        assert!(c.iter().position(|&i| is_premium(THEMES[i].0)).unwrap() > c.iter().position(|&i| THEMES[i].0 == "amber").unwrap());
+        assert_eq!(from_key("lavanda"), "prugna");
+        assert_eq!(from_restore_key("lavanda", "rosa"), Some("prugna"));
+        for key in ["", "boh", "ROSA"] {
+            assert_eq!(from_key(key), "scuro");
+            assert_eq!(from_restore_key(key, "adattivo"), None);
+        }
+    }
+
+    fn covers() -> Vec<Rgb> {
+        let mut covers = Vec::new();
+        for h in (0..360).step_by(5) {
+            for s in [0.08, 0.25, 0.6, 1.0] {
+                for v in [0.05, 0.2, 0.5, 0.8, 1.0] {
+                    covers.push(hsv(h as f32, s, v));
+                }
+            }
+        }
+        covers.extend((0..=10).map(|g| hsv(0.0, 0.0, g as f32 / 10.0)));
+        assert_eq!(covers.len(), 1451);
+        covers
+    }
+
+    fn check(fg: Rgb, bg: Rgb) {
+        let c = contrast(fg, bg);
+        assert!(c >= 4.5, "{fg:?} su {bg:?}: {c}");
     }
 
     #[test]
-    fn adaptive_accent_is_readable_and_neutral_for_grey() {
-        // Copertina grigia → grigio chiaro (non Verde).
-        let g = adaptive_accent(Rgb(120, 120, 120));
-        assert_eq!((g.0, g.1, g.2), (219, 219, 219));
-        // Copertina quasi nera → grigio chiaro senza tinta.
-        assert_eq!(adaptive_accent(Rgb(10, 5, 5)), Rgb(219, 219, 219));
-        // Blu scuro: si schiarisce fino a contrasto 4,5:1.
-        for c in [Rgb(20, 20, 160), Rgb(90, 10, 120), Rgb(200, 30, 30), Rgb(30, 160, 60)] {
-            let a = adaptive_accent(c);
-            assert!(contrast(a, BASE_DARK) >= 4.5, "{c:?} → {a:?}");
-            assert_ne!(a, Rgb(219, 219, 219));
+    fn every_surface_and_glass_on_the_whole_colour_wheel() {
+        let samples = covers();
+        for (key, ..) in THEMES {
+            let count = if is_adaptive(key) { samples.len() } else { 0 };
+            for cover in std::iter::once(None).chain(samples[..count].iter().copied().map(Some)) {
+                let p = palette_with(key, cover);
+                for bg in [p.background, p.dark_surface, p.card_surface].into_iter().chain(p.halo) {
+                    for fg in [p.text_primary, p.text_secondary, p.accent, p.danger] {
+                        check(fg, bg);
+                    }
+                }
+                check(p.text_primary, p.elevated_surface);
+                check(p.text_secondary, p.elevated_surface);
+                check(p.on_accent, p.accent);
+                check(p.on_danger, p.danger);
+                for bg in p.cta { check(p.cta_ink, bg); }
+                for bg in p.story { check(WHITE, bg); }
+                for behind in [WHITE, BLACK, p.background] {
+                    let bar = p.card_surface.over(behind, p.bar_veil());
+                    let open = p.accent.over(bar, p.bar_pill());
+                    check(p.text_primary, bar);
+                    check(p.text_primary, open);
+                    assert!(contrast(p.bar_icon(), open) >= 3.0);
+                    let panel = p.card_surface.over(BLACK.over(behind, p.panel_dim()), p.panel_veil());
+                    check(p.text_primary, panel);
+                    check(p.text_secondary, panel);
+                }
+            }
         }
-        assert_eq!(on_accent(Rgb(219, 219, 219)), BLACK);
-        assert_eq!(on_accent(Rgb(20, 20, 120)), WHITE);
+    }
+
+    #[test]
+    fn player_mini_and_top_result_on_the_whole_colour_wheel() {
+        for cover in covers() {
+            let tone = player_tone(cover);
+            check(WHITE.over(tone, PLAYER_SECONDARY), tone);
+            check(on_color_for(cover), cover);
+            for behind in [WHITE, BLACK, Rgb::hex(0x808080)] {
+                let glass = mini_tone(tone).over(behind, MINI_VEIL);
+                check(WHITE, WHITE.over(glass, 0.06));
+                check(WHITE.over(glass, MINI_SECONDARY), glass);
+            }
+            for (key, ..) in THEMES {
+                let p = palette_with(key, Some(cover));
+                let bg = p.card_tint(tone);
+                check(p.text_primary, bg);
+                check(p.text_primary.over(bg, CARD_SECONDARY), bg);
+            }
+        }
+    }
+
+    #[test]
+    fn adaptive_tints_and_fade() {
+        let spread = |Rgb(r, g, b): Rgb| r.max(g).max(b) - r.min(g).min(b);
+        for (key, ..) in THEMES {
+            let a = palette_with(key, Some(Rgb::hex(0xE05A47)));
+            let b = palette_with(key, Some(Rgb::hex(0x2050C0)));
+            assert_eq!(a != b, is_adaptive(key));
+            if !is_adaptive(key) { continue; }
+            assert_eq!(a.lerp(b, 0.0), a);
+            assert_eq!(a.lerp(b, 1.0), b);
+            let mid = a.lerp(b, 0.5);
+            assert!(mid.accent != a.accent && mid.accent != b.accent);
+            assert!(mid.card_surface != a.card_surface && mid.card_surface != b.card_surface);
+            for g in [BLACK, WHITE, Rgb::hex(0x808080), Rgb(10, 5, 5)] {
+                assert!(spread(palette_with(key, Some(g)).accent) < 8);
+            }
+            for c in [0x695F64, 0x403636, 0x2A3038] {
+                assert!(spread(palette_with(key, Some(Rgb::hex(c))).accent) > 20);
+            }
+        }
+        assert!((contrast(WHITE, BLACK) - 21.0).abs() < 1e-5);
+        check(readable_on(BLACK, BLACK, 4.5), BLACK);
+        check(readable_on(WHITE, WHITE, 4.5), WHITE);
     }
 }

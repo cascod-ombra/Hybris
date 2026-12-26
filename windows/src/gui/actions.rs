@@ -769,8 +769,8 @@ impl App {
                 self.render();
             }
             ("theme", "color") => {
-                if let Some((key, name, _, _)) = theme::app_choices().get(j).map(|&i| theme::THEMES[i]) {
-                    self.settings.theme = key.to_string();
+                if let Some(&(key, name, _)) = theme::THEMES.get(j) {
+                    self.settings.pick_theme(key);
                     self.save_settings();
                     self.apply_theme_now();
                     self.toast(format!("Colore: {name}"));

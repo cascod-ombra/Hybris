@@ -16,10 +16,10 @@ const FRAME: Duration = Duration::from_millis(16);
 
 /// Accento di Adattivo senza copertina (Cremisi dalla 0.11).
 pub fn idle() -> Rgb {
-    theme::THEMES[0].2
+    theme::IDLE_COVER
 }
 
-/// Colore richiesto: accento Adattivo e tono del mini player (None = senza copertina).
+/// Colore richiesto: media della copertina per gli Adattivi e tono del mini player (None = senza copertina).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Target {
     pub accent: Option<Rgb>,
@@ -27,7 +27,7 @@ pub struct Target {
 }
 
 pub struct AccentAnim {
-    /// Accento mostrato ora (Cremisi senza copertina).
+    /// Colore medio mostrato ora (Cremisi senza copertina).
     pub shown: Rgb,
     from: Rgb,
     to: Rgb,
@@ -176,12 +176,7 @@ impl App {
 
     /// Palette mostrata ora: con Adattivo quella del colore della copertina.
     pub fn palette(&self) -> theme::Palette {
-        if theme::is_adaptive(self.theme_key()) {
-            let a = self.accent.borrow().shown;
-            theme::derived(a, theme::on_accent(a))
-        } else {
-            theme::palette(self.theme_key())
-        }
+        theme::palette_with(self.theme_key(), Some(self.accent.borrow().shown))
     }
 }
 

@@ -53,7 +53,7 @@ pub struct Loaded {
     pub pixels: Option<RgbaImage>,
     /// Colore scurito della copertina (solo per le richieste con `tint`).
     pub tint: Option<[u8; 3]>,
-    /// Accento del tema Adattivo per questa copertina (solo con `tint`).
+    /// Colore medio per i due temi Adattivi (solo con `tint`).
     pub accent: Option<[u8; 3]>,
     /// Non arrivata per un errore che può passare (rete lenta, offline, 5xx): non si ricorda come
     /// copertina mancante, così la riga la richiede di nuovo.
@@ -140,10 +140,6 @@ impl Loader {
                     let (img, src, bytes) = load(&http, &job.url, px);
                     let avg = if job.tint { img.as_ref().map(average) } else { None };
                     let tint = avg.map(tone_of);
-                    let accent = avg.map(|[r, g, b]| {
-                        let a = crate::theme::adaptive_accent(crate::theme::Rgb(r, g, b));
-                        [a.0, a.1, a.2]
-                    });
                     // Mai ingrandire: un'immagine più piccola resta della sua misura.
                     let pixels = img.map(|i| {
                         let side = px.min(i.width());
@@ -158,7 +154,7 @@ impl Loader {
                         ));
                     }
                     let transient = src == Src::Failed;
-                    done(Loaded { key: job.key, pixels, tint, accent, transient, wants_tint: job.tint });
+                    done(Loaded { key: job.key, pixels, tint, accent: avg, transient, wants_tint: job.tint });
                 }
             });
         }
@@ -381,15 +377,15 @@ fn duo_alpha(f: f32) -> f32 {
     }
 }
 
-/// Media dei pixel pesata sulla saturazione, poi saturazione al massimo 0,70 e luminosità tra
-/// 0,22 e 0,40: il testo bianco resta leggibile (stessi numeri di CoverColors.tone su Android).
+/// Fondo scuro del player, ricavato dalla media dei pixel pesata sulla saturazione.
 pub fn tone(img: &RgbaImage) -> [u8; 3] {
     tone_of(average(img))
 }
 
 fn tone_of(avg: [u8; 3]) -> [u8; 3] {
-    let (h, s, v) = rgb_to_hsv(avg[0], avg[1], avg[2]);
-    hsv_to_rgb(h, s.min(0.70), v.clamp(0.22, 0.40))
+    let [r, g, b] = avg;
+    let crate::theme::Rgb(r, g, b) = crate::theme::player_tone(crate::theme::Rgb(r, g, b));
+    [r, g, b]
 }
 
 /// Media dei pixel (24x24) pesata sulla saturazione: i pixel quasi grigi o neri pesano poco.
@@ -424,21 +420,6 @@ fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     };
     let s = if max == 0.0 { 0.0 } else { d / max };
     (h, s, max)
-}
-
-fn hsv_to_rgb(h: f32, s: f32, v: f32) -> [u8; 3] {
-    let c = v * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = v - c;
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    [((r + m) * 255.0).round() as u8, ((g + m) * 255.0).round() as u8, ((b + m) * 255.0).round() as u8]
 }
 
 #[cfg(test)]

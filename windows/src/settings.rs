@@ -6,24 +6,34 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::extractor::AudioQuality;
+use crate::theme;
+
+fn upgrade_theme() -> String {
+    "scuro".into()
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// "HIGH" o "DATA_SAVER" (stessi nomi dell'app Android).
     pub audio_quality: String,
-    /// Tema dell'app: "verde", "oro", "emerald", "indigo", "cyan", "amber" (chiavi di Android).
+    /// Chiave originale, anche delle vecchie versioni. Si converte solo per mostrarla o esportarla.
+    #[serde(default = "upgrade_theme")]
     pub theme: String,
+    #[serde(rename = "theme_follow_system", alias = "themeFollowSystem")]
+    pub theme_follow_system: bool,
+    #[serde(rename = "theme_dark", alias = "themeDark")]
+    pub theme_dark: String,
+    #[serde(rename = "theme_light", alias = "themeLight")]
+    pub theme_light: String,
     /// Volume 0..1, ricordato tra un avvio e l'altro.
     pub volume: f32,
     /// Spazio massimo della cache audio su disco, 0–2048 MB (0 = solo RAM), uno di store::STOPS_MB.
     pub cache_limit_mb: u64,
-    /// Tema Adattivo già messo una volta (0.03): poi resta la scelta di chi usa l'app. Manca nei
-    /// file delle versioni prima → false (non il true di un'installazione nuova).
-    #[serde(default)]
+    /// Conservato per le vecchie versioni che altrimenti forzerebbero Adattivo.
     pub adattivo_once: bool,
-    /// Ultimo accento del tema Adattivo (0xRRGGBB, 0 = nessuno): all'avvio l'app parte già col
-    /// colore del brano, senza passare dal Verde mentre il brano si ricarica.
+    /// Ultima media della copertina (prima, accento Adattivo), 0xRRGGBB o 0 se assente.
+    /// Serve all'avvio mentre si ricarica il brano.
     pub last_accent: u32,
     /// Pannello In riproduzione a destra (finestra larga): aperto finché non lo chiudi.
     pub side_panel: bool,
@@ -66,11 +76,67 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { audio_quality: "HIGH".into(), theme: "adattivo".into(), volume: 1.0, cache_limit_mb: crate::store::DEFAULT_MB, adattivo_once: true, last_accent: 0, side_panel: true, renderer: "software".into(), light_once: true, normalize: true, eq_on: false, eq_gains: vec![0.0; 10], autoeq_name: String::new(), autoeq_gains: Vec::new(), speed: 1.0, crossfade_s: 0, discord: false, volume_curve: true, language: String::new(), country: String::new() }
+        Settings {
+            audio_quality: "HIGH".into(),
+            theme: "adattivo".into(),
+            theme_follow_system: false,
+            theme_dark: "scuro".into(),
+            theme_light: "bianco".into(),
+            volume: 1.0,
+            cache_limit_mb: crate::store::DEFAULT_MB,
+            adattivo_once: true,
+            last_accent: 0,
+            side_panel: true,
+            renderer: "software".into(),
+            light_once: true,
+            normalize: true,
+            eq_on: false,
+            eq_gains: vec![0.0; 10],
+            autoeq_name: String::new(),
+            autoeq_gains: Vec::new(),
+            speed: 1.0,
+            crossfade_s: 0,
+            discord: false,
+            volume_curve: true,
+            language: String::new(),
+            country: String::new(),
+        }
     }
 }
 
 impl Settings {
+    /// Come Appearance.loadAppTheme: la scelta manuale prevale nella sua fascia.
+    fn theme_for_mode(&self, light: bool) -> &'static str {
+        let picked = theme::from_key(&self.theme);
+        if theme::is_light(picked) == light {
+            return picked;
+        }
+        let saved = if light { &self.theme_light } else { &self.theme_dark };
+        theme::from_restore_key(saved, "adattivo")
+            .filter(|key| theme::is_light(key) == light)
+            .unwrap_or(if light { "bianco" } else { "scuro" })
+    }
+
+    pub fn active_theme(&self, system_dark: bool) -> &'static str {
+        if self.theme_follow_system { self.theme_for_mode(!system_dark) } else { theme::from_key(&self.theme) }
+    }
+
+    pub fn pick_theme(&mut self, key: &str) {
+        let key = theme::from_key(key);
+        self.theme_dark = if theme::is_light(key) { self.theme_for_mode(false) } else { key }.into();
+        self.theme_light = if theme::is_light(key) { key } else { self.theme_for_mode(true) }.into();
+        self.theme = key.into();
+    }
+
+    pub fn restore_theme(&mut self, key: &str) -> bool {
+        let current = theme::from_key(&self.theme);
+        if let Some(new) = theme::from_restore_key(key, current).filter(|&k| k != current) {
+            self.pick_theme(new);
+            return true;
+        }
+        false
+    }
+
     pub fn quality(&self) -> AudioQuality {
         if self.audio_quality == "DATA_SAVER" { AudioQuality::DataSaver } else { AudioQuality::High }
     }
@@ -98,13 +164,16 @@ impl Settings {
     }
 
     pub fn load_from(p: &Path) -> Settings {
-        let Some(mut s) = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Settings>(&t).ok()) else { return Settings::default() };
-        // Come Android 1.21: colore Adattivo per tutti, una volta sola.
-        if !s.adattivo_once {
-            s.adattivo_once = true;
-            s.theme = "adattivo".into();
-            let _ = s.save_to(p);
-        }
+        let mut s = match std::fs::read_to_string(p) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
+            data => {
+                let Some(s) = data.ok().and_then(|t| serde_json::from_str::<Self>(&t).ok()) else {
+                    return Self { theme: upgrade_theme(), ..Self::default() };
+                };
+                s
+            }
+        };
+        s.adattivo_once = true;
         // La grafica scelta in Aspetto resta com'è: niente più passaggio forzato alla Leggera
         // (0.07), che a ogni aggiornamento poteva rimettere la Leggera a chi aveva la scheda video.
         if !s.volume_curve {
@@ -145,6 +214,61 @@ mod tests {
     }
 
     #[test]
+    fn old_theme_files_and_new_install() {
+        let dir = std::env::temp_dir().join(format!("hybris-theme-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("settings.json");
+        assert_eq!(Settings::load_from(&p).theme, "adattivo");
+        for old in ["{}", "{bad", r#"{"theme":null}"#] {
+            std::fs::write(&p, old).unwrap();
+            assert_eq!(Settings::load_from(&p).theme, "scuro");
+        }
+        let old = r#"{"theme":"lavanda","volumeCurve":true,"audioQuality":"DATA_SAVER"}"#;
+        std::fs::write(&p, old).unwrap();
+        let mut s = Settings::load_from(&p);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), old);
+        assert_eq!(s.quality(), AudioQuality::DataSaver);
+        assert!(!s.theme_follow_system);
+        assert_eq!(s.active_theme(false), "prugna");
+        assert!(!s.restore_theme("prugna"));
+        assert!(!s.restore_theme("cyan"));
+        s.theme_follow_system = true;
+        assert_eq!(s.active_theme(false), "bianco");
+        assert_eq!(s.active_theme(true), "prugna");
+        s.save_to(&p).unwrap();
+        let mut s = Settings::load_from(&p);
+        assert_eq!(s.theme, "lavanda");
+        s.pick_theme("rosa");
+        assert_eq!(s.theme_dark, "prugna");
+        s.pick_theme("adattivo_pieno");
+        s.save_to(&p).unwrap();
+        let s = Settings::load_from(&p);
+        assert_eq!(s.active_theme(false), "rosa");
+        assert_eq!(s.active_theme(true), "adattivo_pieno");
+        std::fs::remove_file(p).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_system_slots_and_repeated_restore() {
+        let mut s = Settings::default();
+        assert!(!s.restore_theme("unknown"));
+        assert!(s.restore_theme("cyan"));
+        assert!(!s.restore_theme("cyan"));
+        assert_eq!(s.theme, "scuro");
+        s.theme_follow_system = true;
+        s.theme_light = "indigo".into();
+        assert_eq!(s.active_theme(false), "bianco");
+        assert!(s.restore_theme("rosa"));
+        s.theme_dark = "verde_chiaro".into();
+        assert_eq!(s.active_theme(true), "scuro");
+        assert!(!s.restore_theme("oro"));
+        assert!(s.restore_theme("lavanda"));
+        assert_eq!(s.active_theme(true), "prugna");
+        assert_eq!(s.active_theme(false), "rosa");
+    }
+
+    #[test]
     fn round_trip_and_bad_files() {
         let dir = std::env::temp_dir().join(format!("hybris-settings-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -158,9 +282,9 @@ mod tests {
         assert_eq!(Settings::load_from(&p).quality(), AudioQuality::High);
         std::fs::write(&p, r#"{"audioQuality":"ULTRA"}"#).unwrap();
         assert_eq!(Settings::load_from(&p).quality(), AudioQuality::High);
-        // Chi aveva un altro colore passa ad Adattivo una volta sola, poi la scelta resta.
+        // Anche senza adattivoOnce si conserva la scelta originale.
         std::fs::write(&p, r#"{"theme":"indigo"}"#).unwrap();
-        assert_eq!(Settings::load_from(&p).theme, "adattivo");
+        assert_eq!(Settings::load_from(&p).theme, "indigo");
         let mut s = Settings::load_from(&p);
         s.theme = "cyan".into();
         s.save_to(&p).unwrap();

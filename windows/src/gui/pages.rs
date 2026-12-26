@@ -1769,13 +1769,13 @@ impl App {
                     B {
                         kind: K::Colors,
                         // Adattivo: cerchio a sfumatura (state 1), perché il colore cambia con la copertina.
-                        cards: theme::app_choices()
-                            .into_iter()
-                            .map(|i| {
-                                let (key, name, base, on) = theme::THEMES[i];
+                        cards: theme::THEMES.iter()
+                            .enumerate()
+                            .map(|(i, &(key, name, _))| {
+                                let p = theme::palette(key);
                                 // state: 1 = Adattivo (cerchio a sfumatura).
                                 let state = if theme::is_adaptive(key) { 1 } else { 0 };
-                                C { title: tr(name).into(), color: Some(base), color2: Some(on), selected: i == cur, state, ..Default::default() }
+                                C { title: tr(name).into(), color: Some(p.accent), color2: Some(p.on_accent), selected: i == cur, state, ..Default::default() }
                             })
                             .collect(),
                         ..Default::default()

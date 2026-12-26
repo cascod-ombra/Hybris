@@ -142,7 +142,7 @@ impl App {
 
     /// Tema da mostrare (nessun colore è più riservato).
     pub fn theme_key(&self) -> &str {
-        theme::effective(&self.settings.theme)
+        theme::from_key(&self.settings.theme)
     }
 
     /// Lavoro sulla cartella in sottofondo; `done` torna sul thread dell'interfaccia.
@@ -404,7 +404,7 @@ impl App {
 
     /// Tema e qualità audio da salvare con il backup.
     fn cloud_prefs(&self) -> Prefs {
-        Prefs { theme: self.settings.theme.clone(), audio_quality: self.settings.audio_quality.clone() }
+        Prefs { theme: theme::from_key(&self.settings.theme).into(), audio_quality: self.settings.audio_quality.clone() }
     }
 
     /// Salva il file di questo PC e la copia del giorno. `manual`: chiesto dall'utente (avvisi e
@@ -546,9 +546,7 @@ impl App {
     /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
     fn cloud_apply_prefs(&mut self, p: &Prefs) -> bool {
         let mut changed = false;
-        let key = theme::canon(&p.theme);
-        if theme::app_choices().into_iter().any(|i| theme::THEMES[i].0 == key) && key != self.settings.theme {
-            self.settings.theme = key.to_string();
+        if self.settings.restore_theme(&p.theme) {
             changed = true;
             self.apply_theme_now();
         }

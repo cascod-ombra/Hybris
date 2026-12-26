@@ -650,9 +650,9 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
     let accent = accent::AccentAnim::new(settings.last_accent);
     let cloud_view = cloud::CloudView::new();
     {
-        let key = theme::effective(&settings.theme);
+        let key = theme::from_key(&settings.theme);
         let adaptive = theme::is_adaptive(key);
-        let p = if adaptive { theme::derived(accent.shown, theme::on_accent(accent.shown)) } else { theme::palette(key) };
+        let p = theme::palette_with(key, Some(accent.shown));
         ui.global::<Theme>().set_adaptive(adaptive);
         apply_palette(&ui, &p, true);
     }
