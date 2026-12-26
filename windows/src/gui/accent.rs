@@ -108,9 +108,6 @@ impl AccentAnim {
 
     /// Salta subito al colore richiesto (scelta del tema, niente animazione).
     pub fn jump(&mut self, key: &str) {
-        if let Some(t) = self.asked {
-            self.cover = t.accent.unwrap_or_else(idle);
-        }
         self.shown = theme::palette_with(key, Some(self.cover));
         self.started = None;
     }
@@ -322,6 +319,25 @@ mod tests {
         a.jump("adattivo");
         assert_eq!(a.shown, theme::palette_with("adattivo", Some(red)));
         assert_eq!(a.cover(), red);
+    }
+
+    #[test]
+    fn jump_keeps_settled_cover_until_pending_target_fires() {
+        let t0 = Instant::now();
+        let key = "adattivo";
+        let saved = Rgb(0x33, 0x66, 0xFF);
+        let next = Rgb(230, 60, 60);
+        let mut a = AccentAnim::new(0x3366FF, "bianco");
+        a.ask(want(next), t0);
+        a.jump(key);
+        assert_eq!(a.cover(), saved);
+        assert_eq!(a.shown, theme::palette_with(key, Some(saved)));
+        assert!(a.step(t0 + Duration::from_millis(SETTLE_MS - 1), key).fired.is_none());
+        assert_eq!(a.step(t0 + Duration::from_millis(SETTLE_MS), key).fired, Some(want(next)));
+        assert_eq!(a.cover(), next);
+        a.jump(key);
+        assert_eq!(a.shown, theme::palette_with(key, Some(next)));
+        assert!(!a.step(t0 + Duration::from_millis(SETTLE_MS + 1), key).busy);
     }
 
     #[test]

@@ -266,7 +266,7 @@ pub struct Built {
 impl Built {
     /// Spazio in fondo alla pagina sotto mini player e schede galleggianti (barInset di Android).
     pub(super) fn bottom_inset(&mut self, with_mini: bool) {
-        self.push(B { kind: K::Space, value: if with_mini { 153.0 } else { 80.0 }, ..Default::default() }, Act::None);
+        self.push(B { kind: K::Space, value: if with_mini { 157.0 } else { 80.0 }, ..Default::default() }, Act::None);
     }
 
     pub(super) fn new() -> Built {
@@ -1338,8 +1338,8 @@ impl App {
         out.back_actions = vec![
             icon_card(tr("Cerca nella playlist"), Ic::Search, v.searching),
             icon_card(tr("Seleziona brani"), Ic::Select, v.selection.is_some()),
-            icon_card(tr("Modifica ordine"), Ic::Edit, v.edit),
-            icon_card(tr("Rinomina"), Ic::Tag, false),
+            icon_card(tr("Modifica ordine"), Ic::Drag, v.edit),
+            icon_card(tr("Rinomina"), Ic::Edit, false),
         ];
         // Copertina scelta a mano (Android: "Cambia copertina" sulla copertina grande).
         out.back_actions.push(icon_card(tr("Cambia copertina"), Ic::Image, false));

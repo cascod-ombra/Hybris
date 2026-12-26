@@ -92,7 +92,9 @@ export component Spinner inherits Path {
     fill: transparent;
     stroke: root.color;
     stroke-width: 2.5px;
-    commands: "M " + (12 + 9 * Math.cos(root.a)) + " " + (12 + 9 * Math.sin(root.a)) + " A 9 9 0 1 1 " + (12 + 9 * Math.cos(root.a + 270deg)) + " " + (12 + 9 * Math.sin(root.a + 270deg));
+    // Elementi e non testo: con le lingue che usano la virgola i numeri nel tracciato si rompevano.
+    MoveTo { x: 12 + 9 * Math.cos(root.a); y: 12 + 9 * Math.sin(root.a); }
+    ArcTo { x: 12 + 9 * Math.cos(root.a + 270deg); y: 12 + 9 * Math.sin(root.a + 270deg); radius-x: 9; radius-y: 9; large-arc: true; sweep: true; }
 }
 
 // ActiveMarks.kt: l'accento può coincidere col testo, anche nei temi Scuro e Bianco.

@@ -44,7 +44,7 @@ pub struct NowState {
     pub last_source: String,
     pub queue: QueueView,
     shown_version: u64,
-    cover_url: String,
+    cover_url: Option<String>,
     last_note: String,
     last_error: String,
     last_play: u64,
@@ -107,7 +107,7 @@ impl NowState {
                 no_rec: false,
             },
             shown_version: u64::MAX,
-            cover_url: String::new(),
+            cover_url: None,
             last_note: String::new(),
             last_error: String::new(),
             last_play: 0,
@@ -360,8 +360,8 @@ impl App {
         self.now.current_id = id;
         self.update_track_flags();
         let url = cur.as_ref().map(|t| t.thumbnail.clone()).unwrap_or_default();
-        if url != self.now.cover_url {
-            self.now.cover_url = url.clone();
+        if self.now.cover_url.as_deref() != Some(url.as_str()) {
+            self.now.cover_url = Some(url.clone());
             self.show_now_cover(&url, true);
         }
         if cur.is_none() {
@@ -442,7 +442,7 @@ impl App {
     }
 
     pub fn now_cover_arrived(&self, url: &str, size: u32, e: &CoverEntry) {
-        if url != self.now.cover_url {
+        if self.now.cover_url.as_deref() != Some(url) {
             return;
         }
         if size == covers::SMALL {

@@ -357,6 +357,7 @@ impl App {
     pub fn apply_theme_now(&mut self) {
         let key = self.theme_key();
         self.accent.borrow_mut().jump(key);
+        self.ui.global::<Theme>().set_fading(false);
         self.ui.global::<Theme>().set_adaptive(theme::is_adaptive(key));
         self.apply_colors(true);
     }
@@ -884,12 +885,12 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+        ("home", 9), ("cerca", 4), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("statistiche", 3), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
     ];
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
         Ok(only) => steps.into_iter().filter(|s| s.0 == "home" || s.0 == "fine" || only.split(',').any(|o| o.trim() == s.0)).collect(),
-        Err(_) => steps,
+        Err(_) => steps.into_iter().filter(|s| !matches!(s.0, "ordina" | "ordina-inverso" | "casuale-spento" | "casuale-attivo" | "statistiche")).collect(),
     };
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
@@ -932,6 +933,21 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 let _ = slint::quit_event_loop();
                 return;
             }
+            // Stati simulati subito prima dello snapshot: nessun comando al player.
+            let list_state = if matches!(name, "casuale-spento" | "casuale-attivo") {
+                let ln = ui.global::<ListNow>();
+                let state = (ln.get_has_current(), ln.get_source(), ln.get_shuffle());
+                ln.set_has_current(true);
+                ln.set_source("Demo".into());
+                ln.set_shuffle(if name == "casuale-attivo" { 1 } else { 0 });
+                Some(state)
+            } else {
+                None
+            };
+            if name == "finto" {
+                ui.global::<NowPlaying>().set_connected(true);
+                ui.global::<NowPlaying>().set_progress(0.295);
+            }
             match ui.window().take_snapshot() {
                 Ok(buf) => {
                     let (w, h) = (buf.width(), buf.height());
@@ -940,6 +956,13 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     }
                 }
                 Err(e) => diag::log(format!("shots: {e}")),
+            }
+            if let Some((has_current, source, shuffle)) = list_state {
+                let ln = ui.global::<ListNow>();
+                ln.set_has_current(has_current);
+                ln.set_source(source);
+                ln.set_shuffle(shuffle);
+                with_app(|app| app.ui.set_page_blocks(app.page.rc()));
             }
             // HYBRIS_SHOTS_BURST=<schermata>: altri 4 fotogrammi di quella schermata a 0,9 s l'uno
             // dall'altro, per vedere le animazioni (es. i titoli lunghi che scorrono).
@@ -976,6 +999,20 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                         }
                         app.open_target(pages::Target::Local(p.uid));
                     }
+                }),
+                Some("ordina") => with_app(|app| app.on_menu("page", "sort", 0, 0, 300.0, 250.0)),
+                Some("ordina-inverso") => with_app(|app| app.menu_picked(0)),
+                Some("casuale-spento" | "casuale-attivo") => {
+                    with_app(|app| app.close_menu());
+                    ui.set_page_y(0.0);
+                    ui.set_page_blocks(ModelRc::new(VecModel::from(vec![
+                        Block { kind: BlockKind::Artist, title: "Demo".into(), ..Default::default() },
+                        Block { kind: BlockKind::Collection, title: "Demo".into(), value: 120.0, ..Default::default() },
+                    ])));
+                }
+                Some("statistiche") => with_app(|app| {
+                    app.close_menu();
+                    app.open_target(pages::Target::Stats);
                 }),
                 // Barra di selezione (tasto "Seleziona brani" della playlist aperta).
                 Some("lista-sel") => with_app(|app| app.back_action(1)),
@@ -1034,11 +1071,14 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 }
                 // Senza audio: mini player, player, testo e pannello con un brano finto.
                 Some("finto") => {
+                    with_app(|app| app.set_tab(0));
                     let np = ui.global::<NowPlaying>();
                     np.set_has_current(true);
                     np.set_title("Canzone di prova con un titolo un po' lungo".into());
                     np.set_artist("Artista di prova".into());
                     np.set_position_text("1:05".into());
+                    np.set_progress(0.295);
+                    with_app(|app| app.now.sleep = sleep::Sleep::minutes(15, std::time::Instant::now()));
                     np.set_duration_text("3:40".into());
                     np.set_favorite(true);
                     np.set_has_next(true);
@@ -1201,7 +1241,7 @@ mod tests {
             assert_eq!(actual, expected, "{android}");
             checked += 1;
         }
-        assert_eq!(checked, 74);
+        assert_eq!(checked, 77);
         assert!(kotlin.contains("const val DOT = 2.7f"));
         assert!(kotlin.contains("const val STROKE = 1.8f"));
         assert!(Glyph::default().outlined);
@@ -1209,7 +1249,7 @@ mod tests {
     }
 
     #[test]
-    fn mini_player_seek_and_tabs_do_not_open_player() {
+    fn mini_player_progress_opens_player_and_tabs_do_not() {
         use slint::platform::{self, Platform, PointerEventButton, WindowAdapter, WindowEvent};
         use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
         use std::{cell::Cell, rc::Rc};
@@ -1247,8 +1287,9 @@ mod tests {
             // Barra a 20 dp dal bordo, progressione rientrata di altri 14.
             for fraction in [0.01, 0.5, 0.99] {
                 click(34.0 + (page - 68.0) * fraction, 780.0);
-                assert!((seek.get() - fraction).abs() < 0.005, "{width}: {}", seek.get());
-                assert!(!ui.get_show_full());
+                assert_eq!(seek.get(), -1.0);
+                assert!(ui.get_show_full());
+                ui.set_show_full(false);
             }
             for i in 0..4 {
                 click(24.0 + (page - 48.0) * (i as f32 + 0.5) / 4.0, 822.0);

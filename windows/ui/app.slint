@@ -26,7 +26,7 @@ component GlassTab inherits Rectangle {
     border-radius: self.height / 2;
     property <float> selection: root.selected ? 1 : 0;
     animate selection { duration: 250ms; }
-    background: Theme.bar-pill.transparentize(1 - root.selection);
+    background: !root.selected && ta.has-hover ? Theme.hover : Theme.bar-pill.transparentize(1 - root.selection);
     accessible-role: tab;
     accessible-label: root.label;
     accessible-item-selected: root.selected;
@@ -427,7 +427,7 @@ export component AppWindow inherits Window {
 
         if ToastState.text != "": Rectangle {
             x: 16px;
-            y: ToastState.top ? 72px : root.height - 150px - self.height / 2;
+            y: ToastState.top ? 72px : root.height - 154px - self.height / 2;
             width: root.width - 32px;
             height: tt.preferred-height + 28px;
             border-radius: 8px;

@@ -136,11 +136,14 @@ impl App {
                 Tags(_) => icons.get_tag(),
                 AddTo(_) => icons.get_playlist_add(),
                 RemoveFrom(..) | RemoveQueued(..) => icons.get_remove_circle(),
-                Sort(uid, key) => {
-                    let st = self.lib.sort_state(uid);
-                    if *key != st.key { icons.get_none() }
-                    else if st.descending { icons.get_arrow_down() } else { icons.get_arrow_up() }
-                }
+                Sort(_, key) => match key {
+                    SortKey::Added => icons.get_history(),
+                    SortKey::Title => icons.get_note(),
+                    SortKey::Artist => icons.get_person(),
+                    SortKey::Album => icons.get_disc(),
+                    SortKey::Release => icons.get_clock(),
+                    SortKey::Tag => icons.get_tag(),
+                },
                 MovePlaylist(_, d) => if *d < 0 { icons.get_arrow_up() } else { icons.get_arrow_down() },
                 Rename(_) => icons.get_edit(),
                 Delete(_) | DeleteDownload(_) => icons.get_delete(),
@@ -149,8 +152,18 @@ impl App {
                 Speed(None) => icons.get_speed(),
                 Sleep(_) | Speed(Some(_)) => icons.get_none(),
             };
-            super::MenuEntry { label: m.label.as_str().into(), icon }
+            let mut accessible_label = m.label.clone();
+            let mut trailing = icons.get_none();
+            if let Sort(uid, key) = &m.action {
+                let st = self.lib.sort_state(uid);
+                if *key == st.key {
+                    trailing = if st.descending { icons.get_arrow_down() } else { icons.get_arrow_up() };
+                    accessible_label = format!("{}, {}", m.label, tr(if st.descending { "Decrescente" } else { "Crescente" }));
+                }
+            }
+            super::MenuEntry { label: m.label.as_str().into(), icon, trailing, accessible_label: accessible_label.into() }
         }).collect();
+        ms.set_heading(if matches!(items.first().map(|m| &m.action), Some(MenuAction::Sort(..))) { tr("Ordina per").into() } else { "".into() });
         ms.set_items(ModelRc::new(VecModel::from(rows)));
         ms.set_x(x);
         ms.set_y(y);
@@ -163,6 +176,7 @@ impl App {
         let items = [
             MenuItem { label: tr("Riproduci dopo").into(), action: MenuAction::PlayNext(Track::default()) },
             MenuItem { label: tr("Aggiungi in coda").into(), action: MenuAction::Enqueue(Track::default()) },
+            MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(Track::default()) },
             MenuItem { label: tr("Aggiungi a una playlist").into(), action: MenuAction::AddTo(Track::default()) },
         ];
         self.open_menu(items.into(), 400.0, 80.0);
@@ -342,11 +356,16 @@ impl App {
                 self.render();
             }
             MenuAction::Sort(uid, k) => {
-                let st = self.lib.sort_state(&uid).tap(k);
+                let previous = self.lib.sort_state(&uid);
+                let st = previous.tap(k);
                 self.lib.set_sort_state(&uid, st);
                 self.fetch_meta_if_needed(&uid);
                 self.render();
-                // Il menu resta aperto se si è toccato il criterio già scelto (si inverte).
+                // Invertire il criterio attivo lascia aperto il menu, come Android.
+                if previous.key == k {
+                    let ms = self.ui.global::<MenuState>();
+                    self.on_menu("page", "sort", 0, 0, ms.get_x(), ms.get_y());
+                }
             }
             MenuAction::MovePlaylist(uid, d) => {
                 let pls = self.lib.playlists();

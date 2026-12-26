@@ -454,6 +454,24 @@ mod tests {
     }
 
     #[test]
+    fn statistics_bars_and_remote_track_text_are_readable() {
+        let samples = covers();
+        for (key, ..) in THEMES {
+            let count = if is_adaptive(key) { samples.len() } else { 0 };
+            for cover in std::iter::once(None).chain(samples[..count].iter().copied().map(Some)) {
+                let p = palette_with(key, cover);
+                for bg in [p.background, p.dark_surface, p.card_surface].into_iter().chain(p.halo) {
+                    assert!(contrast(p.text_secondary, bg) >= 3.0, "{key}: {bg:?}");
+                    for row_bg in [bg, p.text_primary.over(bg, 0.08)] {
+                        check(p.text_primary, row_bg);
+                        check(p.text_secondary, row_bg);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn player_mini_and_top_result_on_the_whole_colour_wheel() {
         for cover in covers() {
             let tone = player_tone(cover);

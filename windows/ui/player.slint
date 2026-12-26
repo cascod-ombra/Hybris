@@ -130,7 +130,7 @@ export component MiniPlayer inherits GlassBar {
     in property <bool> side-toggle;
     in property <bool> side-on;
     callback side();
-    height: 65px;
+    height: 69px;
     border-radius: 20px;
     light: false;
     veil: (NowPlaying.has-tint ? NowPlaying.mini-tint : Theme.mini-card).with-alpha(0.98);
@@ -189,7 +189,7 @@ export component MiniPlayer inherits GlassBar {
                 icon: Icons.devices;
                 label: "Connect";
                 player-active: NowPlaying.connected;
-                tint: #FFFFFF;
+                tint: NowPlaying.connected ? Theme.dark-accent : #FFFFFF;
                 clicked => { root.connect(); }
             }
         }
@@ -215,19 +215,22 @@ export component MiniPlayer inherits GlassBar {
             }
         }
     }
-    // La linea è alta 2 dp, l'area cliccabile comprende anche il margine.
-    Bar {
+    // Indicatore passivo: il TouchArea della scheda apre il player.
+    Rectangle {
         x: 14px;
-        y: parent.height - 8px;
+        y: parent.height - 5px;
         width: parent.width - 28px;
-        height: 8px;
-        value: NowPlaying.progress;
-        label: @tr("ui" => "Posizione nel brano");
-        track: 2px;
-        thumb: 0px;
-        active: #FFFFFF;
-        inactive: #FFFFFF.with-alpha(0.22);
-        changed(v) => { NowPlaying.seek(v); }
+        height: 2px;
+        border-radius: 1px;
+        background: #FFFFFF.with-alpha(0.22);
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * clamp(NowPlaying.progress, 0, 1);
+            height: parent.height;
+            border-radius: 1px;
+            background: #FFFFFF;
+        }
     }
 }
 
@@ -436,6 +439,13 @@ component PlayerHero inherits Rectangle {
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.7);
     // Il colore della copertina cambia sfumando (animateColorAsState, 1200 ms, FastOutSlowIn).
+    property <bool> separate-actions: root.width < max(440px, 48px * 7 + 2px + 24px + 6px + sleep-measure.preferred-width);
+    sleep-measure := Text {
+        visible: false;
+        text: NowPlaying.sleep-label;
+        font-size: 14px;
+        font-weight: 500;
+    }
     property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     background: @linear-gradient(180deg, root.top 0%, Theme.dark-background 75%);
@@ -689,6 +699,7 @@ component PlayerHero inherits Rectangle {
                 if NowPlaying.sleep-active: PlayerActive { x: 3px; }
                 sleep-row := HorizontalLayout {
                     x: 12px;
+                    width: self.preferred-width;
                     spacing: 6px;
                     alignment: center;
                     VerticalLayout {
@@ -700,7 +711,7 @@ component PlayerHero inherits Rectangle {
                             tint: root.muted;
                         }
                     }
-                    if NowPlaying.sleep-label != "" && root.width >= 48px * 8 + 2px: Text {
+                    if NowPlaying.sleep-label != "" && !root.separate-actions: Text {
                         text: NowPlaying.sleep-label;
                         color: Theme.dark-accent;
                         font-size: 14px;
@@ -725,9 +736,20 @@ component PlayerHero inherits Rectangle {
                 tint: root.muted;
                 clicked => { root.show-queue(); }
             }
+            if !root.separate-actions: VolumeControl {
+                bar-width: clamp(root.width - 48px * 7 - 2px - (sleep-row.preferred-width - 24px), 24px, 96px);
+                tint: root.muted;
+            }
+        }
+        if root.separate-actions: HorizontalLayout {
+            alignment: center;
+            spacing: 8px;
+            if NowPlaying.sleep-label != "": TextBtn {
+                text: NowPlaying.sleep-label;
+                tint: Theme.dark-accent;
+                clicked => { NowPlaying.sleep-clicked(self.absolute-position.x + self.width, self.absolute-position.y); }
+            }
             VolumeControl {
-                // A 360 dp restano 22 dp dopo margini, sei pulsanti e lo spazio di 2 dp.
-                bar-width: clamp(root.width - 48px * 7 - 2px - (sleep-row.preferred-width - 24px), 0px, 96px);
                 tint: root.muted;
             }
         }

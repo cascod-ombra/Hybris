@@ -95,7 +95,6 @@ component TrackRowView inherits Rectangle {
     property <length> row-h: root.b.tags != "" ? 72px : 64px;
     height: root.row-h;
     // File che qui non c'è: la riga resta, spenta (il tocco spiega dove aggiungerlo).
-    opacity: root.b.dim ? 0.45 : 1;
     background: handle-dy != 0 ? Theme.elevated : ta.has-hover ? Theme.hover : transparent;
     z: handle-dy != 0 ? 10 : 0;
     property <length> handle-dy: 0px;
@@ -154,6 +153,7 @@ component TrackRowView inherits Rectangle {
         if !root.b.flag2: VerticalLayout {
             alignment: center;
             Cover {
+                opacity: root.b.dim ? 0.4 : 1;
                 width: root.b.number > 0 ? 44px : 52px;
                 height: self.width;
                 border-radius: 6px;
@@ -180,7 +180,7 @@ component TrackRowView inherits Rectangle {
             }
             if root.b.tags != "": Text {
                 text: root.b.tags;
-                color: Theme.accent.with-alpha(0.85);
+                color: root.b.dim ? Theme.text-secondary : Theme.accent.with-alpha(0.85);
                 font-size: 12px;
                 overflow: elide;
             }
@@ -813,9 +813,14 @@ component ArtistHeader inherits VerticalLayout {
             // col colore del tema quando la lista suona in casuale.
             IconBtn {
                 icon: Icons.shuffle;
-                icon-size: 28px;
+                size: 54px;
+                border-radius: 18px;
+                icon-size: 24px;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
+                background: root.mine && ListNow.shuffle == 1 ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(0.09);
+                border-width: root.mine && ListNow.shuffle == 1 ? 1.5px : 0px;
+                border-color: Theme.accent;
                 clicked => { root.act("shuffle", 0); }
             }
         }
@@ -922,8 +927,13 @@ component CollectionHeader inherits VerticalLayout {
             alignment: center;
             IconBtn {
                 icon: Icons.shuffle;
-                icon-size: 28px;
+                size: 54px;
+                border-radius: 18px;
+                icon-size: 24px;
                 tint: root.mine && ListNow.shuffle == 1 ? Theme.accent : Theme.text;
+                background: root.mine && ListNow.shuffle == 1 ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(0.09);
+                border-width: root.mine && ListNow.shuffle == 1 ? 1.5px : 0px;
+                border-color: Theme.accent;
                 label: root.mine && ListNow.shuffle == 1 ? @tr("ui" => "Casuale attivo") : @tr("ui" => "Riproduzione casuale");
                 clicked => { root.act("shuffle", 0); }
             }
@@ -1841,7 +1851,7 @@ export component BlockView inherits VerticalLayout {
                 height: max(2px, 110px * c.value);
                 y: 116px - self.height;
                 border-radius: min(4px, self.width / 2);
-                background: c.selected ? Theme.accent : Theme.elevated;
+                background: c.selected ? Theme.accent : Theme.text-secondary;
             }
             if c.title != "": Text {
                 x: (parent.width - self.width) / 2;
@@ -1978,8 +1988,12 @@ export component BlockView inherits VerticalLayout {
             sl := HorizontalLayout {
                 x: 8px;
                 spacing: 6px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon { width: 18px; height: 18px; glyph: Icons.sort; }
+                }
                 Text {
-                    text: @tr("ui" => "Ordina per {}", root.block.title);
+                    text: root.block.title;
                     color: Theme.text;
                     font-size: 13px;
                     font-weight: 600;
@@ -1991,7 +2005,7 @@ export component BlockView inherits VerticalLayout {
                         width: 16px;
                         height: 16px;
                         glyph: root.block.icon;
-                        tint: Theme.text;
+                        tint: Theme.accent;
                     }
                 }
             }

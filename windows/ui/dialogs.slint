@@ -8,10 +8,11 @@ import { LinkRow } from "player.slint";
 import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field } from "components.slint";
 import { Block, Card, BlockView } from "blocks.slint";
 
-export struct MenuEntry { label: string, icon: Glyph }
+export struct MenuEntry { label: string, icon: Glyph, trailing: Glyph, accessible-label: string }
 
 export global MenuState {
     in-out property <bool> open;
+    in-out property <string> heading;
     in-out property <length> x;
     in-out property <length> y;
     in-out property <[MenuEntry]> items;
@@ -67,8 +68,8 @@ export global ToastState {
 }
 
 export component MenuOverlay inherits Rectangle {
-    property <length> menu-w: 260px;
-    property <length> menu-h: MenuState.items.length * 48px + 16px;
+    property <length> menu-w: min(root.width - 16px, max(260px, menu-col.preferred-width));
+    property <length> menu-h: MenuState.items.length * 48px + 16px + (MenuState.heading != "" ? 28px : 0px);
     TouchArea {
         clicked => { MenuState.open = false; }
         pointer-event(e) => {
@@ -91,14 +92,26 @@ export component MenuOverlay inherits Rectangle {
         drop-shadow-color: Theme.light ? #00000040 : #00000099;
         accessible-role: list;
         TouchArea { }
-        VerticalLayout {
+        menu-col := VerticalLayout {
             padding-top: 8px;
             padding-bottom: 8px;
+            if MenuState.heading != "": HorizontalLayout {
+                height: 28px;
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: MenuState.heading;
+                    color: Theme.text-secondary;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
             for it[i] in MenuState.items: Rectangle {
                 height: 48px;
+                preferred-width: mt.preferred-width + mt.x + 16px + (it.trailing != Icons.none ? 32px : 0px);
                 background: mta.has-hover ? Theme.hover : transparent;
                 accessible-role: button;
-                accessible-label: it.label;
+                accessible-label: it.accessible-label;
                 accessible-action-default => {
                     MenuState.open = false;
                     MenuState.picked(i);
@@ -110,15 +123,23 @@ export component MenuOverlay inherits Rectangle {
                     height: 24px;
                     glyph: it.icon;
                 }
-                Text {
+                mt := Text {
                     x: it.icon == Icons.none ? 16px : 48px;
-                    width: parent.width - self.x - 16px;
+                    width: parent.width - self.x - 16px - (it.trailing != Icons.none ? 32px : 0px);
                     height: parent.height;
                     text: it.label;
                     color: Theme.text;
                     font-size: 15px;
                     vertical-alignment: center;
                     overflow: elide;
+                }
+                if it.trailing != Icons.none: Icon {
+                    x: parent.width - 40px;
+                    y: (parent.height - 24px) / 2;
+                    width: 24px;
+                    height: 24px;
+                    glyph: it.trailing;
+                    tint: Theme.accent;
                 }
                 mta := TouchArea {
                     mouse-cursor: pointer;

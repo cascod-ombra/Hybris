@@ -359,6 +359,7 @@ type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, us
 #[link(name = "comctl32")]
 unsafe extern "system" {
     fn SetWindowSubclass(hwnd: *mut c_void, proc: SubclassProc, id: usize, data: usize) -> i32;
+    fn RemoveWindowSubclass(hwnd: *mut c_void, proc: SubclassProc, id: usize) -> i32;
     fn DefSubclassProc(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize) -> isize;
 }
 
@@ -366,6 +367,7 @@ const HKEY_CURRENT_USER: *mut c_void = 0x8000_0001usize as *mut c_void;
 const RRF_RT_REG_DWORD: u32 = 0x10;
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const WM_SETTINGCHANGE: u32 = 0x001A;
+const WM_NCDESTROY: u32 = 0x0082;
 
 static TITLE_DARK: AtomicBool = AtomicBool::new(true);
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -391,8 +393,9 @@ pub fn system_dark() -> bool {
 /// Barra del titolo scura o chiara come il tema dell'app (prima che la finestra esista resta
 /// annotato, e lo mette `theme_window`).
 pub fn title_bar(dark: bool) {
-    TITLE_DARK.store(dark, Ordering::Relaxed);
-    paint_title_bar();
+    if TITLE_DARK.swap(dark, Ordering::Relaxed) != dark {
+        paint_title_bar();
+    }
 }
 
 fn paint_title_bar() {
@@ -405,6 +408,10 @@ fn paint_title_bar() {
 }
 
 unsafe extern "system" fn theme_messages(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+    if msg == WM_NCDESTROY {
+        let _ = MAIN_WINDOW.compare_exchange(hwnd as isize, 0, Ordering::Relaxed, Ordering::Relaxed);
+        unsafe { RemoveWindowSubclass(hwnd, theme_messages, _id) };
+    }
     // Prima winit: quando cambia un'impostazione rimette la barra come quella di Windows.
     let out = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
     if msg == WM_SETTINGCHANGE {
@@ -421,9 +428,12 @@ unsafe extern "system" fn theme_messages(hwnd: *mut c_void, msg: u32, wparam: us
 pub fn theme_window(changed: fn()) -> bool {
     let Some(hwnd) = find_window(unsafe { GetCurrentProcessId() }) else { return false };
     let _ = SETTING_CHANGED.set(changed);
+    if unsafe { SetWindowSubclass(hwnd as *mut c_void, theme_messages, 1, 0) } == 0 {
+        return false;
+    }
     MAIN_WINDOW.store(hwnd, Ordering::Relaxed);
-    unsafe { SetWindowSubclass(hwnd as *mut c_void, theme_messages, 1, 0) };
     paint_title_bar();
+    changed();
     true
 }
 
