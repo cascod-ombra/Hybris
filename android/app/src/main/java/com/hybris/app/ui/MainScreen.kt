@@ -1,5 +1,8 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.LocalDetailInset
+import com.hybris.app.ui.components.HybrisDropdownMenu
+import com.hybris.app.ui.components.HybrisMenuItem
 import com.hybris.app.ui.components.SearchField
 import com.hybris.app.ui.components.SegmentedSwitch
 import androidx.compose.foundation.lazy.grid.items as gridItems
@@ -18,8 +21,6 @@ import com.hybris.app.ui.components.NowPlayingRow
 import com.hybris.app.ui.components.scrollIfLong
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
-import com.hybris.app.ui.components.Button
-import com.hybris.app.ui.components.OutlinedButton
 import com.hybris.app.ui.components.TextButton
 import com.hybris.app.data.search.RecentKind
 
@@ -56,7 +57,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -320,7 +320,10 @@ private fun MainScreenBody(viewModel: MainViewModel) {
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets.statusBars
     ) { padding ->
       Box(Modifier.fillMaxSize()) {
-       androidx.compose.runtime.CompositionLocalProvider(com.hybris.app.ui.components.LocalBarInset provides barInset) {
+       androidx.compose.runtime.CompositionLocalProvider(
+           com.hybris.app.ui.components.LocalBarInset provides barInset,
+           LocalDetailInset provides padding.calculateTopPadding()
+       ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -890,7 +893,7 @@ private fun HomeHeader(filter: HomeFilter, onFilter: (HomeFilter) -> Unit) {
 
 /** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
 @Composable
-internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, onClick: () -> Unit) {
     val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else TextPrimary.copy(alpha = 0.08f), label = "pill")
     Box(
         Modifier
@@ -898,7 +901,7 @@ internal fun PillChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .background(bg)
             // Bordo sottile su quelle spente: si leggono come tasti su ogni sfondo.
             .then(if (selected) Modifier else Modifier.border(1.dp, TextPrimary.copy(alpha = 0.14f), RoundedCornerShape(50)))
-            .selectable(selected, role = Role.Tab, onClick = onClick)
+            .selectable(selected, role = role, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
         Text(
@@ -1197,12 +1200,12 @@ private fun LibraryScreen(
             IconButton(onClick = { adding = true }) { Icon(HybrisIcons.Add, contentDescription = tr("Aggiungi"), tint = TextPrimary) }
             Box {
                 IconButton(onClick = { menu = true }) { Icon(HybrisIcons.More, contentDescription = tr("Altre azioni"), tint = TextPrimary) }
-                androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    LibraryMenuItem(HybrisIcons.History, tr("Cronologia")) { menu = false; nav.open(Detail.History) }
-                    LibraryMenuItem(HybrisIcons.Chart, tr("Statistiche")) { menu = false; onOpenStats() }
+                HybrisDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    HybrisMenuItem(HybrisIcons.History, tr("Cronologia")) { menu = false; nav.open(Detail.History) }
+                    HybrisMenuItem(HybrisIcons.Chart, tr("Statistiche")) { menu = false; onOpenStats() }
                     // Si riordina trascinando, e le maniglie sono nell'elenco.
                     if (playlists.size > 1 && (grid || section != LibrarySection.PLAYLISTS)) {
-                        LibraryMenuItem(HybrisIcons.Drag, tr("Riordina a mano")) { menu = false; section = LibrarySection.PLAYLISTS; show(false) }
+                        HybrisMenuItem(HybrisIcons.Drag, tr("Riordina a mano")) { menu = false; section = LibrarySection.PLAYLISTS; show(false) }
                     }
                 }
             }
@@ -1275,10 +1278,6 @@ private fun LibraryScreen(
         onDismiss = { adding = false }
     )
 }
-
-@Composable
-private fun LibraryMenuItem(icon: ImageVector, label: String, onClick: () -> Unit) =
-    androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = onClick)
 
 /** Vista scelta per le playlist della libreria; di base la griglia. */
 private object LibraryView {
@@ -1515,7 +1514,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
     val label = if (filtered) "$sourceLabel · ${filter.describe()}" else sourceLabel
     item(key = "play_buttons") {
         val player by viewModel.player.collectAsStateWithLifecycle()
-        PlayButtonsRow(
+        PlaybackActions(
             onPlay = { viewModel.playTracks(visible, 0, label, filtered = filtered) },
             onShuffle = { viewModel.playTracks(visible, 0, label, shuffle = true, filtered = filtered) },
             onSmartShuffle = { viewModel.playSmartShuffle(visible, label, filtered) },
@@ -1528,63 +1527,6 @@ private fun androidx.compose.foundation.lazy.LazyListScope.filteredTracks(
     itemsIndexed(visible, key = { _, t -> t.id }) { index, track ->
         TrackRow(track, track.id == currentId, track.id in downloading, actions) {
             viewModel.playTracks(visible, index, label, filtered = filtered)
-        }
-    }
-}
-
-@Composable
-internal fun PlayButtonsRow(
-    onPlay: () -> Unit,
-    onShuffle: () -> Unit,
-    onSmartShuffle: (() -> Unit)? = null,
-    smartActive: Boolean = false,
-    /** Con questi due i pulsanti mostrano se la lista sta suonando (Pausa) o è in casuale. */
-    viewModel: MainViewModel? = null,
-    sourceLabel: String? = null,
-    /** Libreria › Offline: esporta i brani scaricati in una cartella. */
-    onExport: (() -> Unit)? = null
-) {
-    val state = if (viewModel != null && sourceLabel != null) rememberListPlayback(viewModel, sourceLabel) else ListPlayback(false, false, false)
-    val shuffleColor by androidx.compose.animation.animateColorAsState(
-        if (state.shuffled && !smartActive) Accent else TextPrimary, androidx.compose.animation.core.tween(200), label = "shuffle-color"
-    )
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Button(
-            onClick = { if (state.mine && viewModel != null) viewModel.togglePlayPause() else onPlay() },
-            colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent)
-        ) {
-            androidx.compose.animation.AnimatedContent(state.playing, label = "list-play") { playing ->
-                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (playing) HybrisIcons.Pause else HybrisIcons.Play, null)
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (playing) tr("Pausa") else tr("Riproduci"), fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-        OutlinedButton(
-            onClick = { if (state.mine && viewModel != null && !smartActive) viewModel.setNormalShuffle(!state.shuffled) else onShuffle() },
-            border = androidx.compose.foundation.BorderStroke(1.dp, if (state.shuffled && !smartActive) Accent else TextSecondary)
-        ) {
-            Icon(HybrisIcons.Shuffle, null, tint = shuffleColor)
-            Spacer(Modifier.width(6.dp))
-            Text(tr("Casuale"), color = shuffleColor)
-        }
-        if (onSmartShuffle != null) {
-            IconButton(onClick = onSmartShuffle) {
-                Icon(
-                    HybrisIcons.Smart,
-                    contentDescription = if (smartActive) tr("Shuffle intelligente attivo") else tr("Shuffle intelligente"),
-                    tint = if (smartActive) Accent else TextSecondary
-                )
-            }
-        }
-        if (onExport != null) {
-            IconButton(onClick = onExport) {
-                Icon(HybrisIcons.Upload, contentDescription = tr("Esporta i brani scaricati"), tint = TextSecondary)
-            }
         }
     }
 }
@@ -1632,7 +1574,10 @@ internal fun SkippedImportsDialog(
 /** Avanzamento del download di più brani, con annulla. */
 @Composable
 internal fun BulkDownloadBar(state: BulkDownloadUi, onCancel: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 tr("Download {0} di {1}", state.done, state.total) + if (state.failed > 0) tr(" · {0} non riusciti", state.failed) else "",
@@ -1643,7 +1588,7 @@ internal fun BulkDownloadBar(state: BulkDownloadUi, onCancel: () -> Unit) {
         androidx.compose.material3.LinearProgressIndicator(
             progress = { if (state.total == 0) 0f else state.done.toFloat() / state.total },
             color = Accent,
-            trackColor = CardSurface,
+            trackColor = TextPrimary.copy(alpha = 0.14f),
             modifier = Modifier.fillMaxWidth()
         )
     }

@@ -1,5 +1,7 @@
 package com.hybris.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.input.pointer.pointerInput
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.theme.pageBackgroundHere
 import com.hybris.app.ui.components.scrollIfLong
@@ -79,15 +81,18 @@ fun TagFilterBar(
     shown: Int,
     total: Int,
     showCount: Boolean = true,
+    leading: (@Composable () -> Unit)? = null,
     onChange: (TagFilter) -> Unit
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
     val lit = open || filter.isActive
-    Column(Modifier.fillMaxWidth().pageBackgroundHere()) {
+    // pointerInput: un tocco nel vuoto non deve arrivare al brano che scorre sotto.
+    Column(Modifier.fillMaxWidth().pageBackgroundHere().pointerInput(Unit) {}) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (leading != null) Box(Modifier.weight(1f)) { leading() }
             IconButton(onClick = { open = !open }) {
                 Icon(
                     HybrisIcons.Tag,
@@ -96,7 +101,7 @@ fun TagFilterBar(
                     modifier = Modifier.size(22.dp)
                 )
             }
-            if (filter.isActive) {
+            if (leading == null && filter.isActive) {
                 val count = if (showCount) tr("{0} di {1}", shown, countLabel(total)) else ""
                 Text(
                     when {
@@ -105,6 +110,17 @@ fun TagFilterBar(
                         else -> "${filter.describe()} · $count"
                     },
                     color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { onChange(TagFilter()) }) {
+                    Text(tr("Azzera"), color = TextPrimary, fontSize = 13.sp)
+                }
+            }
+        }
+        if (leading != null && filter.isActive) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    filter.describe(), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = { onChange(TagFilter()) }) {
@@ -122,6 +138,7 @@ fun TagFilterBar(
             return@Column
         }
         TagChipRow(tr("Includi"), available, filter.include, Accent, com.hybris.app.ui.theme.OnAccent, null) { onChange(filter.toggleInclude(it)) }
+        Spacer(Modifier.height(6.dp))
         TagChipRow(tr("Escludi"), available, filter.exclude, Danger, OnDanger, HybrisIcons.Block) { onChange(filter.toggleExclude(it)) }
         if (filter.include.size >= 2) {
             TextButton(

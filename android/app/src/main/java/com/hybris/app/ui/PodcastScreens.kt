@@ -1,10 +1,12 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.DetailHeader
+import com.hybris.app.ui.components.DetailList
+import com.hybris.app.ui.components.HeaderLine
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.LaunchedEffect
-import com.hybris.app.ui.components.PageHeader
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.NowPlayingRow
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -100,38 +101,25 @@ internal fun PodcastShowScreen(detail: Detail.Podcast, viewModel: MainViewModel,
     LaunchedEffect(result, followed) {
         if (followed) result?.getOrNull()?.let { viewModel.podcastLibrary.fixTitle(show.id, it.title) }
     }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
-        item {
-            PageHeader(null, nav.back)
-        }
-        val page = result?.getOrNull()
-        item {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CoverImage(page?.thumbUrl ?: show.thumbUrl, Modifier.size(220.dp), cornerRadius = 18.dp)
+    val page = result?.getOrNull()
+    val cover = page?.thumbUrl ?: show.thumbUrl
+    val title = page?.title?.ifBlank { null } ?: show.title
+    DetailList(cover, header = { glass ->
+        DetailHeader(title, cover, glass, nav.back) {
+            HeaderLine(HybrisIcons.Person, show.author.ifBlank { page?.subtitle.orEmpty() })
+            page?.let {
+                val count = it.tracks.size
+                HeaderLine(HybrisIcons.ListLines, if (count == 1) tr("1 puntata") else tr("{0} puntate", count))
             }
         }
+    }) {
         item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(page?.title?.ifBlank { null } ?: show.title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val author = show.author.ifBlank { page?.subtitle.orEmpty() }
-                if (author.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(author, color = TextSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.height(12.dp))
-                // Segui: il programma va in Libreria › Podcast.
-                Box(
-                    Modifier.clip(RoundedCornerShape(50))
-                        .border(1.dp, if (followed) TextPrimary else TextSecondary, RoundedCornerShape(50))
-                        .clickable {
-                            val title = page?.title?.ifBlank { null } ?: show.title
-                            viewModel.podcastLibrary.toggleFollow(show.copy(title = title, thumbUrl = page?.thumbUrl ?: show.thumbUrl))
-                        }
-                        .padding(horizontal = 16.dp, vertical = 7.dp)
-                ) {
-                    Text(if (followed) tr("Seguito") else tr("Segui"), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
-            }
+            ListActions(ListAction(
+                if (followed) HybrisIcons.Done else HybrisIcons.Add,
+                if (followed) tr("Seguito") else tr("Segui"), active = followed
+            ) {
+                viewModel.podcastLibrary.toggleFollow(show.copy(title = title, thumbUrl = cover))
+            })
         }
         when {
             result == null -> item {
@@ -195,10 +183,11 @@ private fun EpisodeRow(ep: Track, isCurrent: Boolean, shelf: PodcastShelf, onTog
     val saved = shelf.episodes.any { it.id == ep.id }
     val position = shelf.positions[ep.id] ?: 0L
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        CoverImage(ep.lowResThumbUrl, Modifier.size(56.dp), cornerRadius = 6.dp)
+        CoverImage(ep.lowResThumbUrl, Modifier.size(52.dp), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             NowPlayingRow(isCurrent) {

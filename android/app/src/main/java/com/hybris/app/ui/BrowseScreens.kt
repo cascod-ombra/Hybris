@@ -1,10 +1,17 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.DetailHeader
+import com.hybris.app.ui.components.DetailList
+import com.hybris.app.ui.components.DetailTopBar
+import com.hybris.app.ui.components.LocalDetailInset
+import com.hybris.app.ui.components.HeaderLine
+import com.hybris.app.ui.components.SegmentedSwitch
+import com.hybris.app.ui.components.ArtistLinks
+import androidx.compose.foundation.layout.heightIn
 import com.hybris.app.ui.theme.LocalHybrisPalette
 import com.hybris.app.ui.theme.CoverPalettes
 import com.hybris.app.ui.components.PageHeader
 import com.hybris.app.ui.components.HybrisIcons
-import androidx.compose.foundation.layout.fillMaxHeight
 import com.hybris.app.ui.components.NowPlayingRow
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
@@ -22,9 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -35,9 +40,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,8 +54,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -71,7 +72,6 @@ import com.hybris.app.ui.components.TrackActions
 import com.hybris.app.ui.components.TrackRow
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
-import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
 import com.hybris.app.ui.theme.TextPrimary
 import kotlinx.coroutines.launch
@@ -224,56 +224,33 @@ private fun ArtistContent(
         value = runCatching { viewModel.artistReleases(page) }.getOrDefault(emptyList())
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
-        // Testata a tutta larghezza con nome sovrapposto, come Spotify.
-        item {
-            Box(Modifier.fillMaxWidth().height(300.dp)) {
-                CoverImage(page.imageUrl, Modifier.fillMaxSize(), cornerRadius = 0.dp)
-                Box(
-                    // Tre colori al massimo per sfumatura: con quattro il rendering software dell'emulatore si chiude.
-                    Modifier.fillMaxWidth().fillMaxHeight(0.65f).align(Alignment.BottomCenter).background(
-                        Brush.verticalGradient(0f to AppBackground.copy(alpha = 0f), 0.51f to AppBackground.copy(alpha = 0.85f), 1f to AppBackground)
-                    )
-                )
-                IconButton(
-                    onClick = nav.back,
-                    modifier = Modifier.statusBarsPadding().padding(4.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
-                ) { Icon(HybrisIcons.Back, tr("Indietro"), tint = Color.White) }
-                Text(
-                    page.name, color = TextPrimary, fontSize = 40.sp, fontWeight = FontWeight.Black,
-                    lineHeight = 44.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 8.dp)
-                )
-            }
+    DetailList(page.imageUrl, sharp = true, header = { glass ->
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = (340.dp - LocalDetailInset.current).coerceAtLeast(0.dp)),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            DetailTopBar(glass, nav.back)
+            Text(
+                page.name, color = TextPrimary, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                lineHeight = 40.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
         }
+    }) {
         item {
             Row(
-                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(Modifier.weight(1f)) {
-                    if (!page.monthlyListeners.isNullOrBlank()) {
-                        Text(page.monthlyListeners, color = TextSecondary, fontSize = 13.sp)
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    com.hybris.app.ui.components.OutlinedButton(
-                        onClick = { viewModel.toggleFollow(page) },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        modifier = Modifier.height(32.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, if (following) Accent else TextSecondary)
-                    ) {
-                        Text(
-                            if (following) tr("Segui già") else tr("Segui"),
-                            color = if (following) Accent else TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                val listState = rememberListPlayback(viewModel, page.name)
-                ListShuffleButton(viewModel, listState) { viewModel.playArtist(page, shuffle = true) }
+                Text(page.monthlyListeners.orEmpty(), color = TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
-                ListPlayButton(viewModel, listState, tr("Riproduci {0}", page.name)) { viewModel.playArtist(page, shuffle = false) }
+                PillChip(if (following) tr("Segui già") else tr("Segui"), following, role = androidx.compose.ui.semantics.Role.Button) { viewModel.toggleFollow(page) }
             }
+            PlaybackActions(
+                viewModel, page.name, playDescription = tr("Riproduci {0}", page.name),
+                onPlay = { viewModel.playArtist(page, shuffle = false) },
+                onShuffle = { viewModel.playArtist(page, shuffle = true) }
+            )
         }
         if (shown.isNotEmpty()) {
             item { SectionTitle(tr("Popolari")) }
@@ -340,22 +317,24 @@ private fun ArtistContent(
         }
 
         if (page.albums.isNotEmpty() || page.singles.isNotEmpty()) {
-            item { SectionTitle(tr("Discografia")) }
+            val albums = page.singles.isEmpty() || (page.albums.isNotEmpty() && discographyTab == 0)
             item {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (page.albums.isNotEmpty()) item {
-                        FilterChip(selected = discographyTab == 0, onClick = { discographyTab = 0 }, label = { Text(tr("Album")) }, colors = chipColors())
+                val more = if (albums) page.albumsMore else page.singlesMore
+                SectionTitle(tr("Discografia"), onMore = more?.let { ref ->
+                    {
+                        val label = if (albums) tr("Album") else tr("Singoli ed EP")
+                        nav.open(Detail.Discography(ref.browseId, ref.params, "${page.name} • $label"))
                     }
-                    if (page.singles.isNotEmpty()) item {
-                        FilterChip(selected = discographyTab == 1, onClick = { discographyTab = 1 }, label = { Text(tr("Singoli ed EP")) }, colors = chipColors())
-                    }
-                }
+                })
+            }
+            if (page.albums.isNotEmpty() && page.singles.isNotEmpty()) item {
+                SegmentedSwitch(
+                    listOf(tr("Album"), tr("Singoli ed EP")), discographyTab, { discographyTab = it },
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)
+                )
             }
             item {
-                val list = if (discographyTab == 0) page.albums else page.singles
+                val list = if (albums) page.albums else page.singles
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -363,18 +342,6 @@ private fun ArtistContent(
                     items(list, key = { it.id }) { album ->
                         CoverCard(album.thumbUrl, album.title, album.subtitle) { nav.album(album) }
                     }
-                }
-            }
-            item {
-                val more: BrowseRef? = if (discographyTab == 0) page.albumsMore else page.singlesMore
-                if (more != null) {
-                    TextButton(
-                        onClick = {
-                            val label = if (discographyTab == 0) tr("Album") else tr("Singoli ed EP")
-                            nav.open(Detail.Discography(more.browseId, more.params, "${page.name} • $label"))
-                        },
-                        modifier = Modifier.padding(start = 8.dp)
-                    ) { Text(tr("Mostra tutta la discografia"), color = TextSecondary, fontWeight = FontWeight.Bold) }
                 }
             }
         }
@@ -446,7 +413,7 @@ private fun AboutCard(page: ArtistPage, description: String) {
     var open by rememberSaveable(page.id) { mutableStateOf(false) }
     Column(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp)).background(CardSurface)
+            .clip(RoundedCornerShape(20.dp)).background(CardSurface)
             .clickable { open = !open }
     ) {
         CoverImage(page.imageUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), cornerRadius = 0.dp)
@@ -493,7 +460,8 @@ private fun AlbumScreen(
                     if (a == null) viewModel.notify(tr("Pagina artista non trovata per {0}", name)) else nav.open(Detail.Artist(a.id, a.name))
                 }
             },
-            meta = listOf(album.typeAndYear, album.info).filter { it.isNotBlank() }.joinToString(" • "),
+            typeAndYear = album.typeAndYear,
+            meta = album.info,
             tracks = tracks,
             numbered = true,
             sourceLabel = album.title,
@@ -551,53 +519,40 @@ private fun CollectionContent(
     currentId: String?,
     downloading: Set<String>,
     actions: TrackActions,
+    typeAndYear: String = "",
     ownerArtists: List<Pair<String, String>> = emptyList(),
     onOwnerArtist: ((name: String, id: String?) -> Unit)? = null
 ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
-        item { PageHeader(null, nav.back) }
-        item {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CoverImage(coverUrl, Modifier.size(240.dp), cornerRadius = 22.dp)
-            }
-        }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (ownerLabel.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    if (onOwnerArtist != null && ownerArtists.size > 1) {
-                        // Album di più artisti: ogni nome apre la sua pagina.
-                        com.hybris.app.ui.components.ArtistLinks(
-                            text = ownerLabel, known = ownerArtists, onArtist = onOwnerArtist,
-                            color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Text(
-                            ownerLabel, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = if (onOwnerClick != null) Modifier.clickable(onClick = onOwnerClick) else Modifier
-                        )
-                    }
+    DetailList(coverUrl, header = { glass ->
+        DetailHeader(title, coverUrl, glass, nav.back) {
+            if (onOwnerArtist != null && ownerArtists.size > 1) {
+                HeaderLine(HybrisIcons.Person, ownerLabel) { color ->
+                    ArtistLinks(
+                        text = ownerLabel, known = ownerArtists, onArtist = onOwnerArtist,
+                        color = color, fontSize = 14.sp, maxLines = 2
+                    )
                 }
-                if (meta.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(meta, color = TextSecondary, fontSize = 13.sp)
-                }
+            } else {
+                HeaderLine(HybrisIcons.Person, ownerLabel, onClick = onOwnerClick)
             }
+            HeaderLine(HybrisIcons.Disc, typeAndYear)
+            HeaderLine(HybrisIcons.Note, meta)
         }
+    }) {
         item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                val libraryLists by viewModel.playlists.collectAsStateWithLifecycle()
-                val saved = libraryLists.any { it.playlist.name == title }
-                ListSaveButton(saved, enabled = tracks.isNotEmpty()) { viewModel.saveToLibrary(title, tracks) }
-                Spacer(Modifier.weight(1f))
-                val listState = rememberListPlayback(viewModel, sourceLabel)
-                ListShuffleButton(viewModel, listState, enabled = tracks.isNotEmpty()) { viewModel.playTracks(tracks, 0, sourceLabel, shuffle = true) }
-                Spacer(Modifier.width(8.dp))
-                ListPlayButton(viewModel, listState, tr("Riproduci {0}", title)) { if (tracks.isNotEmpty()) viewModel.playTracks(tracks, 0, sourceLabel) }
-                Spacer(Modifier.width(8.dp))
-            }
+            val libraryLists by viewModel.playlists.collectAsStateWithLifecycle()
+            val saved = libraryLists.any { it.playlist.name == title }
+            PlaybackActions(
+                viewModel, sourceLabel, playDescription = tr("Riproduci {0}", title),
+                onPlay = { if (tracks.isNotEmpty()) viewModel.playTracks(tracks, 0, sourceLabel) },
+                onShuffle = { viewModel.playTracks(tracks, 0, sourceLabel, shuffle = true) },
+                shuffleEnabled = tracks.isNotEmpty(),
+                save = ListAction(
+                    if (saved) HybrisIcons.CheckCircleSolid else HybrisIcons.AddCircle,
+                    if (saved) tr("Salvata nella libreria") else tr("Salva nella libreria"),
+                    active = saved, enabled = tracks.isNotEmpty() && !saved
+                ) { viewModel.saveToLibrary(title, tracks) }
+            )
         }
         if (tracks.isEmpty()) {
             item { EmptyState(tr("Nessun brano"), tr("Questa raccolta non contiene brani riproducibili.")) }
@@ -621,20 +576,15 @@ private fun CollectionContent(
 private fun DiscographyScreen(detail: Detail.Discography, viewModel: MainViewModel, nav: BrowseNav) {
     LoadingOr(detail, { viewModel.loadDiscography(BrowseRef(detail.browseId, detail.params)) }, viewModel, nav.back) { albums ->
         LazyVerticalGrid(
-            columns = GridCells.Adaptive(150.dp),
+            columns = GridCells.Adaptive(100.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize()
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) { PageHeader(detail.title, nav.back, inset = 16.dp) }
             items(albums, key = { it.id }) { album ->
-                Column(Modifier.clickable { nav.album(album) }) {
-                    CoverImage(album.thumbUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 16.dp)
-                    Spacer(Modifier.height(6.dp))
-                    Text(album.title, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(album.subtitle, color = TextSecondary, fontSize = 12.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
-                }
+                CoverCard(album.thumbUrl, album.title, album.subtitle, size = null) { nav.album(album) }
             }
         }
     }

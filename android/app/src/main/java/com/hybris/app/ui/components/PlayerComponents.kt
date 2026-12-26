@@ -1,5 +1,11 @@
 package com.hybris.app.ui.components
 
+import androidx.compose.foundation.border
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import com.hybris.app.ui.theme.OnAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -23,8 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,7 +45,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -131,6 +134,23 @@ data class TrackActions(
     val onShowLinks: ((Track) -> Unit)? = null
 )
 
+@Composable
+private fun SelectTick(checked: Boolean) {
+    Box(
+        Modifier.size(24.dp).clip(CircleShape).then(
+            if (checked) Modifier.background(Accent) else Modifier.border(2.dp, TextSecondary, CircleShape)
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.animation.AnimatedVisibility(
+            checked,
+            enter = androidx.compose.animation.scaleIn() + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.scaleOut() + androidx.compose.animation.fadeOut()
+        ) { Icon(HybrisIcons.Done, null, tint = OnAccent, modifier = Modifier.size(16.dp)) }
+    }
+    Spacer(Modifier.width(14.dp))
+}
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TrackRow(
@@ -163,8 +183,10 @@ fun TrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (selected == null) Modifier else Modifier.semantics { toggleableState = ToggleableState(selected) })
             // Tenendo premuto si apre lo stesso menu dei tre puntini (non in modalità selezione).
             .combinedClickable(
+                role = if (selected == null) null else Role.Checkbox,
                 onClick = if (elsewhere && plain) {
                     {
                         android.widget.Toast.makeText(
@@ -190,15 +212,7 @@ fun TrackRow(
                 Icon(HybrisIcons.RemoveCircleSolid, contentDescription = tr("Togli {0}", track.title), tint = Danger)
             }
         }
-        if (selected != null) {
-            androidx.compose.material3.Checkbox(
-                checked = selected,
-                onCheckedChange = { onClick() },
-                colors = androidx.compose.material3.CheckboxDefaults.colors(
-                    checkedColor = Accent, uncheckedColor = TextSecondary, checkmarkColor = com.hybris.app.ui.theme.OnAccent
-                )
-            )
-        }
+        if (selected != null) SelectTick(selected)
         if (number != null) {
             Text(
                 "$number", color = if (isCurrent) Accent else TextSecondary, fontSize = 15.sp,
@@ -259,79 +273,38 @@ fun TrackRow(
             IconButton(onClick = { menuOpen = true }) {
                 Icon(HybrisIcons.More, contentDescription = tr("Altre azioni"), tint = TextSecondary)
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            HybrisDropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 if (track.isOffline) {
-                    DropdownMenuItem(
-                        text = { Text(tr("Elimina download"), color = Danger) },
-                        leadingIcon = { Icon(HybrisIcons.Delete, null, tint = Danger) },
-                        onClick = { menuOpen = false; actions.onDeleteDownload(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.Delete, tr("Elimina download"), danger = true) { menuOpen = false; actions.onDeleteDownload(track) }
                 } else {
-                    DropdownMenuItem(
-                        text = { Text(if (isDownloading) tr("Download in corso…") else tr("Scarica offline")) },
-                        leadingIcon = { Icon(HybrisIcons.Download, null) },
-                        enabled = !isDownloading,
-                        onClick = { menuOpen = false; actions.onDownload(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.Download, if (isDownloading) tr("Download in corso…") else tr("Scarica offline"), enabled = !isDownloading) { menuOpen = false; actions.onDownload(track) }
                 }
                 actions.onPlayNext?.let { next ->
-                    DropdownMenuItem(
-                        text = { Text(tr("Riproduci dopo")) },
-                        leadingIcon = { Icon(HybrisIcons.PlayNext, null) },
-                        onClick = { menuOpen = false; next(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.PlayNext, tr("Riproduci dopo")) { menuOpen = false; next(track) }
                 }
                 actions.onAddToQueue?.let { add ->
-                    DropdownMenuItem(
-                        text = { Text(tr("Aggiungi in coda")) },
-                        leadingIcon = { Icon(HybrisIcons.Queue, null) },
-                        onClick = { menuOpen = false; add(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.Queue, tr("Aggiungi in coda")) { menuOpen = false; add(track) }
                 }
                 actions.onShowLinks?.let { show ->
-                    DropdownMenuItem(
-                        text = { Text(tr("Vai all'artista o all'album")) },
-                        leadingIcon = { Icon(HybrisIcons.Person, null) },
-                        onClick = { menuOpen = false; show(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.Person, tr("Vai all'artista o all'album")) { menuOpen = false; show(track) }
                 }
                 if (actions.onShowLinks == null) actions.onOpenArtist?.let { open ->
                     // Un nome: "Vai all'artista". Più nomi: una voce per ciascuno, senza altri menu.
                     val names = remember(track.artist) { ArtistNames.parts(track.artist) }
                     if (names.size <= 1) {
-                        DropdownMenuItem(
-                            text = { Text(tr("Vai all'artista")) },
-                            leadingIcon = { Icon(HybrisIcons.Person, null) },
-                            onClick = { menuOpen = false; open(track, names.firstOrNull()?.name ?: track.artist, null) }
-                        )
+                        HybrisMenuItem(HybrisIcons.Person, tr("Vai all'artista")) { menuOpen = false; open(track, names.firstOrNull()?.name ?: track.artist, null) }
                     } else {
                         names.forEach { p ->
-                            DropdownMenuItem(
-                                text = { Text(tr("Vai a {0}", p.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                leadingIcon = { Icon(HybrisIcons.Person, null) },
-                                onClick = { menuOpen = false; open(track, p.name, null) }
-                            )
+                            HybrisMenuItem(HybrisIcons.Person, tr("Vai a {0}", p.name)) { menuOpen = false; open(track, p.name, null) }
                         }
                     }
                 }
                 actions.onEditTags?.let { edit ->
-                    DropdownMenuItem(
-                        text = { Text(tr("Tag…")) },
-                        leadingIcon = { Icon(HybrisIcons.Tag, null) },
-                        onClick = { menuOpen = false; edit(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.Tag, tr("Tag…")) { menuOpen = false; edit(track) }
                 }
-                DropdownMenuItem(
-                    text = { Text(tr("Aggiungi a playlist")) },
-                    leadingIcon = { Icon(HybrisIcons.PlaylistAdd, null) },
-                    onClick = { menuOpen = false; actions.onAddToPlaylist(track) }
-                )
+                HybrisMenuItem(HybrisIcons.PlaylistAdd, tr("Aggiungi a playlist")) { menuOpen = false; actions.onAddToPlaylist(track) }
                 actions.onRemoveFromPlaylist?.let { remove ->
-                    DropdownMenuItem(
-                        text = { Text(tr("Rimuovi dalla playlist"), color = Danger) },
-                        leadingIcon = { Icon(HybrisIcons.RemoveCircle, null, tint = Danger) },
-                        onClick = { menuOpen = false; remove(track) }
-                    )
+                    HybrisMenuItem(HybrisIcons.RemoveCircle, tr("Rimuovi dalla playlist"), danger = true) { menuOpen = false; remove(track) }
                 }
             }
         }

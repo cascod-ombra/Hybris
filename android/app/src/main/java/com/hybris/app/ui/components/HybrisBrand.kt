@@ -167,7 +167,9 @@ val LocalBarInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
 fun Modifier.appleGlass(
     state: dev.chrisbanes.haze.HazeState,
     shape: androidx.compose.ui.graphics.Shape = androidx.compose.foundation.shape.RoundedCornerShape(50),
-    veil: Color? = null
+    veil: Color? = null,
+    elevation: androidx.compose.ui.unit.Dp = 18.dp,
+    blur: androidx.compose.ui.unit.Dp = 26.dp
 ): Modifier {
     val p = LocalHybrisPalette.current
     val cover = veil ?: p.cardSurface.copy(alpha = p.barVeil)
@@ -177,14 +179,14 @@ fun Modifier.appleGlass(
         0.55f to Color.Transparent
     )
     return this
-        .shadow(18.dp, shape, ambientColor = shadow, spotColor = shadow)
+        .shadow(elevation, shape, ambientColor = shadow, spotColor = shadow)
         .clip(shape)
         .hazeChild(
             state = state,
             style = dev.chrisbanes.haze.HazeStyle(
                 backgroundColor = p.background,
                 tint = dev.chrisbanes.haze.HazeTint(cover),
-                blurRadius = 26.dp,
+                blurRadius = blur,
                 noiseFactor = 0f,
                 fallbackTint = dev.chrisbanes.haze.HazeTint(cover.copy(alpha = 0.98f))
             )

@@ -1,36 +1,42 @@
 package com.hybris.app.ui
 
-import com.hybris.app.ui.components.HybrisIcons
-import com.hybris.app.ui.components.activeDot
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hybris.app.i18n.tr
+import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.theme.Accent
-import com.hybris.app.ui.theme.TextSecondary
+import com.hybris.app.ui.theme.OnAccent
 import com.hybris.app.ui.theme.TextPrimary
 
 /** Stato della lista nel player: suona proprio questa lista? È in casuale? */
@@ -43,80 +49,117 @@ internal fun rememberListPlayback(viewModel: MainViewModel, sourceLabel: String)
     return ListPlayback(mine, mine && (player.isPlaying || player.isBuffering), mine && player.shuffleEnabled)
 }
 
-/**
- * Pulsante verde Riproduci di una lista: se la lista sta suonando diventa Pausa (come nel player)
- * e il tocco mette in pausa o riprende invece di ripartire dal primo brano.
- */
+internal data class ListAction(
+    val icon: ImageVector,
+    val label: String,
+    val active: Boolean = false,
+    val enabled: Boolean = true,
+    val danger: Boolean = false,
+    val onClick: () -> Unit
+)
+
 @Composable
-internal fun ListPlayButton(
-    viewModel: MainViewModel,
-    state: ListPlayback,
-    description: String,
-    size: Dp = 56.dp,
-    onPlay: () -> Unit
+internal fun ListActions(
+    primary: ListAction,
+    buttons: List<ListAction> = emptyList(),
+    description: String = primary.label
 ) {
-    val scale by animateFloatAsState(
-        if (state.playing) 1.06f else 1f,
-        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
-        label = "play-scale"
-    )
-    Box(
-        Modifier.size(size).graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape).background(Accent)
-            .clickable { if (state.mine) viewModel.togglePlayPause() else onPlay() },
-        contentAlignment = Alignment.Center
-    ) {
-        AnimatedContent(
-            state.playing,
-            transitionSpec = { (fadeIn(tween(160)) + scaleIn(tween(160), 0.7f)) togetherWith (fadeOut(tween(120)) + scaleOut(tween(120), 0.7f)) },
-            label = "play-icon"
-        ) { playing ->
-            Icon(
-                if (playing) HybrisIcons.Pause else HybrisIcons.Play,
-                if (playing) tr("Pausa") else description,
-                tint = com.hybris.app.ui.theme.OnAccent,
-                modifier = Modifier.size(size * 0.55f)
+    val shape = RoundedCornerShape(18.dp)
+    val labelStyle = LocalTextStyle.current.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
+    val measurer = rememberTextMeasurer()
+    @Composable fun MainButton(modifier: Modifier) {
+        val color = if (primary.active) TextPrimary else OnAccent
+        Row(
+            modifier.heightIn(min = 54.dp).clip(shape)
+                .background(if (primary.active) TextPrimary.copy(alpha = 0.09f) else Accent)
+                .clickable(role = Role.Button, onClick = primary.onClick)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(primary.icon, null, tint = color, modifier = Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                primary.label, color = color, style = labelStyle,
+                modifier = Modifier.clearAndSetSemantics { contentDescription = description }
             )
+        }
+    }
+    @Composable fun Squares() {
+        for (button in buttons) {
+            val tint = when {
+                button.active -> Accent
+                button.enabled -> TextPrimary
+                else -> TextPrimary.copy(alpha = 0.45f)
+            }
+            Box(
+                Modifier.size(54.dp).clip(shape)
+                    .background(if (button.active) Accent.copy(alpha = 0.24f) else TextPrimary.copy(alpha = 0.09f))
+                    .then(if (button.active) Modifier.border(1.5.dp, Accent, shape) else Modifier)
+                    .clickable(enabled = button.enabled, role = Role.Button, onClick = button.onClick),
+                contentAlignment = Alignment.Center
+            ) { Icon(button.icon, button.label, tint = tint, modifier = Modifier.size(24.dp)) }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        val gap = Arrangement.spacedBy(10.dp)
+        // Il cambio Riproduci/Pausa non deve far saltare i comandi su un'altra riga.
+        val labels = if (primary.icon == HybrisIcons.Play || primary.icon == HybrisIcons.Pause) {
+            listOf(tr("Riproduci"), tr("Pausa"))
+        } else listOf(primary.label)
+        val labelWidth = with(LocalDensity.current) {
+            labels.maxOf { measurer.measure(it, labelStyle, maxLines = 1).size.width }.toDp()
+        }
+        if (buttons.isNotEmpty() && maxWidth < 56.dp + labelWidth + 64.dp * buttons.size) {
+            Column(verticalArrangement = gap, horizontalAlignment = Alignment.CenterHorizontally) {
+                MainButton(Modifier.fillMaxWidth())
+                Row(horizontalArrangement = gap) { Squares() }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
+                MainButton(Modifier.weight(1f))
+                Squares()
+            }
         }
     }
 }
 
-/** Casuale di una lista: verde quando la lista suona in casuale; lì il tocco lo spegne o riaccende. */
 @Composable
-internal fun ListShuffleButton(viewModel: MainViewModel, state: ListPlayback, enabled: Boolean = true, onShuffle: () -> Unit) {
-    val tint by androidx.compose.animation.animateColorAsState(
-        if (state.shuffled) Accent else TextPrimary, tween(200), label = "shuffle-tint"
-    )
-    IconButton(
-        onClick = { if (state.mine) viewModel.setNormalShuffle(!state.shuffled) else onShuffle() },
-        modifier = Modifier.activeDot(state.shuffled),
-        enabled = enabled
-    ) {
-        Icon(
-            HybrisIcons.Shuffle,
-            if (state.shuffled) tr("Casuale attivo") else tr("Riproduzione casuale"),
-            tint = tint, modifier = Modifier.size(28.dp)
-        )
+internal fun PlaybackActions(
+    viewModel: MainViewModel,
+    sourceLabel: String,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit,
+    onSmartShuffle: (() -> Unit)? = null,
+    smartActive: Boolean = false,
+    onExport: (() -> Unit)? = null,
+    playDescription: String? = null,
+    shuffleEnabled: Boolean = true,
+    save: ListAction? = null
+) {
+    val state = rememberListPlayback(viewModel, sourceLabel)
+    val shuffled = state.shuffled && !smartActive
+    val play = ListAction(
+        if (state.playing) HybrisIcons.Pause else HybrisIcons.Play,
+        if (state.playing) tr("Pausa") else tr("Riproduci")
+    ) { if (state.mine) viewModel.togglePlayPause() else onPlay() }
+    val shuffleLabel = when {
+        playDescription == null -> tr("Casuale")
+        shuffled -> tr("Casuale attivo")
+        else -> tr("Riproduzione casuale")
     }
-}
-
-/** Salva nella libreria: diventa una spunta verde con un piccolo rimbalzo quando è salvata. */
-@Composable
-internal fun ListSaveButton(saved: Boolean, enabled: Boolean, onSave: () -> Unit) {
-    IconButton(onClick = onSave, enabled = enabled && !saved) {
-        AnimatedContent(
-            saved,
-            transitionSpec = {
-                (fadeIn(tween(180)) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy), 0.4f)) togetherWith fadeOut(tween(100))
-            },
-            label = "save-icon"
-        ) { isSaved ->
-            Icon(
-                if (isSaved) HybrisIcons.CheckCircleSolid else HybrisIcons.AddCircle,
-                if (isSaved) tr("Salvata nella libreria") else tr("Salva nella libreria"),
-                tint = if (isSaved) Accent else TextSecondary,
-                modifier = Modifier.size(28.dp)
-            )
+    ListActions(
+        primary = play,
+        description = if (state.playing) play.label else playDescription ?: play.label,
+        buttons = buildList {
+            add(ListAction(HybrisIcons.Shuffle, shuffleLabel, shuffled, shuffleEnabled) {
+                if (state.mine && !smartActive) viewModel.setNormalShuffle(!state.shuffled) else onShuffle()
+            })
+            if (onSmartShuffle != null) add(ListAction(
+                HybrisIcons.Smart, if (smartActive) tr("Shuffle intelligente attivo") else tr("Shuffle intelligente"),
+                active = smartActive, onClick = onSmartShuffle
+            ))
+            if (save != null) add(save)
+            if (onExport != null) add(ListAction(HybrisIcons.Upload, tr("Esporta i brani scaricati"), onClick = onExport))
         }
-    }
+    )
 }

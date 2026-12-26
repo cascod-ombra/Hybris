@@ -1472,5 +1472,14 @@
   "Mostra a elenco": "Show as list",
   "Mostra a griglia": "Show as grid",
   "Importa da YouTube o Spotify": "Import from YouTube or Spotify",
-  "Aggiungi i tuoi file": "Add your files"
+  "Aggiungi i tuoi file": "Add your files",
+  "1 puntata": "1 episode",
+  "{0} puntate": "{0} episodes",
+  "{0} s": "{0} s",
+  "circa {0}": "about {0}",
+  "1 scaricato": "1 downloaded",
+  "{0} scaricati": "{0} downloaded",
+  "Modifica e riordina": "Edit and reorder",
+  "Scarica tutto": "Download all",
+  "Wrapped {0}": "{0} Wrapped"
 }

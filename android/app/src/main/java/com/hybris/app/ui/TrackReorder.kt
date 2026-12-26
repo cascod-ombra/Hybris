@@ -78,7 +78,7 @@ internal class TrackReorder(
         val firstOffset = listState.firstVisibleItemScrollOffset
         items.add(to, items.removeAt(from))
         // La LazyColumn segue la chiave della prima riga visibile: se è quella spostata resta ferma.
-        if (from == firstIndex || to == firstIndex) listState.requestScrollToItem(firstIndex, firstOffset)
+        if (me.index == firstIndex || target.index == firstIndex) listState.requestScrollToItem(firstIndex, firstOffset)
         dragOffset += (me.offset - target.offset).toFloat()
     }
 

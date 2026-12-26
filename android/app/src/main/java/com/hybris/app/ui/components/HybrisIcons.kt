@@ -498,6 +498,21 @@ object HybrisIcons {
         )
     }
 
+    val Image: ImageVector by lazy {
+        icon("Image",
+            shape = "M6.2 4.8H17.8A2.4 2.4 0 0 1 20.2 7.2V16.8A2.4 2.4 0 0 1 17.8 19.2H6.2A2.4 2.4 0 0 1 3.8 16.8V7.2A2.4 2.4 0 0 1 6.2 4.8Z",
+            lines = "M4 16.6L8.8 11.8L13 16L15.4 13.6L20 18",
+            dots = "M15.6 9h.01",
+        )
+    }
+
+    val Clock: ImageVector by lazy {
+        icon("Clock",
+            shape = "M3.5 12A8.5 8.5 0 1 0 20.5 12A8.5 8.5 0 1 0 3.5 12Z",
+            lines = "M12 7.4V12.2L15.2 14",
+        )
+    }
+
     val History: ImageVector by lazy {
         icon(
             "History",

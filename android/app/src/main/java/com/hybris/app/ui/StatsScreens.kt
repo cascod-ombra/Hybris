@@ -1,5 +1,9 @@
 package com.hybris.app.ui
 
+import com.hybris.app.ui.components.SegmentedSwitch
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.text.rememberTextMeasurer
 import com.hybris.app.ui.components.PageHeader
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.components.scrollIfLong
@@ -37,7 +41,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -80,11 +83,8 @@ import com.hybris.app.data.stats.StatsSummary
 import com.hybris.app.data.stats.fixedLabel
 import com.hybris.app.ui.components.CoverImage
 import com.hybris.app.ui.theme.Accent
-import com.hybris.app.ui.theme.CtaColors
-import com.hybris.app.ui.theme.CtaInk
 import com.hybris.app.ui.theme.StoryColors
 import com.hybris.app.ui.theme.CardSurface
-import com.hybris.app.ui.theme.ElevatedSurface
 import com.hybris.app.ui.theme.TextSecondary
 import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.HybrisDarkTheme
@@ -158,22 +158,31 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
             PageHeader(tr("Le tue statistiche"), nav.back)
         }
         item {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(StatsPeriod.entries) { p ->
-                    FilterChip(
-                        selected = period == p,
-                        onClick = { period = p; offset = 0 },
-                        label = { Text(p.label) },
-                        colors = chipColors()
-                    )
+            val periods = StatsPeriod.entries
+            val labels = periods.map { it.label }
+            val select: (Int) -> Unit = { period = periods[it]; offset = 0 }
+            val measurer = rememberTextMeasurer()
+            val style = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                val segment = (maxWidth - 6.dp) / labels.size - 8.dp
+                val fits = with(LocalDensity.current) {
+                    labels.all { measurer.measure(it, style, maxLines = 1).size.width <= segment.roundToPx() }
+                }
+                if (fits) {
+                    SegmentedSwitch(labels, period.ordinal, select, Modifier.fillMaxWidth())
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(periods) { p -> PillChip(p.label, period == p) { select(p.ordinal) } }
+                    }
                 }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (period != StatsPeriod.ALL) {
                     IconButton(onClick = { offset-- }) {
                         Icon(HybrisIcons.Back, tr("Periodo precedente"), tint = TextPrimary)
@@ -188,7 +197,7 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                     IconButton(onClick = { offset++ }, enabled = offset < 0) {
                         Icon(
                             HybrisIcons.Chevron, tr("Periodo successivo"),
-                            tint = if (offset < 0) TextPrimary else ElevatedSurface
+                            tint = if (offset < 0) TextPrimary else TextPrimary.copy(alpha = 0.3f)
                         )
                     }
                 }
@@ -224,24 +233,10 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
                         }
                     }
                     item {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Button(
-                                onClick = { viewModel.playWrapped(s) },
-                                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = com.hybris.app.ui.theme.OnAccent)
-                            ) {
-                                Icon(HybrisIcons.Play, null)
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("Riproduci"), fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(onClick = { viewModel.saveWrapped(s) }) {
-                                Icon(HybrisIcons.PlaylistAdd, null, tint = TextPrimary)
-                                Spacer(Modifier.width(6.dp))
-                                Text(tr("Salva playlist"), color = TextPrimary)
-                            }
-                        }
+                        ListActions(
+                            ListAction(HybrisIcons.Play, tr("Riproduci")) { viewModel.playWrapped(s) },
+                            listOf(ListAction(HybrisIcons.PlaylistAdd, tr("Salva playlist")) { viewModel.saveWrapped(s) })
+                        )
                     }
                 }
                 if (s.topArtists.isNotEmpty()) {
@@ -260,22 +255,22 @@ fun StatsScreen(viewModel: MainViewModel, nav: BrowseNav) {
 @Composable
 private fun KpiGrid(s: StatsSummary) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val cmp = comparisonShort(s)
             Kpi(
-                tr("Tempo di ascolto"), minutesLabel(s.minutes), cmp?.first, Modifier.weight(1f),
+                tr("Tempo di ascolto"), minutesLabel(s.minutes), cmp?.first, Modifier.weight(1f).fillMaxHeight(),
                 noteColor = if ((cmp?.second ?: 1) < 0) TextSecondary else Accent
             )
-            Kpi(tr("Ascolti"), num(s.plays), tr("brani da 30 s in su"), Modifier.weight(1f))
+            Kpi(tr("Ascolti"), num(s.plays), tr("brani da 30 s in su"), Modifier.weight(1f).fillMaxHeight())
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Kpi(tr("Brani diversi"), num(s.distinctTracks), null, Modifier.weight(1f))
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Kpi(tr("Brani diversi"), num(s.distinctTracks), null, Modifier.weight(1f).fillMaxHeight())
             val newNote = when {
                 s.newArtists == 1 -> tr("1 nuovo")
                 s.newArtists > 1 -> tr("{0} nuovi", num(s.newArtists))
                 else -> null
             }
-            Kpi(tr("Artisti"), num(s.distinctArtists), newNote, Modifier.weight(1f))
+            Kpi(tr("Artisti"), num(s.distinctArtists), newNote, Modifier.weight(1f).fillMaxHeight())
         }
         if (s.bestStreakDays > 1) {
             Kpi(tr("Serie migliore"), tr("{0} giorni di fila", s.bestStreakDays), tr("almeno un minuto al giorno"), Modifier.fillMaxWidth())
@@ -286,11 +281,11 @@ private fun KpiGrid(s: StatsSummary) {
 @Composable
 private fun Kpi(label: String, value: String, note: String?, modifier: Modifier, noteColor: Color = Accent) {
     Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(CardSurface).padding(12.dp)
+        modifier.clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(16.dp)
     ) {
         Text(label, color = TextSecondary, fontSize = 12.sp)
-        Text(value, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-        if (note != null) Text(note, color = noteColor, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, color = TextPrimary, fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold)
+        if (note != null) Text(note, color = noteColor, fontSize = 12.sp)
     }
 }
 
@@ -299,26 +294,21 @@ private fun WrappedCta(s: StatsSummary, onClick: () -> Unit) {
     val title = when (s.range.period) {
         StatsPeriod.WEEK -> tr("Wrapped della settimana")
         StatsPeriod.MONTH -> tr("Wrapped del mese")
-        StatsPeriod.YEAR -> "Wrapped ${s.range.label}"
+        StatsPeriod.YEAR -> tr("Wrapped {0}", s.range.label)
         StatsPeriod.ALL -> tr("Il tuo Wrapped di sempre")
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(Brush.linearGradient(CtaColors))
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
+    WrappedBannerCard(title, tr("Guarda la storia dei tuoi ascolti"), onClick)
+}
+
+@Composable
+private fun ChartCard(title: String, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(16.dp)
     ) {
-        Icon(HybrisIcons.Smart, null, tint = CtaInk, modifier = Modifier.size(32.dp))
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = CtaInk, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(tr("Guarda la storia dei tuoi ascolti"), color = CtaInk.copy(alpha = 0.8f), fontSize = 13.sp)
-        }
-        Icon(HybrisIcons.Chevron, null, tint = CtaInk)
+        Text(title, color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(12.dp))
+        content()
     }
 }
 
@@ -339,31 +329,33 @@ private fun ListeningChart(s: StatsSummary) {
         }
     }
     if (bars.isEmpty()) return
-    SectionTitle(tr("Minuti di ascolto"))
-    BarChart(bars, highlight = bars.indices.maxByOrNull { bars[it].second })
+    ChartCard(tr("Minuti di ascolto")) {
+        BarChart(bars, highlight = bars.indices.maxByOrNull { bars[it].second })
+    }
 }
 
 @Composable
 private fun HourChart(s: StatsSummary) {
     val (type, line) = StatsRepository.listenerType(s.peakHour)
-    SectionTitle(tr("Quando ascolti"))
-    Text(
-        buildString {
-            append(type)
-            s.peakHour?.let { append(tr(" · picco alle {0}:00", it)) }
-        },
-        color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-        modifier = Modifier.padding(horizontal = 16.dp)
-    )
-    Text(line, color = TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
-    Spacer(Modifier.height(6.dp))
-    BarChart(s.byHour.map { (if (it.hour % 6 == 0) "${it.hour}" else "") to it.minutes }, highlight = s.peakHour)
+    ChartCard(tr("Quando ascolti")) {
+        Text(
+            buildString {
+                append(type)
+                s.peakHour?.let { append(tr(" · picco alle {0}:00", it)) }
+            },
+            color = Accent, fontWeight = FontWeight.Bold, fontSize = 14.sp
+        )
+        Text(line, color = TextSecondary, fontSize = 13.sp)
+        Spacer(Modifier.height(6.dp))
+        BarChart(s.byHour.map { (if (it.hour % 6 == 0) "${it.hour}" else "") to it.minutes }, highlight = s.peakHour)
+    }
 }
 
 @Composable
 private fun BarChart(bars: List<Pair<String, Int>>, highlight: Int?) {
+    if (bars.isEmpty()) return
     val max = bars.maxOf { it.second }.coerceAtLeast(1)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(
             Modifier.fillMaxWidth().height(110.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -376,7 +368,7 @@ private fun BarChart(bars: List<Pair<String, Int>>, highlight: Int?) {
                         .weight(1f)
                         .fillMaxHeight(if (v > 0) fraction.coerceAtLeast(0.03f) else 0.01f)
                         .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                        .background(if (i == highlight) Accent else ElevatedSurface)
+                        .background(if (i == highlight) Accent else TextPrimary.copy(alpha = 0.14f))
                 )
             }
         }
@@ -384,7 +376,7 @@ private fun BarChart(bars: List<Pair<String, Int>>, highlight: Int?) {
             bars.forEach { (label, _) ->
                 Text(
                     label, color = TextSecondary, fontSize = 10.sp, maxLines = 1,
-                    textAlign = TextAlign.Center, modifier = Modifier.weight(1f)
+                    textAlign = TextAlign.Center, modifier = Modifier.weight(1f).wrapContentWidth(unbounded = true)
                 )
             }
         }
@@ -398,12 +390,13 @@ private fun TopTrackLine(rank: Int, row: TopTrackRow, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("$rank", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.width(26.dp))
-        CoverImage(row.thumbUrl, Modifier.size(48.dp))
+        CoverImage(row.thumbUrl, Modifier.size(52.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(row.title, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())
             Text(row.artist, color = TextSecondary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.scrollIfLong())
         }
+        Spacer(Modifier.width(8.dp))
         Text("${row.plays}×", color = TextSecondary, fontSize = 13.sp)
     }
 }
@@ -415,7 +408,7 @@ private fun TopArtistLine(rank: Int, row: TopArtistRow) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text("$rank", color = TextSecondary, fontSize = 14.sp, modifier = Modifier.width(26.dp))
-        CoverImage(row.thumbUrl, Modifier.size(48.dp).clip(CircleShape), cornerRadius = 24.dp)
+        CoverImage(row.thumbUrl, Modifier.size(52.dp).clip(CircleShape), cornerRadius = 26.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(row.name, color = TextPrimary, maxLines = 1, modifier = Modifier.scrollIfLong())

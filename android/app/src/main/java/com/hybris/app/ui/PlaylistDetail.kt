@@ -1,10 +1,33 @@
 package com.hybris.app.ui
 
-import com.hybris.app.ui.components.PageHeader
+import androidx.compose.foundation.layout.heightIn
+import com.hybris.app.ui.components.DetailHeader
+import com.hybris.app.ui.components.DetailList
+import com.hybris.app.ui.components.GlassIconButton
+import com.hybris.app.ui.components.LocalBarInset
+import com.hybris.app.ui.components.HeaderLine
+import com.hybris.app.ui.components.HybrisDropdownMenu
+import com.hybris.app.ui.components.HybrisMenuItem
+import com.hybris.app.ui.components.SearchField
+import com.hybris.app.ui.components.appleGlass
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.Role
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import com.hybris.app.ui.components.HybrisIcons
 import com.hybris.app.ui.theme.pageBackgroundHere
 import com.hybris.app.ui.components.scrollIfLong
-import com.hybris.app.ui.components.Button
 import com.hybris.app.ui.components.TextButton
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
@@ -14,7 +37,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -34,14 +56,9 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -64,7 +81,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
@@ -76,9 +92,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -105,6 +121,32 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import com.hybris.app.i18n.tr
+
+internal data class PlaylistHeaderInfo(
+    val count: String,
+    val duration: String?,
+    val downloaded: String?,
+    val source: String?
+)
+
+internal fun playlistHeaderInfo(tracks: List<Track>, source: String): PlaylistHeaderInfo {
+    val seconds = tracks.sumOf { it.durationSec.coerceAtLeast(0L) }
+    val duration = if (seconds <= 0) null else {
+        val time = if (seconds < 60) tr("{0} s", seconds)
+        else tr("{0} h {1} min", seconds / 3600, seconds / 60 % 60)
+        if (tracks.any { it.durationSec <= 0 }) tr("circa {0}", time) else time
+    }
+    val offline = tracks.count { it.isOffline }
+    return PlaylistHeaderInfo(
+        countLabel(tracks.size), duration,
+        when (offline) {
+            0 -> null
+            1 -> tr("1 scaricato")
+            else -> tr("{0} scaricati", offline)
+        },
+        if (source == "spotify" || source == "youtube") sourceName(source) else null
+    )
+}
 
 private enum class PickMode { ADD, MOVE }
 
@@ -161,6 +203,20 @@ internal fun PlaylistDetailScreen(
     val pickCover = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null && uid.isNotBlank()) viewModel.setPlaylistCover(uid, uri) }
+    var menu by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    fun chooseCover() {
+        coverMenu = false
+        menu = false
+        pickCover.launch(androidx.activity.result.PickVisualMediaRequest(
+            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
+        ))
+    }
+    fun resetCover() {
+        coverMenu = false
+        menu = false
+        viewModel.clearPlaylistCover(uid)
+    }
     val customCover = summary.coverUrl?.startsWith("file://") == true
 
     val tagFiltered = remember(all, tagMap, filter) { filter.apply(all) { tagMap[it.id].orEmpty() } }
@@ -192,119 +248,110 @@ internal fun PlaylistDetailScreen(
     // e si trascinano. L'ordine scelto per la visione normale torna uscendo dalla modifica.
     val reorder = rememberTrackReorder(all, listState) { ids -> viewModel.reorderPlaylistTracks(playlistId, ids) }
     val showPlay = selection == null && !editMode && visible.isNotEmpty()
-    // Voci prima dei brani: barra in alto, intestazione, controlli fissi, (pulsanti Riproduci).
+    // Prima dei brani: testata, comandi aggiuntivi, controlli fissi e riproduzione se visibile.
     val lead = 3 + if (showPlay) 1 else 0
+    val selectionGlass = remember { HazeState() }
+    val inset = LocalBarInset.current
+    var barHeight by remember { mutableIntStateOf(0) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
+    val extra = if (selection != null) with(LocalDensity.current) { barHeight.toDp() } else 0.dp
+    val scrollTracks = if (editMode) reorder.items else visible
+    val lang = com.hybris.app.i18n.I18n.lang
+    val info = remember(all, summary.playlist.source, lang) { playlistHeaderInfo(all, summary.playlist.source) }
 
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current),
-            modifier = if (editMode && !tracks.isNullOrEmpty()) Modifier.then(reorder.gestures) else Modifier
-        ) {
-            item(key = "top") {
-                PageHeader(null, onBack) {
-                    if (all.isNotEmpty()) {
-                        IconButton(onClick = { searchOpen = !searchOpen; if (!searchOpen) query = "" }) {
-                            Icon(HybrisIcons.Search, tr("Cerca nella playlist"), tint = if (searchOpen) Accent else TextPrimary)
+        DetailList(
+            cover = summary.coverUrl, state = listState, headerKey = "top",
+            bottom = inset + 16.dp + extra,
+            listModifier = when {
+                editMode && !tracks.isNullOrEmpty() -> reorder.gestures
+                selection != null -> Modifier.haze(selectionGlass)
+                else -> Modifier
+            },
+            header = { glass ->
+                DetailHeader(
+                    name, summary.coverUrl, glass, onBack,
+                    onTitle = { renameOpen = true }, onCover = { coverMenu = true },
+                    coverMenu = {
+                        HybrisDropdownMenu(coverMenu, { coverMenu = false }) {
+                            HybrisMenuItem(HybrisIcons.Image, tr("Scegli un'immagine"), onClick = ::chooseCover)
+                            if (customCover) HybrisMenuItem(
+                                HybrisIcons.Restore, tr("Usa la copertina del primo brano"), onClick = ::resetCover
+                            )
+                        }
+                    },
+                    actions = {
+                        if (all.isNotEmpty()) {
+                            GlassIconButton(glass, HybrisIcons.Search, tr("Cerca nella playlist"), searchOpen) {
+                                searchOpen = !searchOpen
+                                if (!searchOpen) query = ""
+                            }
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Box {
+                            GlassIconButton(glass, HybrisIcons.More, tr("Altre azioni")) { menu = true }
+                            HybrisDropdownMenu(menu, { menu = false }) {
+                                HybrisMenuItem(HybrisIcons.PlaylistAdd, tr("Aggiungi brani")) {
+                                    menu = false
+                                    addTracksOpen = true
+                                }
+                                HybrisMenuItem(HybrisIcons.Drag, tr("Modifica e riordina")) {
+                                    menu = false
+                                    editMode = !editMode
+                                    selection = null
+                                }
+                                if (all.isNotEmpty()) HybrisMenuItem(HybrisIcons.Select, tr("Seleziona brani")) {
+                                    menu = false
+                                    editMode = false
+                                    // La tastiera della ricerca coprirebbe la barra della selezione.
+                                    focusManager.clearFocus()
+                                    selection = if (selection == null) emptySet() else null
+                                }
+                                HybrisMenuItem(HybrisIcons.Edit, tr("Rinomina playlist")) {
+                                    menu = false
+                                    renameOpen = true
+                                }
+                                HybrisMenuItem(HybrisIcons.Image, tr("Cambia copertina"), onClick = ::chooseCover)
+                                if (customCover) HybrisMenuItem(
+                                    HybrisIcons.Restore, tr("Usa la copertina del primo brano"), onClick = ::resetCover
+                                )
+                                if (all.any { !it.isOffline }) HybrisMenuItem(HybrisIcons.Download, tr("Scarica tutto")) {
+                                    menu = false
+                                    viewModel.downloadTracks(all)
+                                }
+                                HybrisMenuItem(HybrisIcons.Delete, tr("Elimina playlist"), danger = true) {
+                                    menu = false
+                                    confirmDelete = true
+                                }
+                            }
                         }
                     }
-                    IconButton(onClick = { editMode = !editMode; selection = null }) {
-                        Icon(HybrisIcons.Edit, tr("Modifica playlist"), tint = if (editMode) Accent else TextPrimary)
-                    }
-                    if (all.isNotEmpty()) {
-                        IconButton(onClick = {
-                            editMode = false
-                            selection = if (selection == null) emptySet() else null
-                        }) {
-                            Icon(HybrisIcons.Select, tr("Seleziona brani"), tint = if (selection != null) Accent else TextPrimary)
-                        }
-                    }
-                    IconButton(onClick = { confirmDelete = true }) { Icon(HybrisIcons.Delete, tr("Elimina playlist"), tint = Danger) }
+                ) {
+                    HeaderLine(HybrisIcons.Note, info.count)
+                    info.duration?.let { HeaderLine(HybrisIcons.Clock, it) }
+                    info.downloaded?.let { HeaderLine(HybrisIcons.DownloadDone, it) }
+                    info.source?.let { HeaderLine(HybrisIcons.Link, it) }
                 }
             }
+        ) {
             item(key = "header") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Tocco sulla copertina: sceglierne un'altra; tocco sul nome: rinominare.
-                    Box {
-                        Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).clickable { coverMenu = true }) {
-                            CoverImage(summary.coverUrl, Modifier.size(180.dp), cornerRadius = 20.dp)
-                            Box(
-                                Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp)
-                                    .background(Color.Black.copy(alpha = 0.55f), androidx.compose.foundation.shape.CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) { Icon(HybrisIcons.Edit, tr("Cambia copertina"), tint = Color.White, modifier = Modifier.size(16.dp)) }
-                        }
-                        androidx.compose.material3.DropdownMenu(expanded = coverMenu, onDismissRequest = { coverMenu = false }) {
-                            DropdownMenuItem(
-                                text = { Text(tr("Scegli un'immagine")) },
-                                onClick = {
-                                    coverMenu = false
-                                    pickCover.launch(androidx.activity.result.PickVisualMediaRequest(
-                                        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
-                                    ))
-                                }
-                            )
-                            if (customCover) DropdownMenuItem(
-                                text = { Text(tr("Usa la copertina del primo brano")) },
-                                onClick = { coverMenu = false; viewModel.clearPlaylistCover(uid) }
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).clickable { renameOpen = true }.padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(name, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.weight(1f, fill = false))
-                        Spacer(Modifier.width(6.dp))
-                        Icon(HybrisIcons.Edit, tr("Rinomina playlist"), tint = TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                    Text("${sourceName(summary.playlist.source)} • ${countLabel(all.size)}", color = TextSecondary, fontSize = 13.sp)
                     skipped.Button()
-                    if (selection == null) {
-                        Spacer(Modifier.height(12.dp))
-                        AddToThisPlaylistButton { addTracksOpen = true }
-                    }
+                    if (tracks != null && all.isEmpty()) AddToThisPlaylistButton { addTracksOpen = true }
                 }
             }
             stickyHeader(key = "controls") {
-                Column(Modifier.pageBackgroundHere()) {
+                // pointerInput: un tocco nel vuoto non deve arrivare al brano che scorre sotto.
+                Column(Modifier.onSizeChanged { controlsHeight = it.height }.pageBackgroundHere().pointerInput(Unit) {}) {
                     if (searchOpen) PlaylistSearchField(query) { query = it }
                     if (all.isNotEmpty()) {
-                        SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
-                        TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false) { filter = it }
+                        TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false, leading = {
+                            SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
+                        }) { filter = it }
                     }
                     bulk?.let { BulkDownloadBar(it, viewModel::cancelBulkDownload) }
                     undo?.let { UndoBar(it.label, viewModel::undoRemove, viewModel::forgetUndo) }
                     if (editMode) EditBar(onAdd = { addTracksOpen = true }, onDone = { editMode = false })
-                    selection?.let { sel ->
-                        val allFav = chosen.isNotEmpty() && chosen.all { it.isFavorite }
-                        PlaylistSelectionBar(
-                            selected = chosen.size,
-                            total = visible.size,
-                            allFavorite = allFav,
-                            onAll = { selection = visible.map { it.id }.toSet() },
-                            onNone = { selection = emptySet() },
-                            onClose = { selection = null },
-                            onAction = { action ->
-                                val list = chosen
-                                when (action) {
-                                    BulkAction.PLAY -> viewModel.playTracks(list, 0, name, filtered = true)
-                                    BulkAction.PLAY_NEXT -> viewModel.playNextAll(list)
-                                    BulkAction.QUEUE -> viewModel.addAllToQueue(list)
-                                    BulkAction.DOWNLOAD -> viewModel.downloadTracks(list)
-                                    BulkAction.ADD_TO -> { pickMode = PickMode.ADD; return@PlaylistSelectionBar }
-                                    BulkAction.MOVE_TO -> { pickMode = PickMode.MOVE; return@PlaylistSelectionBar }
-                                    BulkAction.FAVORITE -> viewModel.setFavorites(list, !allFav)
-                                    BulkAction.TAG -> { bulkTags = true; return@PlaylistSelectionBar }
-                                    BulkAction.REMOVE -> viewModel.removeTracksFromPlaylist(playlistId, list)
-                                }
-                                selection = null
-                            }
-                        )
-                    }
                 }
             }
             when {
@@ -346,7 +393,7 @@ internal fun PlaylistDetailScreen(
                     val label = if (filtered) "$name · ${if (query.isNotBlank()) "\"$query\"" else filter.describe()}" else name
                     if (showPlay) item(key = "play") {
                         val player by viewModel.player.collectAsStateWithLifecycle()
-                        PlayButtonsRow(
+                        PlaybackActions(
                             onPlay = { viewModel.playTracks(visible, 0, label, filtered = filtered) },
                             onShuffle = { viewModel.playTracks(visible, 0, label, shuffle = true, filtered = filtered) },
                             onSmartShuffle = { viewModel.playSmartShuffle(visible, label, filtered) },
@@ -380,10 +427,44 @@ internal fun PlaylistDetailScreen(
         FastScroller(
             state = listState,
             lead = lead,
-            count = visible.size,
-            label = { i -> visible.getOrNull(i)?.let { PlaylistSort.groupLabel(it, sort.key, extras, tagMap) } },
-            modifier = Modifier.align(Alignment.TopEnd)
+            count = scrollTracks.size,
+            controls = with(LocalDensity.current) { controlsHeight.toDp() },
+            label = { i -> scrollTracks.getOrNull(i)?.let { PlaylistSort.groupLabel(it, sort.key, extras, tagMap) } },
+            modifier = Modifier.align(Alignment.TopEnd).padding(bottom = inset + extra)
         )
+        AnimatedVisibility(
+            visible = selection != null,
+            enter = slideInVertically(spring(stiffness = 400f)) { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = inset + 8.dp)
+        ) {
+            val allFav = chosen.isNotEmpty() && chosen.all { it.isFavorite }
+            PlaylistSelectionBar(
+                glass = selectionGlass,
+                modifier = Modifier.onSizeChanged { barHeight = it.height },
+                selected = chosen.size,
+                total = visible.size,
+                allFavorite = allFav,
+                onAll = { selection = visible.map { it.id }.toSet() },
+                onNone = { selection = emptySet() },
+                onClose = { selection = null },
+                onAction = { action ->
+                    val list = chosen
+                    when (action) {
+                        BulkAction.PLAY -> viewModel.playTracks(list, 0, name, filtered = true)
+                        BulkAction.PLAY_NEXT -> viewModel.playNextAll(list)
+                        BulkAction.QUEUE -> viewModel.addAllToQueue(list)
+                        BulkAction.DOWNLOAD -> viewModel.downloadTracks(list)
+                        BulkAction.ADD_TO -> { pickMode = PickMode.ADD; return@PlaylistSelectionBar }
+                        BulkAction.MOVE_TO -> { pickMode = PickMode.MOVE; return@PlaylistSelectionBar }
+                        BulkAction.FAVORITE -> viewModel.setFavorites(list, !allFav)
+                        BulkAction.TAG -> { bulkTags = true; return@PlaylistSelectionBar }
+                        BulkAction.REMOVE -> viewModel.removeTracksFromPlaylist(playlistId, list)
+                    }
+                    selection = null
+                }
+            )
+        }
     }
 
     skipped.Dialog()
@@ -511,21 +592,12 @@ private fun rememberSkipped(viewModel: MainViewModel, playlistId: Long): Skipped
 private fun PlaylistSearchField(query: String, onChange: (String) -> Unit) {
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    OutlinedTextField(
-        value = query,
-        onValueChange = onChange,
-        singleLine = true,
-        placeholder = { Text(tr("Cerca titolo, artista o album")) },
-        leadingIcon = { Icon(HybrisIcons.Search, null) },
-        trailingIcon = if (query.isNotEmpty()) {
-            { IconButton(onClick = { onChange("") }) { Icon(HybrisIcons.Close, tr("Cancella"), tint = TextSecondary) } }
-        } else null,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
-        shape = RoundedCornerShape(24.dp),
-        colors = textFieldColors(),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus)
+    // Solo all'apertura: ruotando il telefono la tastiera non deve tornare da sola.
+    var focused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!focused) { focus.requestFocus(); focused = true } }
+    SearchField(
+        query, onChange, tr("Cerca titolo, artista o album"), onSearch = { focusManager.clearFocus() },
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).focusRequester(focus)
     )
 }
 
@@ -538,30 +610,41 @@ private fun SortRow(
     onPick: (PlaylistSortKey) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1.5f)) {
             Row(
                 Modifier.clip(RoundedCornerShape(50)).clickable { open = true }.padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(HybrisIcons.Sort, null, tint = TextPrimary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(sort.key.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    sort.key.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
                 Spacer(Modifier.width(4.dp))
                 Icon(
                     if (sort.descending) HybrisIcons.ArrowDown else HybrisIcons.ArrowUp,
                     if (sort.descending) tr("Decrescente") else tr("Crescente"), tint = Accent, modifier = Modifier.size(16.dp)
                 )
             }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }, shape = RoundedCornerShape(16.dp), containerColor = ElevatedSurface) {
+            HybrisDropdownMenu(open, { open = false }) {
                 Text(
                     tr("Ordina per"), color = TextSecondary, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                 )
                 PlaylistSortKey.entries.forEach { k ->
                     val current = k == sort.key
-                    DropdownMenuItem(
-                        text = { Text(k.label, color = if (current) Accent else TextPrimary) },
+                    val icon = when (k) {
+                        PlaylistSortKey.ADDED -> HybrisIcons.History
+                        PlaylistSortKey.TITLE -> HybrisIcons.Note
+                        PlaylistSortKey.ARTIST -> HybrisIcons.Person
+                        PlaylistSortKey.ALBUM -> HybrisIcons.Disc
+                        PlaylistSortKey.RELEASE -> HybrisIcons.Clock
+                        PlaylistSortKey.TAG -> HybrisIcons.Tag
+                    }
+                    HybrisMenuItem(
+                        icon, k.label,
                         trailingIcon = if (current) {
                             { Icon(if (sort.descending) HybrisIcons.ArrowDown else HybrisIcons.ArrowUp, tr("Inverti"), tint = Accent) }
                         } else null,
@@ -570,23 +653,26 @@ private fun SortRow(
                 }
             }
         }
-        Spacer(Modifier.weight(1f))
-        when {
-            progress != null -> {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
-                Spacer(Modifier.width(6.dp))
-                Text(tr("Album e date {0}/{1}", progress.first, progress.second), color = TextSecondary, fontSize = 12.sp)
-            }
-            shown != null -> Text(tr("{0} di {1}", shown, countLabel(total)), color = TextSecondary, fontSize = 12.sp)
+        if (progress != null) {
+            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Accent)
+            Spacer(Modifier.width(6.dp))
         }
+        Text(
+            when {
+                progress != null -> tr("Album e date {0}/{1}", progress.first, progress.second)
+                shown != null -> tr("{0} di {1}", shown, countLabel(total))
+                else -> countLabel(total)
+            },
+            color = TextSecondary, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f)
+        )
     }
 }
 
 @Composable
 private fun UndoBar(label: String, onUndo: () -> Unit, onClose: () -> Unit) {
     Surface(
-        color = ElevatedSurface, shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        color = CardSurface, shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
     ) {
         Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -598,14 +684,22 @@ private fun UndoBar(label: String, onUndo: () -> Unit, onClose: () -> Unit) {
 
 @Composable
 private fun EditBar(onAdd: () -> Unit, onDone: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(20.dp)).background(CardSurface).padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        Pill(HybrisIcons.AddCircle, tr("Aggiungi brani"), primary = true, onClick = onAdd)
-        Text(tr("Tocca − per togliere, trascina per spostare"), color = TextSecondary, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        TextButton(onClick = onDone) { Text(tr("Fine"), color = TextPrimary, fontWeight = FontWeight.Bold) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).clickable(role = Role.Button, onClick = onAdd).padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(HybrisIcons.AddCircle, null, tint = Accent, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(tr("Aggiungi brani"), color = Accent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            }
+            TextButton(onClick = onDone) { Text(tr("Fine"), color = TextPrimary, fontWeight = FontWeight.Bold) }
+        }
+        Text(tr("Tocca − per togliere, trascina per spostare"), color = TextSecondary, fontSize = 12.sp)
     }
 }
 
@@ -614,6 +708,8 @@ private enum class BulkAction { PLAY, PLAY_NEXT, QUEUE, DOWNLOAD, ADD_TO, MOVE_T
 /** Barra della selezione: quanti brani, tutti/nessuno e tutte le azioni. */
 @Composable
 private fun PlaylistSelectionBar(
+    glass: HazeState,
+    modifier: Modifier,
     selected: Int,
     total: Int,
     allFavorite: Boolean,
@@ -622,74 +718,91 @@ private fun PlaylistSelectionBar(
     onClose: () -> Unit,
     onAction: (BulkAction) -> Unit
 ) {
-    Surface(
-        color = ElevatedSurface, shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-    ) {
-        Column(Modifier.padding(vertical = 4.dp)) {
-            Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(HybrisIcons.Close, tr("Fine selezione"), tint = TextPrimary) }
-                Text(
-                    tr("{0} di {1}", selected, countLabel(total)), color = TextPrimary, fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = if (selected == total) onNone else onAll) {
-                    Text(if (selected == total) tr("Nessuno") else tr("Seleziona tutti"), color = Accent)
-                }
-            }
-            val on = selected > 0
-            // Tutte le azioni in vista, su più righe: niente da scoprire scorrendo di lato.
-            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-            androidx.compose.foundation.layout.FlowRow(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Pill(HybrisIcons.Play, tr("Riproduci"), on, primary = true) { onAction(BulkAction.PLAY) }
-                Pill(HybrisIcons.PlayNext, tr("Riproduci dopo"), on) { onAction(BulkAction.PLAY_NEXT) }
-                Pill(HybrisIcons.Queue, tr("In coda"), on) { onAction(BulkAction.QUEUE) }
-                Pill(HybrisIcons.PlaylistAdd, tr("Aggiungi a playlist"), on) { onAction(BulkAction.ADD_TO) }
-                Pill(HybrisIcons.MoveTo, tr("Sposta"), on) { onAction(BulkAction.MOVE_TO) }
-                Pill(HybrisIcons.Download, tr("Scarica"), on) { onAction(BulkAction.DOWNLOAD) }
-                Pill(
-                    if (allFavorite) HybrisIcons.HeartSolid else HybrisIcons.Heart,
-                    if (allFavorite) tr("Togli dai preferiti") else tr("Preferiti"), on
-                ) { onAction(BulkAction.FAVORITE) }
-                Pill(HybrisIcons.Tag, tr("Tag"), on) { onAction(BulkAction.TAG) }
-                Pill(HybrisIcons.RemoveCircle, tr("Rimuovi"), on, danger = true) { onAction(BulkAction.REMOVE) }
-            }
+    val config = LocalConfiguration.current
+    val enabled = selected > 0
+    val actions = listOf(
+        ListAction(HybrisIcons.Play, tr("Riproduci")) { onAction(BulkAction.PLAY) },
+        ListAction(HybrisIcons.PlayNext, tr("Riproduci dopo")) { onAction(BulkAction.PLAY_NEXT) },
+        ListAction(HybrisIcons.Queue, tr("In coda")) { onAction(BulkAction.QUEUE) },
+        ListAction(HybrisIcons.PlaylistAdd, tr("Aggiungi a playlist")) { onAction(BulkAction.ADD_TO) },
+        ListAction(HybrisIcons.MoveTo, tr("Sposta")) { onAction(BulkAction.MOVE_TO) },
+        ListAction(HybrisIcons.Download, tr("Scarica")) { onAction(BulkAction.DOWNLOAD) },
+        ListAction(
+            if (allFavorite) HybrisIcons.HeartSolid else HybrisIcons.Heart,
+            if (allFavorite) tr("Togli dai preferiti") else tr("Preferiti")
+        ) { onAction(BulkAction.FAVORITE) },
+        ListAction(HybrisIcons.Tag, tr("Tag")) { onAction(BulkAction.TAG) },
+        ListAction(HybrisIcons.RemoveCircle, tr("Rimuovi"), danger = true) { onAction(BulkAction.REMOVE) }
+    )
+    @Composable fun Action(action: ListAction, icon: Boolean, modifier: Modifier) {
+        val tint = when {
+            !enabled -> TextSecondary.copy(alpha = 0.5f)
+            action.danger -> Danger
+            else -> TextPrimary
+        }
+        Column(
+            modifier.clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = enabled, role = Role.Button, onClick = action.onClick)
+                .padding(vertical = if (icon) 12.dp else 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(action.icon, if (icon) action.label else null, tint = tint, modifier = Modifier.size(24.dp))
+            if (icon) return@Column
+            Spacer(Modifier.height(4.dp))
+            Text(
+                action.label, color = tint, fontSize = 12.sp, lineHeight = 15.sp, textAlign = TextAlign.Center,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
         }
     }
-}
-
-/** Pulsante a pillola: icona e testo, arrotondato. */
-@Composable
-private fun Pill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    enabled: Boolean = true,
-    primary: Boolean = false,
-    danger: Boolean = false,
-    onClick: () -> Unit
-) {
-    val bg = if (primary) Accent else CardSurface
-    val fg = when {
-        primary -> com.hybris.app.ui.theme.OnAccent
-        danger -> Danger
-        else -> TextPrimary
+    @Composable fun Count(modifier: Modifier, size: Int, lines: Int) = Text(
+        tr("{0} di {1}", selected, countLabel(total)), color = TextPrimary, fontSize = size.sp,
+        fontWeight = FontWeight.Bold, modifier = modifier, maxLines = lines, overflow = TextOverflow.Ellipsis
+    )
+    @Composable fun ToggleAll(modifier: Modifier) = TextButton(onClick = if (selected == total) onNone else onAll, modifier = modifier) {
+        Text(if (selected == total) tr("Nessuno") else tr("Seleziona tutti"), color = Accent, fontWeight = FontWeight.Bold)
     }
-    Row(
-        Modifier
-            .clip(RoundedCornerShape(50))
-            .background(bg)
-            .clickable(enabled = enabled, onClick = onClick)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
+    if (config.screenHeightDp < SHORT_SCREEN && config.screenWidthDp >= 600) {
+        // Telefono in orizzontale: una riga di sole icone, o dell'elenco non resterebbe niente.
+        Row(
+            modifier.fillMaxWidth().padding(horizontal = 12.dp).appleGlass(glass, RoundedCornerShape(24.dp))
+                .pointerInput(Unit) {}.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onClose) { Icon(HybrisIcons.Close, tr("Fine selezione"), tint = TextPrimary) }
+            Count(Modifier.widthIn(max = 130.dp), 14, 1)
+            Spacer(Modifier.width(8.dp))
+            BoxWithConstraints(Modifier.weight(1f)) {
+                // Mai più stretti di 48 dp: se non ci stanno, la fila scorre.
+                val each = maxOf(48.dp, maxWidth / actions.size)
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    actions.forEach { Action(it, icon = true, Modifier.width(each)) }
+                }
+            }
+            ToggleAll(Modifier.widthIn(max = 150.dp))
+        }
+        return
+    }
+    val perRow = when {
+        // Con il carattere grande le parole lunghe si spezzerebbero.
+        LocalDensity.current.fontScale > 1.3f -> if (config.screenWidthDp >= 600) 5 else 3
+        config.screenWidthDp >= 600 -> actions.size
+        else -> 5
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 12.dp)
+            .heightIn(max = ((config.screenHeightDp.dp - LocalBarInset.current) * 0.5f).coerceAtLeast(64.dp))
+            .appleGlass(glass, RoundedCornerShape(24.dp))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(HybrisIcons.Close, tr("Fine selezione"), tint = TextPrimary) }
+            Count(Modifier.weight(1f), 16, 2)
+            ToggleAll(Modifier.widthIn(max = config.screenWidthDp.dp * 0.48f))
+        }
+        actions.chunked(perRow).forEach { group ->
+            Row(Modifier.fillMaxWidth()) { group.forEach { Action(it, icon = false, Modifier.weight(1f)) } }
+        }
     }
 }
 
@@ -703,6 +816,7 @@ private fun FastScroller(
     state: LazyListState,
     lead: Int,
     count: Int,
+    controls: Dp,
     label: (Int) -> String?,
     modifier: Modifier = Modifier
 ) {
@@ -730,9 +844,15 @@ private fun FastScroller(
     val frac = if (dragging) dragFrac else listFrac
 
     // Area larga quanto la lista ma senza tocchi propri: li riceve solo il cursore.
-    BoxWithConstraints(modifier.fillMaxSize().padding(top = 140.dp, bottom = 24.dp)) {
+    // In orizzontale l'altezza è poca: meno margini e cursore più corto, o non avrebbe corsa.
+    val short = LocalConfiguration.current.screenHeightDp < SHORT_SCREEN
+    // Il cursore parte sempre sotto i controlli fissi: non deve coprire il tasto dei tag.
+    val under = controls + 8.dp
+    BoxWithConstraints(modifier.fillMaxSize().padding(top = if (short) under else maxOf(140.dp, under), bottom = if (short) 8.dp else 24.dp)) {
         val trackPx = constraints.maxHeight.toFloat()
-        val thumbH = 56.dp
+        val thumbH = if (short) 36.dp else 56.dp
+        // Senza corsa ogni tocco salterebbe da un capo all'altro della lista.
+        if (maxHeight < thumbH * 2) return@BoxWithConstraints
         val thumbPx = with(density) { thumbH.toPx() }
         val range = (trackPx - thumbPx).coerceAtLeast(1f)
         val top = (frac * range).roundToInt()
@@ -807,6 +927,9 @@ private class CoordsHolder {
 
 private const val FAST_SCROLL_MIN = 25
 
+/** Sotto questa altezza (dp) lo schermo è un telefono in orizzontale. */
+private const val SHORT_SCREEN = 480
+
 /**
  * Aggiunta rapida: si cerca e ogni risultato ha un "+" che aggiunge con un tocco
  * (diventa una spunta; ritoccandola il brano si toglie). Si resta qui per aggiungerne altri.
@@ -874,7 +997,7 @@ private fun AddTracksDialog(
                                 .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            CoverImage(t.lowResThumbUrl, Modifier.size(48.dp))
+                            CoverImage(t.lowResThumbUrl, Modifier.size(52.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(t.title, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())
@@ -951,7 +1074,7 @@ private fun SuggestedTracks(viewModel: MainViewModel, tracks: List<Track>, onAdd
                     .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoverImage(t.lowResThumbUrl, Modifier.size(48.dp))
+                CoverImage(t.lowResThumbUrl, Modifier.size(52.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(t.title, color = TextPrimary, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.scrollIfLong())

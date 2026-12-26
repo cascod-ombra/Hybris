@@ -1472,5 +1472,14 @@
   "Mostra a elenco": "Afficher en liste",
   "Mostra a griglia": "Afficher en grille",
   "Importa da YouTube o Spotify": "Importer depuis YouTube ou Spotify",
-  "Aggiungi i tuoi file": "Ajouter vos fichiers"
+  "Aggiungi i tuoi file": "Ajouter vos fichiers",
+  "1 puntata": "1 épisode",
+  "{0} puntate": "{0} épisodes",
+  "{0} s": "{0} s",
+  "circa {0}": "environ {0}",
+  "1 scaricato": "1 téléchargé",
+  "{0} scaricati": "{0} téléchargés",
+  "Modifica e riordina": "Modifier et réorganiser",
+  "Scarica tutto": "Tout télécharger",
+  "Wrapped {0}": "Wrapped {0}"
 }
