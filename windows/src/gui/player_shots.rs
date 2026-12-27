@@ -3,10 +3,12 @@ use super::{actions::Dialog, playercards::LinksCard, *};
 use crate::queue::{QueueItem, Track};
 use crate::ytmusic::{ArtistItem, SongLinks};
 use slint::platform::{self, Platform, WindowAdapter, EventLoopProxy};
+use slint::Model;
 use std::sync::mpsc;
 
 pub const STEPS: &[&str] = &[
     "finto", "player", "player-velocita", "player-lungo", "player-senza-cover",
+    "player-sincronizzato", "player-semplice", "player-caricamento", "player-senza-testo", "player-bianco",
     "finto-menu", "player-menu", "timer", "timer-spento", "velocita", "schede", "testo", "testo-sincronizzato",
     "pannello", "pannello-giu", "coda", "coda-giu", "coda-vuota", "coda-mille",
     "aggiungi-playlist", "tag", "dispositivi", "importa", "aggiungi-brani", "autoeq", "aggiornamento", "onedrive-dialogo",
@@ -85,13 +87,48 @@ pub(super) fn prepare(app: &mut App, step: &str) {
     };
     np.set_sleep_active(app.now.sleep.active());
     np.set_sleep_label(app.now.sleep.label(Instant::now()).into());
-    app.player_shot_content(&track);
+    app.player_shot_content(&track, step == "player-sincronizzato");
+    if step.starts_with("player") && step != "player-senza-cover" {
+        let white = step == "player-bianco";
+        let file = std::env::var_os("HYBRIS_SHOTS_COVER");
+        if white || file.is_some() || track.thumbnail.is_empty() {
+            let px = if white {
+                image::RgbaImage::from_pixel(64, 64, image::Rgba([255; 4]))
+            } else if let Some(img) = file.and_then(|path| image::open(path).ok()) {
+                img.to_rgba8()
+            } else {
+                image::RgbaImage::from_fn(256, 256, |x, y| image::Rgba([x as u8, 100, 255 - y as u8, 255]))
+            };
+            np.set_big_cover(backdrop::to_image(&px));
+            app.now.cover_url = Some(if white { "shot-white" } else { "shot-cover" }.into());
+        }
+    }
+    app.apply_player_backdrop();
+    match step {
+        "player-sincronizzato" => {
+            np.set_progress(0.5);
+            np.set_position_text("1:50".into());
+            np.set_remaining_text("-1:50".into());
+        }
+        "player-semplice" => {
+            let text = np.get_lyrics().iter().map(|l| l.text.to_string()).collect::<Vec<_>>().join("\n");
+            app.show_lyrics(crate::lyrics::LyricsResult::Plain(text));
+        }
+        "player-lungo" => {
+            let mut lines: Vec<_> = np.get_lyrics().iter().collect();
+            lines[4].text = "Sulla strada di casa le finestre si accendono e il vento solleva le foglie lungo il viale, una curva, un lampione, poi la piazza deserta".into();
+            np.set_lyrics(ModelRc::new(VecModel::from(lines)));
+        }
+        "player-caricamento" => np.set_lyrics_state(0),
+        "player-senza-testo" => app.show_lyrics(crate::lyrics::LyricsResult::NotFound),
+        _ => {}
+    }
     app.render_links();
     app.render_up_next();
     app.render();
     if queue { app.render_queue(true); }
     match step {
-        "player-menu" | "finto-menu" => app.open_player_menu("more", if w > h { w / 2.0 - 20.0 } else { w - 24.0 }, if w > h { ((h - 560.0) / 2.0 + 24.0).max(56.0) } else { 64.0 }),
+        "player-menu" | "finto-menu" => app.open_player_menu("more", w - 24.0, 64.0),
         "timer" | "timer-spento" => app.open_player_menu("sleep", 0.0, 0.0),
         "velocita" => app.open_player_menu("speed", 0.0, 0.0),
         "schede" => np.set_shots_scroll(h - 72.0),

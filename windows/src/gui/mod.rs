@@ -1862,22 +1862,61 @@ mod tests {
             for _ in 0..2 {
                 draw();
                 assert_eq!(np.invoke_landscape(w, 700.), w > 700.);
-                if w > 700. { check(530., 360., "toggle"); } else { check(350., 598., "toggle"); }
+                if w > 700. { check(530., 393., "toggle"); } else { check(350., 598., "toggle"); }
             }
         }
         ui.window().set_size(slint::LogicalSize::new(1280., 860.));
         draw();
         for (x, y, name) in [
-            (674., 465., "shuffle"), (795., 465., "prev"), (930., 465., "toggle"),
-            (1065., 465., "next"), (1186., 465., "repeat"), (930., 390., "seek"),
-            (1090., 342., "add"), (1138., 342., "download"), (1186., 342., "fav"),
-            (674., 534., "devices"), (757., 534., "lyrics"), (839., 534., "timer"),
-            (922., 534., "share"), (1088., 534., "volume"),
+            (692., 507., "shuffle"), (814., 507., "prev"), (951., 507., "toggle"),
+            (1089., 507., "next"), (1211., 507., "repeat"), (951., 430., "seek"),
+            (1115., 375., "add"), (1163., 375., "download"), (1211., 375., "fav"),
+            (692., 577., "devices"), (774., 577., "lyrics"), (855., 577., "timer"),
+            (937., 577., "share"), (1160., 577., "volume"),
         ] { check(x, y, name); }
-        click(1005., 534.);
+        click(1019., 577.);
         assert!(ui.get_show_queue());
         key(Key::Escape.into());
         assert!(!ui.get_show_queue() && ui.get_show_full());
+        // L'anteprima salta alla riga scelta e lascia utilizzabili i comandi sotto.
+        ui.global::<Theme>().set_fading(true);
+        np.set_lyrics_state(1);
+        np.set_lyrics_current(0);
+        np.set_lyrics(ModelRc::new(VecModel::from(vec![LyricLine { text: "Riga".into(), time_ms: 1100 }; 14])));
+        let h = hit.clone();
+        np.on_lyrics_seek(move |ms| if ms == 1100 { h.set("line") });
+        draw();
+        draw();
+        check(700., 244., "line");
+        check(951., 679., "toggle");
+        // Un testo nuovo e il brano che ricomincia ripartono dal primo verso, non da dov'era il precedente.
+        let row = Rc::new(std::cell::Cell::new(-1));
+        let r = row.clone();
+        np.on_lyrics_seek(move |ms| r.set(ms));
+        let song = || ModelRc::new(VecModel::from((0..14).map(|i| LyricLine { text: "Riga".into(), time_ms: i }).collect::<Vec<_>>()));
+        let clicked = || {
+            draw();
+            draw();
+            row.set(-1);
+            click(700., 244.);
+            row.get()
+        };
+        np.set_lyrics(song());
+        np.set_lyrics_current(9);
+        assert_eq!(clicked(), 9);
+        np.set_lyrics_current(-1);
+        assert_eq!(clicked(), 0, "brano ricominciato");
+        np.set_lyrics_current(9);
+        assert_eq!(clicked(), 9);
+        np.set_lyrics_current(-1);
+        np.set_lyrics(song());
+        np.set_lyrics_serial(1);
+        assert_eq!(clicked(), 0, "testo nuovo");
+        np.set_lyrics(song());
+        np.set_lyrics_serial(2);
+        np.set_lyrics_current(5);
+        assert_eq!(clicked(), 5, "testo nuovo a brano iniziato");
+        ui.global::<Theme>().set_fading(false);
         ui.window().set_size(slint::LogicalSize::new(360., 800.));
         np.set_speed_label("1,5×".into());
         np.set_sleep_label("15:00".into());

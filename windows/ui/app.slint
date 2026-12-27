@@ -160,6 +160,10 @@ export component AppWindow inherits Window {
     property <length> after-head-4;
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
+    out property <bool> wide-player: root.show-full && !root.show-queue && !NowPlaying.lyrics-open
+        && NowPlaying.landscape(root.width, root.height);
+    callback wide-player-changed();
+    changed wide-player => { root.wide-player-changed(); }
     // Pannello In riproduzione a destra (Spotify desktop): scelta salvata, si vede solo con la
     // finestra larga e un brano; Rust carica le schede quando compare (side-changed).
     in-out property <bool> side-open: true;

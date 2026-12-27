@@ -4,12 +4,13 @@
 //! piccola (piccola e poi ingrandita non costa niente), e ne restano poche in memoria.
 
 use std::collections::HashSet;
+use std::sync::{Arc, Weak};
 
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
-use super::{App, model, with_app};
+use super::{App, AppWindow, NowPlaying, model, with_app};
 use crate::covers;
 
 /// Lato della copia piccola su cui si sfoca.
@@ -44,6 +45,8 @@ pub struct Backdrops {
     /// Pronte, dalla meno alla più recente.
     ready: Vec<(String, Image)>,
     busy: HashSet<String>,
+    // Un posto separato per il player. Il thread ha solo un riferimento debole.
+    player: Option<Arc<str>>,
 }
 
 impl Backdrops {
@@ -80,13 +83,49 @@ impl Backdrops {
         let url = self.want.as_ref().filter(|w| !w.1)?.0.clone();
         self.get(&url)
     }
+
+    fn player_request(&mut self, ui: &AppWindow, url: &str) -> Option<(Weak<str>, SharedPixelBuffer<Rgba8Pixel>)> {
+        if self.player.as_deref() == Some(url) {
+            return None;
+        }
+        // Cambiando copertina si annulla anche un eventuale lavoro in corso.
+        let np = ui.global::<NowPlaying>();
+        if self.player.take().is_some() {
+            np.set_backdrop(Image::default());
+        }
+        if url.is_empty() || !ui.get_wide_player() {
+            return None;
+        }
+        let big = np.get_big_cover();
+        let pixels = if big.size().width > 0 { big } else { np.get_cover() }.to_rgba8()?;
+        if pixels.width() == 0 { return None; }
+        let cover = Arc::from(url);
+        let job = Arc::downgrade(&cover);
+        self.player = Some(cover);
+        Some((job, pixels))
+    }
 }
 
-fn to_image(px: &RgbaImage) -> Image {
+pub(super) fn to_image(px: &RgbaImage) -> Image {
     Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(px.as_raw(), px.width(), px.height()))
 }
 
 impl App {
+    pub(super) fn apply_player_backdrop(&mut self) {
+        let url = self.now.cover_url.as_deref().unwrap_or_default();
+        let Some((job, pixels)) = self.backdrop.player_request(&self.ui, url) else { return };
+        std::thread::spawn(move || {
+            if job.strong_count() == 0 { return; }
+            let out = blurred(pixels.width(), pixels.height(), pixels.as_bytes());
+            let _ = slint::invoke_from_event_loop(move || with_app(move |app| {
+                if job.upgrade().is_none() { return; }
+                if let Some(px) = out {
+                    app.np().set_backdrop(to_image(&px));
+                }
+            }));
+        });
+    }
+
     /// Porta nella finestra il fondo della pagina mostrata; se manca, lo prepara.
     pub(crate) fn apply_backdrop(&mut self) {
         let Some((url, sharp)) = self.backdrop.want.clone() else {
@@ -169,6 +208,61 @@ mod tests {
 
     fn img(side: u32) -> Image {
         to_image(&RgbaImage::new(side, side))
+    }
+
+    fn window() -> AppWindow {
+        use slint::platform::{self, Platform, WindowAdapter, software_renderer::*};
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<std::rc::Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(slint::LogicalSize::new(960., 620.));
+        ui
+    }
+
+    #[test]
+    fn player_discards_late_covers_even_after_returning_to_the_same_track() {
+        let ui = window();
+        let np = ui.global::<NowPlaying>();
+        let mut b = Backdrops::default();
+        np.set_cover(img(4));
+        assert!(b.player_request(&ui, "a").is_none());
+        ui.set_show_full(true);
+        let (old, _) = b.player_request(&ui, "a").unwrap();
+        np.set_big_cover(img(8));
+        assert!(b.player_request(&ui, "a").is_none());
+        let (other, _) = b.player_request(&ui, "b").unwrap();
+        let (current, _) = b.player_request(&ui, "a").unwrap();
+        assert!(old.upgrade().is_none() && other.upgrade().is_none());
+        assert!(current.upgrade().is_some() && b.ready.is_empty());
+        np.set_backdrop(img(10));
+        assert!(b.player_request(&ui, "").is_none());
+        assert!(current.upgrade().is_none() && np.get_backdrop().size().width == 0);
+        ui.window().set_size(slint::LogicalSize::new(420., 900.));
+        assert!(b.player_request(&ui, "c").is_none());
+    }
+
+    #[test]
+    fn white_player_backdrop_has_readable_text() {
+        let ui = window();
+        let np = ui.global::<NowPlaying>();
+        np.set_backdrop(to_image(&blurred(1, 1, &[255; 4]).unwrap()));
+        ui.set_show_full(true);
+        // Il primo pixel di ogni riga è solo fondo. Misura il massimo dopo il velo di Slint.
+        let frame = ui.window().take_snapshot().unwrap();
+        let bg = frame.as_slice().iter().step_by(frame.width() as usize).map(|p| p.r).max().unwrap();
+        assert!(bg >= 85, "copertina bianca assente: {bg}");
+        let luma = |v: f64| ((v / 255. + 0.055) / 1.055).powf(2.4);
+        for alpha in [1., 0.74, 0.72] {
+            let ink = (bg as f64 + (255 - bg) as f64 * alpha).floor();
+            let ratio = (luma(ink) + 0.05) / (luma(bg as f64) + 0.05);
+            assert!(ratio >= 4.5, "fondo {bg}, testo {ink}, contrasto {ratio}");
+        }
     }
 
     #[test]

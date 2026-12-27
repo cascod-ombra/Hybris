@@ -16,6 +16,7 @@ export global NowPlaying {
     in-out property <string> artist;
     in-out property <image> cover;
     in-out property <image> big-cover;
+    in-out property <image> backdrop;
     /// Copertina alla misura del pannello a destra (rimpicciolire la 1080 px la sgranava).
     in-out property <image> panel-cover;
     in-out property <bool> has-tint;
@@ -40,6 +41,8 @@ export global NowPlaying {
     in-out property <int> lyrics-state;
     in-out property <[LyricLine]> lyrics;
     in-out property <int> lyrics-current: -1;
+    /// Cresce a ogni testo nuovo: chi lo mostra riparte dall'inizio.
+    in-out property <int> lyrics-serial;
     in-out property <string> lyrics-plain;
     in-out property <string> lyrics-error;
     in-out property <string> lyrics-offset;
@@ -239,15 +242,17 @@ export component MiniPlayer inherits GlassBar {
 }
 
 component LyricText inherits Rectangle {
+    in property <length> hero-size;
+    in property <length> line-step;
+    in property <length> room-below;
+    in property <bool> plain;
     in property <string> text;
     in property <int> state; // -1 passata, 0 attuale, 1 futura
     callback clicked;
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
     // 30 dp di interlinea (Inter a 21 e 24 ha rispettivamente 26 e 29 dp), 14 fra le righe.
-    height: (root.text == "" ? 30px : t.preferred-height) + 14px;
-    if root.text == "": Icon {
+    height: (root.text == "" ? max(30px, root.hero-size * 1.2) : t.preferred-height)
+        + (root.hero-size > 0px ? root.hero-size * 0.46 : 14px);
+    if root.text == "" && !root.plain: Icon {
         x: 0px;
         y: 9px;
         width: t.font-size;
@@ -255,63 +260,98 @@ component LyricText inherits Rectangle {
         glyph: Icons.note;
         tint: t.color;
     }
-    t := Text {
-        y: 9px;
-        width: parent.width;
-        text: root.text;
-        color: root.state == 0 ? #FFFFFF : root.state < 0 ? #FFFFFF.with-alpha(0.66) : #FFFFFF.with-alpha(0.74);
-        animate color { duration: Theme.fading ? 0ms : 300ms; easing: ease-out; }
-        font-size: root.state == 0 ? 24px : 21px;
-        line-height-factor: root.state == 0 ? 30 / 29 : 30 / 26;
-        font-weight: root.state == 0 ? 700 : 600;
-        wrap: word-wrap;
+    // Un verso può essere più alto dell'intera anteprima. Mostra solo righe intere in fondo.
+    Rectangle {
+        y: 0px;
+        clip: root.hero-size > 0px && root.height > 2 * root.line-step && root.room-below < root.height;
+        height: self.clip ? 9px + max(0, floor((root.room-below - 9px) / root.line-step)) * root.line-step : root.height;
+        t := Text {
+            y: 9px;
+            width: parent.width;
+            height: self.preferred-height;
+            text: root.text;
+            color: root.state == 0 || root.plain ? #FFFFFF : root.hero-size > 0px ? #FFFFFF.with-alpha(0.72)
+                : root.state < 0 ? #FFFFFF.with-alpha(0.66) : #FFFFFF.with-alpha(0.74);
+            animate color { duration: Theme.fading ? 0ms : 300ms; easing: ease-out; }
+            font-size: root.hero-size > 0px ? root.hero-size : root.state == 0 ? 24px : 21px;
+            line-height-factor: root.hero-size > 0px ? 1 : root.state == 0 ? 30 / 29 : 30 / 26;
+            font-weight: root.state == 0 ? 700 : 600;
+            wrap: word-wrap;
+        }
     }
-    TouchArea {
+    if !root.plain: TouchArea {
+        // Una riga sfumata del tutto non deve ricevere clic.
+        enabled: root.opacity > 0;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-action-default => { root.clicked(); }
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
 }
 
-// Righe sincronizzate: la riga attuale resta al 30% dell'altezza; se si scorre a mano
-// lo scorrimento automatico si ferma per 3 secondi.
+// Riga attuale al 30% a schermo intero, seconda riga nell'anteprima.
+// Se si scorre a mano, l'inseguimento si ferma per 3 secondi.
 component SyncedLines inherits Flickable {
+    in property <length> hero-size;
+    in property <bool> plain;
+    property <length> lead: root.plain ? 0px : root.hero-size > 0px ? root.hero-size * 1.7 : root.height * 0.3;
     property <bool> manual;
     property <length> current-y;
+    // Testo nuovo: si riparte dall'inizio, o dalla riga attuale se il brano è già avanti.
+    property <int> serial: NowPlaying.lyrics-serial;
+    changed serial => {
+        root.manual = false;
+        root.follow-line(root.plain || root.before ? 0px : root.current-y);
+    }
+    // Prima del primo verso (introduzione, o brano che ricomincia) nessuna riga chiama follow-line.
+    property <bool> before: NowPlaying.lyrics-current < 0;
+    changed before => { if (root.before) { root.follow-line(0px); } }
+    line := Text { visible: false; text: "Ag"; font-size: max(1px, root.hero-size); font-weight: 700; }
     function follow-line(y: length) {
         root.current-y = y;
         if (!root.manual) {
-            // y è dentro il blocco delle righe, che parte dal 30 %: la riga va proprio lì.
             root.content-y = clamp(-y, min(0px, root.height - root.content-height), 0px);
         }
     }
-    // Spazio sopra 30 % e sotto 60 % (contentPadding di LyricsPanel.kt), fuori dal layout delle
-    // righe: un padding legato all'altezza farebbe un giro di dipendenze con la Flickable.
-    content-height: root.height * 0.3 + col.preferred-height + root.height * 0.6;
-    animate content-y { duration: 350ms; easing: ease-out; }
-    flicked => { root.manual = true; }
+    // Lo spazio sopra e sotto resta fuori dal layout per evitare dipendenze circolari.
+    content-height: root.lead + col.preferred-height + (root.plain ? 0px
+        : root.hero-size > 0px ? root.height - root.lead : root.height * 0.6);
+    animate content-y { duration: root.hero-size > 0px && Theme.fading ? 0ms : 350ms; easing: ease-out; }
+    flicked => { if (!root.plain) { root.manual = true; } }
     Timer {
         interval: 3s;
         running: root.manual;
         triggered => { root.manual = false; root.follow-line(root.current-y); }
     }
     col := VerticalLayout {
-        y: root.height * 0.3;
+        y: root.lead;
         width: root.width;
         height: self.preferred-height;
         for l[i] in NowPlaying.lyrics: LyricText {
+            hero-size: root.hero-size;
+            plain: root.plain;
+            property <length> top: root.content-y + col.y + self.y;
+            line-step: line.preferred-height;
+            room-below: root.height - self.top;
+            property <length> visible-h: min(self.top + self.height, self.room-below);
+            opacity: root.hero-size == 0px ? 1 : clamp((self.visible-h - self.line-step) / (root.hero-size * 0.45), 0, 1);
+            // Se il verso va a capo, prima di tagliarlo cedi lo spazio della riga precedente.
+            property <length> anchor: self.y + (root.hero-size > 0px
+                ? clamp(self.height + root.lead - root.height, 0px, root.lead) : 0px);
             text: l.text;
-            state: i == NowPlaying.lyrics-current ? 0 : i < NowPlaying.lyrics-current ? -1 : 1;
+            state: root.plain ? 1 : i == NowPlaying.lyrics-current ? 0 : i < NowPlaying.lyrics-current ? -1 : 1;
             init => {
                 if (self.state == 0) {
-                    root.follow-line(self.y);
+                    root.follow-line(self.anchor);
                 }
             }
-            changed y => {
-                if (self.state == 0) { root.follow-line(self.y); }
+            changed anchor => {
+                if (self.state == 0) { root.follow-line(self.anchor); }
             }
             changed state => {
                 if (self.state == 0) {
-                    root.follow-line(self.y);
+                    root.follow-line(self.anchor);
                 }
             }
             clicked => {
@@ -525,10 +565,19 @@ component PlayerHero inherits Rectangle {
     property <color> bottom-ink: #FFFFFF.with-alpha(0.85);
     property <bool> wide: NowPlaying.landscape(root.width, root.height);
     property <bool> compact: root.height < 640px;
-    property <length> span: min(root.width - 24px, 1160px);
-    property <length> left: root.wide ? min(560px, root.span * 0.49, root.span - 324px) : min(root.span, 584px);
-    property <length> right: root.wide ? min(560px, root.span - root.left - 20px) : root.left;
-    property <length> inset: (root.width - root.left - (root.wide ? root.right + 20px : 0px)) / 2;
+    // I pulsanti della seconda colonna sporgono di 12 px su entrambi i lati.
+    property <length> gap: clamp(root.width * 0.06 - 32px, 32px, 80px) - 12px;
+    property <length> span: root.width - 2 * clamp(root.width * 0.06 - 32px, 12px, 96px) - root.gap;
+    property <length> left: root.wide ? max(0px, min(744px, root.height - header.y - header.height - 32px,
+        root.span * 0.51, root.span - 300px)) : min(root.width - 24px, 584px);
+    property <length> right: root.wide ? min(724px, root.span - root.left) : root.left;
+    property <length> inset: (root.width - root.left - (root.wide ? root.right + root.gap : 0px)) / 2;
+    property <float> zoom: root.wide ? clamp((root.right - 420px) / 304px, 0, 1) : 0;
+    property <length> lyric-size: 22px + 16px * root.zoom;
+    property <length> room: root.left - controls.height - 12px;
+    property <bool> has-room: root.wide && root.room >= root.lyric-size * 5.1;
+    property <float> dock: root.has-room && NowPlaying.lyrics-state <= 2 ? 1 : 0;
+    animate dock { duration: Theme.fading ? 0ms : 280ms; easing: ease-out; }
     // Riserva stabile per la durata: il cambio di cifra non deve spostare i comandi.
     property <length> extra: (NowPlaying.speed-label != "" ? 54px : 0px)
         + (NowPlaying.sleep-label != "" ? max(72px, sleep-measure.preferred-width + 16px) : 0px);
@@ -542,10 +591,27 @@ component PlayerHero inherits Rectangle {
     property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
     animate top { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     background: @linear-gradient(180deg, root.top 0%, Theme.dark-background 75%);
+    if root.wide: Rectangle {
+        property <image> blur: NowPlaying.backdrop;
+        property <image> last;
+        init => { self.last = self.blur; }
+        changed blur => { if (self.blur.width > 0) { self.last = self.blur; } }
+        opacity: self.blur.width > 0 ? 1 : 0;
+        animate opacity { duration: Theme.fading ? 0ms : 260ms; easing: ease-out; }
+        Image {
+            source: parent.last;
+            width: parent.width;
+            height: parent.height;
+            image-fit: cover;
+        }
+        Rectangle {
+            background: @linear-gradient(180deg, #000000a8 0%, #000000cc 82%, Theme.dark-background 100%);
+        }
+    }
     header := HorizontalLayout {
-        x: root.inset;
-        y: root.wide ? max(4px, (root.height - area.side - self.height - 12px) / 2) : 8px;
-        width: root.left;
+        x: root.wide ? clamp(root.width * 0.02, 12px, 40px) : root.inset;
+        y: root.wide ? (root.compact ? 4px : 16px) : 8px;
+        width: root.wide ? root.width - 2 * self.x : root.left;
         spacing: 4px;
         height: root.compact ? 48px : 56px;
         VerticalLayout {
@@ -563,13 +629,13 @@ component PlayerHero inherits Rectangle {
             Text {
                 text: @tr("ui" => "In riproduzione da");
                 color: root.muted;
-                font-size: 12px;
+                font-size: 12px + 2px * root.zoom;
                 horizontal-alignment: center;
             }
             Text {
                 text: NowPlaying.source;
                 color: #FFFFFF;
-                font-size: 14px;
+                font-size: 14px + 2px * root.zoom;
                 font-weight: 700;
                 horizontal-alignment: center;
                 overflow: elide;
@@ -587,10 +653,10 @@ component PlayerHero inherits Rectangle {
     }
     area := Rectangle {
         x: root.inset;
-        y: header.y + header.height;
+        y: root.wide ? (root.height + header.y + header.height - root.left) / 2 : header.y + header.height;
         width: root.left;
-        height: root.wide ? self.side + 12px : max(0px, controls.y - self.y);
-        property <length> side: root.wide ? min(root.left, root.height - header.height - 32px)
+        height: root.wide ? self.side : max(0px, controls.y - self.y);
+        property <length> side: root.wide ? root.left
             : min(root.left - 24px, 560px, max(0px, controls.y - 8px - header.height - (root.compact ? 16px : 40px)));
         Rectangle {
             x: (parent.width - parent.side) / 2;
@@ -608,9 +674,30 @@ component PlayerHero inherits Rectangle {
             }
         }
     }
+    if root.has-room && NowPlaying.lyrics-state <= 2: Rectangle {
+        x: controls.x + 12px;
+        y: area.y;
+        width: controls.width - 24px;
+        height: min(root.lyric-size * 6.85, max(0px, controls.y - self.y - 24px));
+        clip: true;
+        if NowPlaying.lyrics-state == 0: Spinner {
+            x: 0px;
+            y: 12px;
+            width: 22px;
+            height: 22px;
+            color: root.muted;
+        }
+        if NowPlaying.lyrics-state > 0: SyncedLines {
+            width: parent.width;
+            height: parent.height;
+            hero-size: root.lyric-size;
+            plain: NowPlaying.lyrics-state == 2;
+        }
+    }
     controls := VerticalLayout {
         x: root.wide ? root.width - root.inset - root.right : root.inset;
-        y: root.wide ? (root.height - self.height) / 2 : root.height - self.height - (root.compact ? 4px : 10px);
+        y: root.wide ? area.y + (root.left - self.height) / 2 * (1 + root.dock) + 12px * root.dock
+            : root.height - self.height - (root.compact ? 4px : 10px);
         width: root.right;
         height: self.preferred-height;
         HorizontalLayout {
@@ -624,7 +711,7 @@ component PlayerHero inherits Rectangle {
                     text: NowPlaying.title;
                     color: #FFFFFF;
                     // headlineSmall di Android: 24, grassetto, spaziatura -0,3.
-                    font-size: 24px;
+                    font-size: 24px + 16px * root.zoom;
                     font-weight: 700;
                     letter-spacing: -0.3px;
                 }
@@ -636,7 +723,7 @@ component PlayerHero inherits Rectangle {
                         width: parent.width;
                         text: NowPlaying.artist;
                         color: ata.has-hover ? #FFFFFF : root.muted;
-                        font-size: 16px;
+                        font-size: 16px + 5px * root.zoom;
                         font-weight: 500;
                     }
                     ata := TouchArea {
@@ -749,7 +836,7 @@ component PlayerHero inherits Rectangle {
                 }
             }
             ExpressivePlay {
-                size: 76px;
+                size: 76px + 8px * root.zoom;
             }
             VerticalLayout {
                 alignment: center;

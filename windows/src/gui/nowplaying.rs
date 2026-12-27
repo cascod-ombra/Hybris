@@ -44,7 +44,7 @@ pub struct NowState {
     pub last_source: String,
     pub queue: QueueView,
     shown_version: u64,
-    cover_url: Option<String>,
+    pub(super) cover_url: Option<String>,
     last_note: String,
     last_error: String,
     last_play: u64,
@@ -371,6 +371,7 @@ impl App {
         if self.now.cover_url.as_deref() != Some(url.as_str()) {
             self.now.cover_url = Some(url.clone());
             self.show_now_cover(&url, true);
+            self.apply_player_backdrop();
         }
         if cur.is_none() {
             self.ui.set_show_full(false);
@@ -449,7 +450,7 @@ impl App {
         self.ask_accent(super::accent::Target { accent: e.accent.map(rgb), tint: e.tint.map(rgb) });
     }
 
-    pub fn now_cover_arrived(&self, url: &str, size: u32, e: &CoverEntry) {
+    pub fn now_cover_arrived(&mut self, url: &str, size: u32, e: &CoverEntry) {
         if self.now.cover_url.as_deref() != Some(url) {
             return;
         }
@@ -460,6 +461,7 @@ impl App {
         } else if size == covers::PLAYER {
             self.set_big(e);
         }
+        self.apply_player_backdrop();
     }
 
     // ------------------------------------------------------------------ coda
@@ -751,28 +753,31 @@ impl App {
         }
     }
 
-    pub(super) fn player_shot_content(&mut self, track: &Track) {
+    pub(super) fn player_shot_content(&mut self, track: &Track, middle: bool) {
         self.now.cover_url = Some(track.thumbnail.clone());
         self.show_now_cover(&track.thumbnail, true);
+        let start = if middle { 85_000 } else { 45_000 };
         let lines = [
             "Sul vetro appannato", "una linea sottile", "l’ultima luce del porto", "si spegne alle sei",
             "Sulla strada di casa", "le finestre si accendono", "e il vento solleva le foglie",
             "Una curva, un lampione", "poi la piazza deserta", "Il rumore dei passi", "arriva da lontano",
             "Le colline sul fondo", "disegnano il cielo", "fra le case di pietra", "e il mare di sera",
-        ].into_iter().enumerate().map(|(i, s)| LrcLine { time_ms: 45_000 + i as i64 * 5_000, text: s.into() }).collect();
+        ].into_iter().enumerate().map(|(i, s)| LrcLine { time_ms: start + i as i64 * 5_000, text: s.into() }).collect();
         self.now.lyrics.track_id = track.id.clone();
         self.show_lyrics(LyricsResult::Synced { lines, offset_ms: 0, version_diff_sec: 0.0 });
-        self.now.lyrics.current = 4;
-        self.np().set_lyrics_current(4);
-        self.set_lyrics_preview(super::playercards::preview_synced(&self.now.lyrics.lines, 4));
+        let current = lyric_line(&self.now.lyrics.lines, if middle { 110_000 } else { 65_000 }, 0);
+        self.now.lyrics.current = current;
+        self.np().set_lyrics_current(current);
+        self.set_lyrics_preview(super::playercards::preview_synced(&self.now.lyrics.lines, current));
     }
 
-    fn show_lyrics(&mut self, r: LyricsResult) {
+    pub(super) fn show_lyrics(&mut self, r: LyricsResult) {
         let ui = self.ui.clone_strong();
         let np = ui.global::<NowPlaying>();
         self.now.lyrics.lines.clear();
         self.now.lyrics.current = -1;
         np.set_lyrics_current(-1);
+        np.set_lyrics_serial(np.get_lyrics_serial().wrapping_add(1));
         np.set_lyrics_hint(SharedString::new());
         match r {
             LyricsResult::Synced { lines, offset_ms, version_diff_sec } => {
@@ -789,6 +794,8 @@ impl App {
             }
             LyricsResult::Plain(text) => {
                 self.set_lyrics_preview(super::playercards::preview_plain(&text));
+                let lines: Vec<_> = text.lines().map(|s| LyricLine { text: s.into(), time_ms: 0 }).collect();
+                np.set_lyrics(ModelRc::new(VecModel::from(lines)));
                 np.set_lyrics_plain(text.into());
                 np.set_lyrics_state(2);
             }
@@ -844,6 +851,7 @@ pub(crate) fn recommendations(n: &super::Net, seeds: &[String], exclude: &HashSe
 
 /// Collega i comandi del player.
 pub fn wire(ui: &AppWindow) {
+    ui.on_wide_player_changed(|| with_app(|app| app.apply_player_backdrop()));
     let np = ui.global::<NowPlaying>();
     np.on_toggle(|| with_app(|app| app.player.send(Cmd::Toggle)));
     np.on_next(|| with_app(|app| app.skip(Cmd::Next)));
