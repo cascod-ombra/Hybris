@@ -438,6 +438,8 @@ component LyricsPanel inherits Rectangle {
             font-size: 12px;
         }
         Flickable {
+            property <int> serial: NowPlaying.lyrics-serial;
+            changed serial => { self.content-y = 0px; }
             content-height: plain.preferred-height + 24px;
             plain := Text {
                 y: 12px;

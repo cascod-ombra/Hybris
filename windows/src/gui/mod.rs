@@ -1951,6 +1951,21 @@ mod tests {
         let h = hit.clone();
         np.on_lyrics_seek(move |ms| if ms == 1100 { h.set("line") });
         check(50., 256., "line");
+        // Anche il testo semplice riparte dall'inizio quando cambia.
+        np.set_lyrics_plain("Riga lunga\n".repeat(80).into());
+        np.set_lyrics_state(2);
+        let frame = || {
+            draw();
+            draw();
+            ui.window().take_snapshot().unwrap().as_bytes().to_vec()
+        };
+        let top = frame();
+        ui.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(180., 400.), delta_x: 0., delta_y: -333.,
+        });
+        assert!(frame() != top, "la rotella non ha mosso il testo");
+        np.set_lyrics_serial(3);
+        assert!(frame() == top, "testo semplice nuovo a metà");
         np.set_lyrics_open(false);
 
         // Coda: gli indici inviati al bridge sono quelli delle righe, anche con un doppio clic.
