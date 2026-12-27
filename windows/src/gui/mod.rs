@@ -222,7 +222,10 @@ pub(crate) struct App {
     pub tab: usize,
     pub tab_y: [Spot; 4],
     /// Tessera e larghezza della Libreria quando si apre una pagina o si cambia scheda.
-    library_position: Option<(usize, f32)>,
+    /// Tessera in cima alla griglia e numero di colonne di quando la si è lasciata.
+    library_position: Option<(usize, usize)>,
+    /// Cresce a ogni pagina rifatta da capo: ferma i ritorni in posizione della pagina di prima.
+    layout: u32,
     /// Pagine aperte sopra la scheda, con la posizione di scorrimento di quella sotto.
     pub stack: Vec<(Page, Spot)>,
     pub search: SearchView,
@@ -313,12 +316,14 @@ fn regrid<T>(ui: &AppWindow, ctx: &mut T, data: fn(&T) -> &[model::B], render: f
 
 /// Dove era scorsa una pagina. `page-y` da solo non basta: uscita la prima riga la ListView lo
 /// ricalcola sull'altezza media, e rifatta la pagina lo stesso numero cade in un altro punto.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spot {
     y: f32,
     /// Riga che attraversava la fascia in cima e la sua posizione nella finestra.
     row: i32,
     offset: f32,
+    /// Cosa mostrava quella riga: se intanto ne compaiono altre sopra l'indice non basta.
+    name: Option<(BlockKind, String)>,
 }
 
 impl Spot {
@@ -326,6 +331,23 @@ impl Spot {
     fn target(&self) -> Option<i32> {
         (self.y > 0.0 && self.row > 0).then_some(self.row)
     }
+
+    /// Dove si trova adesso la riga `row`: la più vicina con lo stesso contenuto, o lo stesso indice.
+    fn find(&self, row: i32, data: &[model::B]) -> i32 {
+        let same = self.name.as_ref().and_then(|_| {
+            (0..data.len()).filter(|&i| spot_name(&data[i]) == self.name).min_by_key(|&i| (i as i32 - row).abs())
+        });
+        same.map_or(row.min(data.len() as i32 - 1), |i| i as i32)
+    }
+}
+
+/// Riconosce una riga fra due versioni della pagina (gli spazi e i separatori non hanno nome).
+fn spot_name(b: &model::B) -> Option<(BlockKind, String)> {
+    let mut text = format!("{}\n{}", b.title, b.cover);
+    if let Some(c) = b.cards.first() {
+        text = format!("{text}\n{}\n{}", c.title, c.cover);
+    }
+    (!text.trim().is_empty()).then_some((b.kind, text))
 }
 
 /// Posizione, nella griglia, della prima tessera della riga in cima alla pagina scorsa.
@@ -496,7 +518,7 @@ impl App {
         if self.stack.is_empty() {
             self.tab_y[self.tab] = self.spot();
             if self.tab == 2 {
-                self.library_position = top_tile(&self.ui, &self.page.data).map(|tile| (tile, self.ui.get_page_width()));
+                self.library_position = top_tile(&self.ui, &self.page.data).map(|tile| (tile, pages::grid_columns(self.ui.get_page_width())));
             }
         }
         self.ui.set_grid_anchor(-1);
@@ -504,7 +526,7 @@ impl App {
 
     fn restore_position(&mut self, spot: Spot) {
         let grid = self.library_position.filter(|_| self.stack.is_empty() && self.tab == 2);
-        let changed = grid.is_some_and(|(_, width)| width != self.ui.get_page_width());
+        let changed = grid.is_some_and(|(_, cols)| cols != pages::grid_columns(self.ui.get_page_width()));
         self.render_at(if changed { Spot::default() } else { spot });
         if let Some((tile, _)) = grid {
             if changed {
@@ -554,7 +576,7 @@ impl App {
         self.search.focused = false;
         self.tab = t;
         self.ui.set_tab(t as i32);
-        self.restore_position(self.tab_y[t]);
+        self.restore_position(self.tab_y[t].clone());
         if t == 0 {
             self.home_loads();
         }
@@ -565,6 +587,16 @@ impl App {
     fn page_resized(&mut self) {
         let ui = self.ui.clone_strong();
         regrid(&ui, self, |a| &a.page.data, App::render);
+    }
+
+    /// `shown`: i dati sono della pagina che si sta guardando. Se intanto si è andati altrove
+    /// quella pagina non va rifatta da capo.
+    pub(crate) fn page_loaded(&mut self, shown: bool) {
+        if shown {
+            self.relayout_page();
+        } else {
+            self.render();
+        }
     }
 
     /// Dati della pagina arrivati dalla rete: la lista si ricostruisce da zero alla stessa posizione.
@@ -578,7 +610,9 @@ impl App {
 
     /// Il punto a cui è scorsa la pagina mostrata.
     fn spot(&self) -> Spot {
-        Spot { y: -self.ui.get_page_y(), row: self.ui.get_page_top_row(), offset: self.ui.get_page_top_y() }
+        let row = self.ui.get_page_top_row();
+        let name = usize::try_from(row).ok().and_then(|r| self.page.data.get(r)).and_then(spot_name);
+        Spot { y: -self.ui.get_page_y(), row, offset: self.ui.get_page_top_y(), name }
     }
 
     /// Rifà la pagina da capo e la riporta a quel punto.
@@ -587,13 +621,14 @@ impl App {
             None => self.render_scrolled(spot.y),
             Some(row) => {
                 self.render_scrolled(0.0);
-                let last = self.page.data.len() as i32 - 1;
-                self.ui.invoke_show_page_row(row.min(last), spot.offset);
+                self.ui.invoke_show_page_row(spot.find(row, &self.page.data), spot.offset);
             }
         }
     }
 
     fn render_scrolled(&mut self, y: f32) {
+        self.layout = self.layout.wrapping_add(1);
+        self.ui.invoke_forget_page_row();
         self.page.clear();
         self.fixed.clear();
         self.dock.clear();
@@ -602,11 +637,13 @@ impl App {
         if y > 0.0 {
             // Appena create le righe non hanno ancora la loro altezza: la ListView crede la pagina
             // corta e la riporta in cima. Fatto quel giro, si rimette il punto lasciato.
-            let weak = self.ui.as_weak();
+            let layout = self.layout;
             slint::Timer::single_shot(Duration::ZERO, move || {
-                if let Some(ui) = weak.upgrade().filter(|ui| ui.get_page_y() > -y) {
-                    ui.set_page_y(-y);
-                }
+                with_app(move |app| {
+                    if app.layout == layout && app.ui.get_page_y() > -y {
+                        app.ui.set_page_y(-y);
+                    }
+                })
             });
         }
     }
@@ -661,7 +698,8 @@ impl App {
                                 }
                             }
                         }
-                        app.relayout_page();
+                        let shown = matches!(app.stack.last(), Some((Page::Artist(v), _)) if v.id == id);
+                    app.page_loaded(shown);
                     }
                 });
                 let id = a.id.clone();
@@ -684,7 +722,8 @@ impl App {
                             }
                         }
                     }
-                    app.relayout_page();
+                    let shown = matches!(app.stack.last(), Some((Page::Album { id, .. }, _)) if *id == id2);
+                    app.page_loaded(shown);
                 });
             }
             Page::YtList { id, .. } => {
@@ -712,7 +751,8 @@ impl App {
                             }
                         }
                     }
-                    app.relayout_page();
+                    let shown = matches!(app.stack.last(), Some((Page::YtList { id, .. }, _)) if *id == id2);
+                    app.page_loaded(shown);
                 });
             }
             Page::Podcast { show, .. } => {
@@ -734,7 +774,8 @@ impl App {
                             }
                         }
                     }
-                    app.relayout_page();
+                    let shown = matches!(app.stack.last(), Some((Page::Podcast { show, .. }, _)) if show.id == id2);
+                    app.page_loaded(shown);
                 });
             }
             Page::Disco { rf, .. } => {
@@ -751,7 +792,8 @@ impl App {
                             }
                         }
                     }
-                    app.relayout_page();
+                    let shown = matches!(app.stack.last(), Some((Page::Disco { rf, .. }, _)) if rf.browse_id == key);
+                    app.page_loaded(shown);
                 });
             }
             Page::Local(v) => {
@@ -883,8 +925,9 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
         rel: ReleaseStore::open(&dir),
         settings,
         tab: 0,
-        tab_y: [Spot::default(); 4],
+        tab_y: Default::default(),
         library_position: None,
+        layout: 0,
         stack: Vec::new(),
         search: SearchView {
             query: String::new(),
@@ -1504,6 +1547,20 @@ mod tests {
     use super::*;
 
     // Processo separato per non cambiare APPDATA o la modalità audio degli altri test.
+    #[test]
+    fn spot_follows_the_row_when_others_appear_above() {
+        let row = |title: &str| model::B { title: title.into(), ..Default::default() };
+        let spot = |i: i32, title: &str| Spot { y: 300.0, row: i, offset: -20.0, name: spot_name(&row(title)) };
+        let page = [row("Ascoltati"), row("Mix"), row(""), row("Tendenze"), row("Uscite")];
+        assert_eq!(spot(1, "Tendenze").find(1, &page), 3, "due righe nuove sopra");
+        assert_eq!(spot(3, "Sparita").find(3, &page), 3, "riga tolta: stesso indice");
+        assert_eq!(spot(9, "").find(9, &page), 4, "pagina più corta");
+        // Lo stesso brano due volte: vale la copia più vicina.
+        let twice = [row("A"), row("B"), row("A"), row("C")];
+        assert_eq!(spot(3, "A").find(3, &twice), 2);
+        assert_eq!(Spot::default().target(), None);
+    }
+
     #[test]
     fn detail_actions_and_shots_are_isolated() {
         use slint::platform::{self, Platform, WindowAdapter};

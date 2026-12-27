@@ -204,6 +204,10 @@ export component AppWindow inherits Window {
         root.wanted-row = row;
         page-list.ensure-row-visible(row, ScrollBehavior.instant);
     }
+    // Pagina rifatta da capo: la richiesta di prima riguardava altre righe.
+    public function forget-page-row() {
+        root.wanted-row = -1;
+    }
     // Una richiesta rimasta senza risposta non deve spostare la pagina piu' tardi, scorrendo.
     Timer {
         interval: 500ms;

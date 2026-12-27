@@ -278,7 +278,17 @@ static OFFLINE: Mutex<Option<Arc<OfflineIndex>>> = Mutex::new(None);
 
 pub fn offline_index() -> Arc<OfflineIndex> {
     let mut cache = OFFLINE.lock().unwrap();
-    cache.get_or_insert_with(|| Arc::new(scan_offline(&offline_dir()))).clone()
+    if let Some(index) = &*cache {
+        return index.clone();
+    }
+    let dir = offline_dir();
+    // Cartella illeggibile in questo momento: l'elenco vuoto vale solo per questa volta.
+    let readable = std::fs::read_dir(&dir).map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+    let index = Arc::new(scan_offline(&dir));
+    if readable {
+        *cache = Some(index.clone());
+    }
+    index
 }
 
 fn invalidate_offline() {

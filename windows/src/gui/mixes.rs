@@ -515,7 +515,7 @@ impl App {
                     app.mixes.profiles.insert(key.to_string(), p);
                 }
                 app.mixes.save();
-                app.relayout_page();
+                app.page_loaded(app.stack.is_empty() && app.tab == 0);
             },
         );
     }

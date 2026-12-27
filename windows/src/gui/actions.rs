@@ -1090,6 +1090,9 @@ impl App {
     /// Apre una sezione della Libreria, senza filtri e in cima.
     fn library_section(&mut self, section: usize) {
         self.libv.section = section;
+        if section == pages::LIB_OFFLINE {
+            crate::store::rescan_offline();
+        }
         self.libv.filter = TagFilter::default();
         self.libv.tags_open = false;
         self.render_scrolled_top();
@@ -1127,7 +1130,7 @@ impl App {
             self.back_action(0);
             return;
         }
-        let offline = crate::store::offline_index();
+        let offline = crate::store::rescan_offline();
         let not_offline = tracks.iter().any(|t| !offline.set.contains(&t.id) && !crate::personal::is_personal(&t.id));
         self.open_menu(playlist_menu(tracks.len(), crate::playlistcover::get(&uid).is_some(), not_offline), x, y);
     }

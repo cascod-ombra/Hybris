@@ -460,6 +460,15 @@ pub fn request(url: &str, size: u32, tint: bool) -> bool {
     false
 }
 
+/// Segna una copertina non trovata e butta le attese già scadute: l'elenco non cresce all'infinito.
+fn missed(key: &str, wait: std::time::Duration) {
+    MISSED.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|_, (at, wait)| at.elapsed() < *wait);
+        m.insert(key.into(), (std::time::Instant::now(), wait));
+    });
+}
+
 fn enqueue_cover(key: String, url: &str, size: u32, tint: bool) {
     if IN_FLIGHT.with(|f| f.borrow_mut().insert(key)) {
         LOADER.with(|l| {
@@ -514,7 +523,7 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
             });
         } else {
             RETRY.with(|r| r.borrow_mut().remove(&done.key));
-            MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), (std::time::Instant::now(), OFFLINE_FOR)));
+            missed(&done.key, OFFLINE_FOR);
         }
     } else if found {
         RETRY.with(|r| r.borrow_mut().remove(&done.key));
@@ -522,7 +531,7 @@ pub fn store(done: covers::Loaded) -> (String, u32, CoverEntry) {
         COVERS.with(|c| c.borrow_mut().insert(done.key.clone(), entry.clone(), bytes));
     } else {
         RETRY.with(|r| r.borrow_mut().remove(&done.key));
-        MISSED.with(|m| m.borrow_mut().insert(done.key.clone(), (std::time::Instant::now(), MISS_FOR)));
+        missed(&done.key, MISS_FOR);
     }
     (url.to_string(), size, entry)
 }

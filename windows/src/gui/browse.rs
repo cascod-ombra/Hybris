@@ -317,7 +317,8 @@ impl App {
                     app.browse_cover_seen(&id2, &pg.thumb);
                     app.yt_lists.insert(id2, pg);
                     app.mix_category_loaded(key);
-                    app.relayout_page();
+                    let shown = matches!(app.stack.last(), Some((super::Page::Category { key: k, .. }, _)) if *k == key);
+                    app.page_loaded(shown);
                 }
                 Err(e) => crate::diag::log(format!("UI: playlist della categoria non letta: {e}")),
             });
