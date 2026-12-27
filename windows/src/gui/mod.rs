@@ -1893,7 +1893,7 @@ mod tests {
         let row = Rc::new(std::cell::Cell::new(-1));
         let r = row.clone();
         np.on_lyrics_seek(move |ms| r.set(ms));
-        let song = || ModelRc::new(VecModel::from((0..14).map(|i| LyricLine { text: "Riga".into(), time_ms: i }).collect::<Vec<_>>()));
+        let song = || ModelRc::new(VecModel::from((0..30).map(|i| LyricLine { text: "Riga".into(), time_ms: i }).collect::<Vec<_>>()));
         let clicked = || {
             draw();
             draw();

@@ -8,7 +8,7 @@ use std::sync::mpsc;
 
 pub const STEPS: &[&str] = &[
     "finto", "player", "player-velocita", "player-lungo", "player-senza-cover",
-    "player-sincronizzato", "player-semplice", "player-caricamento", "player-senza-testo", "player-bianco",
+    "player-sincronizzato", "player-finale", "player-corto", "player-semplice", "player-caricamento", "player-senza-testo", "player-bianco",
     "finto-menu", "player-menu", "timer", "timer-spento", "velocita", "schede", "testo", "testo-sincronizzato",
     "pannello", "pannello-giu", "coda", "coda-giu", "coda-vuota", "coda-mille",
     "aggiungi-playlist", "tag", "dispositivi", "importa", "aggiungi-brani", "autoeq", "aggiornamento", "onedrive-dialogo",
@@ -110,6 +110,8 @@ pub(super) fn prepare(app: &mut App, step: &str) {
             np.set_position_text("1:50".into());
             np.set_remaining_text("-1:50".into());
         }
+        "player-finale" => np.set_lyrics_current(np.get_lyrics().row_count() as i32 - 1),
+        "player-corto" => app.show_lyrics(crate::lyrics::LyricsResult::Plain("Sul vetro appannato\nuna linea sottile".into())),
         "player-semplice" => {
             let text = np.get_lyrics().iter().map(|l| l.text.to_string()).collect::<Vec<_>>().join("\n");
             app.show_lyrics(crate::lyrics::LyricsResult::Plain(text));
