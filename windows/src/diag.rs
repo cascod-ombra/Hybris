@@ -33,13 +33,14 @@ pub fn go_offline() {
     }
 }
 
-/// I passi locali del player usano solo la cache. Non disabilitare le prove di ricerca online.
+/// Player e Impostazioni usano solo la cache. La modalità senza finestra è sempre offline.
 pub fn offline_shots() -> bool {
     static OFFLINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     GO_OFFLINE.load(std::sync::atomic::Ordering::Relaxed) || *OFFLINE.get_or_init(|| shots() && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none()
-        && std::env::var("HYBRIS_SHOTS_ONLY").is_ok_and(|steps| steps.split(',').all(|s|
+        && (std::env::var_os("HYBRIS_SHOTS_HEADLESS").is_some() || std::env::var("HYBRIS_SHOTS_ONLY").is_ok_and(|steps| steps.split(',').all(|s|
             matches!(s.trim(), "home" | "menu" | "dialogo" | "elimina" | "avviso" | "collegamenti")
-                || crate::gui::player_shots::STEPS.contains(&s.trim()))))
+                || crate::gui::SETTINGS_SHOTS.contains(&s.trim())
+                || crate::gui::player_shots::STEPS.contains(&s.trim())))))
 }
 
 pub fn log(msg: impl AsRef<str>) {

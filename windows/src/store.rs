@@ -33,13 +33,6 @@ pub fn clamp_mb(mb: i64) -> u64 {
     *STOPS_MB.iter().min_by_key(|s| s.abs_diff(c)).unwrap()
 }
 
-/// Valore successivo (o precedente) della scala, per i pulsanti + e −.
-pub fn step_mb(cur: u64, up: bool) -> u64 {
-    let i = STOPS_MB.iter().position(|s| *s == clamp_mb(cur as i64)).unwrap_or(0);
-    let j = if up { (i + 1).min(STOPS_MB.len() - 1) } else { i.saturating_sub(1) };
-    STOPS_MB[j]
-}
-
 pub(crate) fn base() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("Hybris")).unwrap_or_else(diag::data_dir)
 }
@@ -494,12 +487,6 @@ mod tests {
         assert_eq!(clamp_mb(1100), 1000);
         assert_eq!(clamp_mb(9999), 2048);
         assert_eq!(clamp_mb(DEFAULT_MB as i64), 100);
-        assert_eq!(step_mb(0, false), 0);
-        assert_eq!(step_mb(0, true), 50);
-        assert_eq!(step_mb(100, false), 50);
-        assert_eq!(step_mb(1800, true), 2048);
-        assert_eq!(step_mb(2048, true), 2048);
-        assert_eq!(step_mb(1100, true), 1200, "un valore vecchio fuori scala parte dal più vicino");
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::extractor::AudioQuality;
 use crate::{diag, theme, timeutil};
 
 use super::actions::Dialog;
-use super::model::{B, C, Ic};
+use super::model::{B, Ic};
 use super::pages::{Act, Built, Target};
 use super::BlockKind as K;
 use super::{App, SettingsPage, with_app};
@@ -76,14 +76,10 @@ impl CloudView {
     }
 }
 
-fn button(title: &str, icon: Ic, state: i32) -> C {
-    C { title: title.into(), icon, state, ..Default::default() }
-}
-
 /// "29/11/2026 alle 18:05" (ora locale).
 pub(crate) fn stamp(ms: i64) -> String {
     if ms <= 0 {
-        return "mai".into();
+        return tr("mai").into();
     }
     let d = timeutil::local_date(ms);
     let mins = timeutil::local_wall_ms(ms).rem_euclid(86_400_000) / 60_000;
@@ -164,82 +160,63 @@ impl App {
 
     // ------------------------------------------------------------------ pagina
 
-    /// Impostazioni › Backup › Backup in una cartella (come CloudSettings.kt di Android).
+    /// Seconda parte della pagina Backup. Gli indici di cloud-drive restano salva, ripristina, cambia.
     pub(super) fn cloud_page(&self, out: &mut Built) {
         let c = &self.cloud;
-        out.back_title = tr("Backup in una cartella").into();
-        out.section(tr("Le tue playlist al sicuro"));
-        out.push(B { kind: K::Text, subtitle: tr(WHAT).into(), ..Default::default() }, Act::None);
-        out.section(tr("Come funziona"));
-        out.push(B { kind: K::Text, subtitle: cloud_how(), ..Default::default() }, Act::None);
-        if let Some(b) = c.busy {
-            out.push(B { kind: K::Info, title: tr("In corso").into(), subtitle: b.into(), ..Default::default() }, Act::None);
+        out.group(tr("Backup in una cartella"), tr(WHAT), |o| {
+            if let Some(b) = c.busy { o.info(tr("In corso"), b); }
+            if c.st.linked() {
+                o.action(tr("Cartella"), &c.st.folder, tr("Cambia"), false, Act::KeyN("cloud-drive", 2));
+                o.action(tr("Ultimo backup riuscito"), &stamp(c.st.last_backup_at), tr("Salva ora"), false, Act::KeyN("cloud-drive", 0));
+                let hint = if c.st.auto { tr("Acceso (dopo ogni modifica e una copia al giorno)") } else { tr("Spento (salvi tu quando vuoi)") };
+                o.switch(tr("Salvataggio automatico"), hint, c.st.auto, "cloud-auto-on", "cloud-auto-off");
+            } else {
+                o.action(tr("Cartella del backup"), tr("Nessuna cartella"), tr("Scegli"), false, Act::Key("cloud-pick"));
+            }
+            if !c.st.last_error.is_empty() {
+                o.info(&tf!("Errore del {}", stamp(c.st.last_error_at)), &c.st.last_error);
+            }
+        });
+        if c.st.linked() {
+            out.group("", tr("Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file."), |o| {
+                o.link(tr("Ripristina"), Ic::Restore, "", Act::KeyN("cloud-drive", 1));
+                o.action(tr("Smetti di usare la cartella"), "", tr("Smetti"), true, Act::Key("cloud-unlink"));
+            });
         }
-        out.section(tr("Cartella del backup"));
-        if !c.st.linked() {
-            out.push(B { kind: K::Info, title: tr("Nessuna cartella").into(), subtitle: tr("Scegli dove salvare i file del backup.").into(), ..Default::default() }, Act::None);
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli la cartella"), Ic::Folder, 1)], ..Default::default() }, Act::Key("cloud-pick"));
-        } else {
-            out.push(B { kind: K::Info, title: tr("Cartella").into(), subtitle: c.st.folder.clone(), ..Default::default() }, Act::None);
-            out.push(B { kind: K::Info, title: tr("Ultimo backup riuscito").into(), subtitle: stamp(c.st.last_backup_at), ..Default::default() }, Act::None);
-            out.push(
-                B { kind: K::Buttons, cards: vec![button(tr("Salva ora"), Ic::Upload, 1), button(tr("Ripristina"), Ic::Restore, 1), button(tr("Cambia cartella"), Ic::Folder, 1)], ..Default::default() },
-                Act::Key("cloud-drive"),
-            );
-            out.push(B { kind: K::Text, subtitle: tr("Ripristinare: scegli una copia (l'ultima di tutti i tuoi dispositivi o quella di un giorno) e cosa riprendere. Aggiunge solo quello che manca, non cancella niente di quello che hai qui. Non è una sincronizzazione: ogni dispositivo salva i suoi file.").into(), ..Default::default() }, Act::None);
-            out.section(tr("Salvataggio automatico"));
-            out.push(B { kind: K::Radio, title: tr("Acceso (dopo ogni modifica e una copia al giorno)").into(), flag: c.st.auto, ..Default::default() }, Act::Key("cloud-auto-on"));
-            out.push(B { kind: K::Radio, title: tr("Spento (salvi tu quando vuoi)").into(), flag: !c.st.auto, ..Default::default() }, Act::Key("cloud-auto-off"));
-            out.push(B { kind: K::Buttons, cards: vec![button(tr("Smetti di usare la cartella"), Ic::Close, 1)], ..Default::default() }, Act::Key("cloud-unlink"));
-        }
-        if !c.st.last_error.is_empty() {
-            out.push(B { kind: K::Info, title: tf!("Errore del {}", stamp(c.st.last_error_at)), subtitle: c.st.last_error.clone(), ..Default::default() }, Act::None);
-        }
+        out.group(tr("Come funziona"), "", |o| o.info(&cloud_how(), ""));
     }
 
-    /// Pagina "Ripristina".
     pub(super) fn cloud_restore_page(&self, out: &mut Built) {
-        let c = &self.cloud;
-        let r = &c.restore;
+        let r = &self.cloud.restore;
         out.back_title = tr("Ripristina").into();
-        if let Some(b) = c.busy {
-            out.push(B { kind: K::Info, title: tr("In corso").into(), subtitle: b.into(), ..Default::default() }, Act::None);
+        if let Some(b) = self.cloud.busy {
+            out.group("", "", |o| o.info(tr("In corso"), b));
         }
-        out.section(tr("Quale copia"));
+        let title = tr("Quale copia");
         let copies = match &r.copies {
-            None => {
-                out.push(B { kind: K::Info, title: tr("Elenco delle copie in arrivo…").into(), ..Default::default() }, Act::None);
-                return;
-            }
-            Some(Err(e)) => {
-                out.push(B { kind: K::Info, title: tr("Elenco non disponibile").into(), subtitle: e.clone(), ..Default::default() }, Act::None);
-                return;
-            }
-            Some(Ok(v)) if v.is_empty() => {
-                out.push(B { kind: K::Info, title: tr("Nessun backup").into(), subtitle: tr("Nella cartella non c'è ancora nessun backup di Hybris.").into(), ..Default::default() }, Act::None);
-                return;
-            }
+            None => return out.group(title, "", |o| o.info(tr("Elenco delle copie in arrivo…"), "")),
+            Some(Err(e)) => return out.group(title, "", |o| o.info(tr("Elenco non disponibile"), e)),
+            Some(Ok(v)) if v.is_empty() => return out.group(title, "", |o| o.info(tr("Nessun backup"), tr("Nella cartella non c'è ancora nessun backup di Hybris."))),
             Some(Ok(v)) => v,
         };
-        out.push(
-            B { kind: K::Radio, title: tr("L'ultima copia di tutti i dispositivi").into(), subtitle: tr("Dalla più recente").into(), flag: r.pick == 0, ..Default::default() },
-            Act::KeyN("cloud-copy", 0),
-        );
-        let mut day_section = false;
-        for (i, cp) in copies.iter().enumerate() {
-            if cp.day.is_some() && !day_section {
-                day_section = true;
-                out.section(tr("Copie giornaliere"));
+        for daily in [false, true] {
+            if daily && !copies.iter().any(|cp| cp.day.is_some()) { continue; }
+            out.group(if daily { tr("Copie giornaliere") } else { title }, "", |o| {
+                if !daily {
+                    o.push(B { kind: K::SettingRadio, title: tr("L'ultima copia di tutti i dispositivi").into(), subtitle: tr("Dalla più recente").into(), flag: r.pick == 0, ..Default::default() }, Act::KeyN("cloud-copy", 0));
+                }
+                for (i, cp) in copies.iter().enumerate().filter(|(_, c)| c.day.is_some() == daily) {
+                    let (title, subtitle) = self.copy_label(cp);
+                    o.push(B { kind: K::SettingRadio, title, subtitle, flag: r.pick == i + 1, ..Default::default() }, Act::KeyN("cloud-copy", i + 1));
+                }
+            });
+        }
+        out.group(tr("Cosa ripristinare"), tr("Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC."), |o| {
+            for (i, (t, s)) in PART_LABELS.iter().enumerate() {
+                o.push(B { kind: K::SettingSwitch, title: tr(t).into(), subtitle: tr(s).into(), flag: r.parts.get(i), ..Default::default() }, Act::KeyN("cloud-part", i));
             }
-            let (title, subtitle) = self.copy_label(cp);
-            out.push(B { kind: K::Radio, title, subtitle, flag: r.pick == i + 1, ..Default::default() }, Act::KeyN("cloud-copy", i + 1));
-        }
-        out.section(tr("Cosa ripristinare"));
-        for (i, (t, s)) in PART_LABELS.iter().enumerate() {
-            out.push(B { kind: K::Radio, title: tr(t).into(), subtitle: tr(s).into(), flag: r.parts.get(i), flag2: true, ..Default::default() }, Act::KeyN("cloud-part", i));
-        }
-        out.push(B { kind: K::Text, subtitle: tr("Aggiunge solo quello che manca: non cancella niente di quello che hai su questo PC.").into(), ..Default::default() }, Act::None);
-        out.push(B { kind: K::Buttons, cards: vec![button(tr("Ripristina"), Ic::Restore, if r.parts.any() { 1 } else { 0 })], ..Default::default() }, Act::Key("cloud-restore-go"));
+            o.action("", "", tr("Ripristina"), false, Act::Key("cloud-restore-go"));
+        });
     }
 
     /// Titolo e sottotitolo di una copia nell'elenco.
@@ -626,16 +603,30 @@ impl App {
 }
 
 impl App {
+    pub(super) fn restore_shots_state(&mut self) {
+        let now = Self::cloud_now();
+        let copies = (0..5).map(|i| {
+            let modified = now - (i + 1) * 86_400_000;
+            CopyInfo {
+                path: String::new(),
+                platform: if i % 2 == 0 { "windows" } else { "android" }.into(),
+                id: format!("demo{:02}", i % 2),
+                day: (i >= 2).then(|| timeutil::local_date(modified)),
+                modified,
+            }
+        }).collect();
+        self.cloud.restore = RestoreView { copies: Some(Ok(copies)), ..Default::default() };
+    }
+
     /// Solo per la prova visiva (HYBRIS_SHOTS): una cartella finta in memoria, mai salvata, senza
     /// salvataggio automatico.
     pub(super) fn cloud_shots_state(&mut self) {
         let now = Self::cloud_now();
         let st = &mut self.cloud.st;
         st.auto = false;
-        st.folder = r"C:\Users\Prova\Documenti\Hybris backup".into();
+        st.folder = r"C:\Users\Prova\Documenti\ArchivioMusicaleConUnNomeMoltoLungoPerLaProva\Hybris backup".into();
         st.linked_at = now - 3 * 86_400_000;
         st.last_backup_at = now - 120_000;
         self.cloud.dirty_at = None;
-        self.render();
     }
 }

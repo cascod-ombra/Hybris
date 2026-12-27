@@ -8,7 +8,6 @@ use std::rc::Rc;
 use super::model::{B, C, Ic};
 use super::{App, ArtistView, Load, LocalView, Page, SearchState, SettingsPage};
 use super::BlockKind as K;
-use crate::extractor::AudioQuality;
 use crate::library::{count_label, skipped_title, source_name, PlaylistSummary};
 use crate::queue::{format_duration, Track};
 use crate::releases::{self, Release};
@@ -16,7 +15,7 @@ use crate::searchhist::{RecentKind, RecentSearch};
 use crate::sort::{self, SortKey};
 use crate::stats::{self, Period, Summary};
 use crate::tags::{self, TagFilter};
-use crate::theme::{self, Rgb};
+use crate::theme::Rgb;
 use crate::timeutil;
 use crate::ytmusic::{AlbumItem, ArtistItem, BrowseRef, Filtered, PlaylistItem, SearchFilter, TopResult};
 use crate::i18n::tr;
@@ -249,6 +248,7 @@ pub enum Act {
     None,
     Track(TrackAct),
     Open(Target),
+    Choice(super::settings_ui::Choice),
     Play(PlayAct),
     Release(Rc<Release>, Rc<str>),
     /// Una azione per card (righe di copertine, scorciatoie, chip…).
@@ -368,10 +368,10 @@ impl Built {
         self.blocks.push(b);
         self.acts.push(a);
     }
-    fn add(&mut self, b: B) {
+    pub(super) fn add(&mut self, b: B) {
         self.push(b, Act::None);
     }
-    fn fix(&mut self, b: B, a: Act) {
+    pub(super) fn fix(&mut self, b: B, a: Act) {
         self.fixed.push(b);
         self.fixed_acts.push(a);
     }
@@ -1830,359 +1830,6 @@ impl App {
                     round: true,
                     ..Default::default()
                 });
-            }
-        }
-        out
-    }
-
-    // ------------------------------------------------------------------ Impostazioni
-
-    fn build_settings(&self) -> Built {
-        let mut out = Built::new();
-        out.fix(B::titled(K::Title, tr("Impostazioni")), Act::None);
-        // Come SettingsScreen di Android: scheda dell'app e categorie divise in gruppi. "Riproduzione"
-        // (interruzioni e risparmio energetico del telefono) su Windows non ha senso e non c'è.
-        let theme_name = tr(theme::THEMES[theme::index_of(self.theme_key())].1);
-        out.add(B { kind: K::Appcard, subtitle: tf!("Versione {} • Tema {theme_name}", crate::APP_VERSION; theme_name = theme_name), ..Default::default() });
-        // Solo se su GitHub c'è una versione più nuova (gui/updates.rs).
-        if let Some(u) = &self.upd.avail {
-            out.push(
-                B { kind: K::Category, title: tr("Installa nuova versione").into(), subtitle: tf!("Hybris {} è disponibile", u.version), icon: Ic::Download, ..Default::default() },
-                Act::Key("update-open"),
-            );
-        }
-        let groups: [(&str, &[(&str, &str, Ic, SettingsPage)]); 5] = [
-            (
-                tr("Ascolto"),
-                &[
-                    (tr("Audio"), tr("Qualità audio e suono"), Ic::Headphones, SettingsPage::AudioHub),
-                ],
-            ),
-            (
-                tr("Libreria e dati"),
-                &[
-                    (tr("Dati e spazio"), tr("Cache audio, brani offline, copertine"), Ic::Storage, SettingsPage::Storage),
-                    (tr("Statistiche e privacy"), tr("Ascolti, Wrapped, stato su Discord"), Ic::Chart, SettingsPage::Privacy),
-                    (tr("Backup"), tr("Manuale in un file o automatico in una cartella"), Ic::Backup, SettingsPage::BackupHub),
-                ],
-            ),
-            (
-                tr("Personalizza"),
-                &[
-                    (tr("Aspetto"), tr("Tema dell'app"), Ic::Theme, SettingsPage::Appearance),
-                    (tr("Lingua"), tr("Lingua dell'app"), Ic::Globe, SettingsPage::Language),
-                    (tr("Paese"), tr("Tendenze in Home"), Ic::Flag, SettingsPage::Country),
-                    (tr("Avvio"), tr("Parte da sola quando accendi il PC"), Ic::Smart, SettingsPage::Startup),
-                ],
-            ),
-            (tr("Dispositivi"), &[("Connect", tr("Telefono come telecomando, libreria sincronizzata in Wi-Fi"), Ic::Devices, SettingsPage::Connect)]),
-            (
-                "Hybris",
-                &[
-                    (tr("Info e diagnostica"), tr("Versione, sorgente audio, segnalazioni"), Ic::Info, SettingsPage::Info),
-                ],
-            ),
-        ];
-        for (group, cats) in groups {
-            out.add(B::titled(K::Group, group));
-            for (t, s, ic, page) in cats {
-                out.push(B { kind: K::Category, title: (*t).into(), subtitle: (*s).into(), icon: *ic, ..Default::default() }, Act::Open(Target::Settings(*page)));
-            }
-        }
-        // In fondo: sostieni il progetto su Ko-fi (apre il browser).
-        out.add(B::titled(K::Group, tr("Supporta Hybris")));
-        out.push(B { kind: K::Category, title: tr("Sostienimi su Ko-fi").into(), subtitle: tr("Hybris è gratis e senza pubblicità: un caffè aiuta a farlo crescere").into(), icon: Ic::Cup, ..Default::default() }, Act::Key("kofi"));
-        out
-    }
-
-    fn build_settings_page(&self, page: SettingsPage) -> Built {
-        let mut out = Built::new();
-        // Categorie con più pagine: una riga per pagina, come l'elenco principale.
-        let hub: &[(&str, &str, Ic, SettingsPage)] = match page {
-            SettingsPage::AudioHub => &[
-                (tr("Qualità audio"), tr("Streaming e download"), Ic::Headphones, SettingsPage::Quality),
-                (tr("Suono"), tr("Normalizzazione, equalizzatore, crossfade"), Ic::Equalizer, SettingsPage::Sound),
-            ],
-            SettingsPage::BackupHub => &[
-                (tr("Backup manuale"), tr("Esporta e importa la libreria in un file, gratis"), Ic::Upload, SettingsPage::Backup),
-                (tr("Backup in una cartella"), tr("Automatico, nella cartella che scegli (anche sincronizzata col cloud)"), Ic::Backup, SettingsPage::Cloud),
-            ],
-            _ => &[],
-        };
-        if !hub.is_empty() {
-            out.back_title = if page == SettingsPage::AudioHub { tr("Audio") } else { tr("Backup") }.into();
-            for (t, s, ic, p) in hub {
-                out.push(B { kind: K::Category, title: (*t).into(), subtitle: (*s).into(), icon: *ic, ..Default::default() }, Act::Open(Target::Settings(*p)));
-            }
-            return out;
-        }
-        match page {
-            SettingsPage::AudioHub | SettingsPage::BackupHub => {}
-            SettingsPage::Quality => {
-                out.back_title = tr("Qualità audio").into();
-                out.section(tr("Qualità in streaming"));
-                out.text("", tr("Vale subito, anche per il brano in ascolto e per la coda. Più alta = più dati."));
-                let q = self.settings.quality();
-                out.push(B { kind: K::Radio, title: tr("Risparmio dati (~70 kbps)").into(), flag: q == AudioQuality::DataSaver, ..Default::default() }, Act::Key("quality-saver"));
-                out.push(B { kind: K::Radio, title: tr("Alta qualità (massima disponibile)").into(), flag: q == AudioQuality::High, ..Default::default() }, Act::Key("quality-high"));
-            }
-            SettingsPage::Sound => {
-                out.back_title = tr("Suono").into();
-                let s = &self.settings;
-                out.section(tr("Normalizzazione del volume"));
-                out.text("", tr("Porta i brani allo stesso volume percepito, con i dati di volume di YouTube: niente salti tra un brano forte e uno piano. Abbassa i brani forti e alza poco quelli piani."));
-                out.push(B { kind: K::Radio, title: tr("Accesa").into(), flag: s.normalize, ..Default::default() }, Act::Key("norm-on"));
-                out.push(B { kind: K::Radio, title: tr("Spenta (volume originale)").into(), flag: !s.normalize, ..Default::default() }, Act::Key("norm-off"));
-                out.section(tr("Equalizzatore"));
-                out.text("", tr("10 bande, da -12 a +12 dB. Le bande alzate abbassano un po' il volume generale, così il suono non distorce."));
-                out.push(B { kind: K::Radio, title: tr("Acceso").into(), flag: s.eq_on, ..Default::default() }, Act::Key("eq-on"));
-                out.push(B { kind: K::Radio, title: tr("Spento").into(), flag: !s.eq_on, ..Default::default() }, Act::Key("eq-off"));
-                let gains = crate::dsp::gains_from(&s.eq_gains);
-                let preset = crate::dsp::preset_of(&gains);
-                let mut chips: Vec<C> = crate::dsp::PRESETS
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| chip(tr(p.1), preset == Some(i)))
-                    .collect();
-                if preset.is_none() {
-                    chips.push(chip(tr("Personalizzato"), true));
-                }
-                out.push(B { kind: K::Chips, cards: chips, ..Default::default() }, Act::Key("eq-preset"));
-                let label = |f: f32| if f >= 1000.0 { format!("{}k", f / 1000.0) } else { format!("{f}") };
-                let db = |g: f32| if g == 0.0 { "0".to_string() } else { format!("{g:+}") };
-                out.push(
-                    B {
-                        kind: K::Eq,
-                        flag: s.eq_on,
-                        cards: crate::dsp::BANDS
-                            .iter()
-                            .zip(gains)
-                            .map(|(f, g)| C { title: label(*f), subtitle: db(g), value: (g + crate::dsp::BAND_MAX_DB) / (2.0 * crate::dsp::BAND_MAX_DB), ..Default::default() })
-                            .collect(),
-                        ..Default::default()
-                    },
-                    Act::Key("eq-band"),
-                );
-                out.section(tr("AutoEQ"));
-                out.text("", tr("Corregge il suono delle tue cuffie con un profilo misurato in laboratorio (progetto AutoEq, oltre 6000 modelli). Il profilo si scarica quando lo scegli e va nei cursori qui sopra."));
-                if let Some(name) = self.autoeq_applied() {
-                    out.push(B { kind: K::Info, title: tf!("In uso: {}", name), ..Default::default() }, Act::None);
-                }
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Scegli le tue cuffie"), Ic::Headphones, 1)], ..Default::default() }, Act::Key("autoeq"));
-                out.section(tr("Crossfade"));
-                out.text("", tr("Il brano che finisce sfuma mentre parte il successivo. Non vale per i brani molto brevi, con Ripeti brano o quando cambi brano tu."));
-                let steps: Vec<C> = crate::dsp::CROSSFADE_STEPS.iter().map(|&x| chip(&if x == 0 { tr("Spento").to_string() } else { format!("{x} s") }, x == s.crossfade_s)).collect();
-                out.push(B { kind: K::Chips, cards: steps, ..Default::default() }, Act::Key("crossfade"));
-            }
-            SettingsPage::Language => {
-                out.back_title = tr("Lingua").into();
-                out.text("", tr("I titoli dei brani e i nomi delle playlist restano come sono."));
-                let lang = self.settings.language.as_str();
-                let system = crate::i18n::LANGUAGES.iter().find(|(c, _)| *c == crate::i18n::system_language()).map(|(_, n)| *n).unwrap_or(tr("English"));
-                out.push(B { kind: K::Radio, title: tf!("Lingua di Windows ({})", system), flag: lang.is_empty(), ..Default::default() }, Act::Key("lang-sys"));
-                for (code, name) in crate::i18n::LANGUAGES {
-                    let key = match code {
-                        "it" => "lang-it",
-                        "en" => "lang-en",
-                        "fr" => "lang-fr",
-                        _ => "lang-es",
-                    };
-                    out.push(B { kind: K::Radio, title: name.into(), flag: lang == code, ..Default::default() }, Act::Key(key));
-                }
-            }
-            SettingsPage::Country => {
-                out.back_title = tr("Paese").into();
-                out.text("", tr("Decide quali Tendenze vedi in Home. Le Tendenze nel mondo restano sempre."));
-                let cur = self.settings.country.as_str();
-                let auto = COUNTRIES.iter().find(|(c, _)| *c == country_of_language(crate::i18n::current())).map(|(_, n)| tr(n)).unwrap_or_default();
-                out.push(B { kind: K::Radio, title: tf!("Dalla lingua dell'app ({})", auto), flag: !COUNTRIES.iter().any(|(c, _)| *c == cur), ..Default::default() }, Act::Key("country-auto"));
-                for (code, name) in COUNTRIES {
-                    let key = match code {
-                        "IT" => "country-IT",
-                        "US" => "country-US",
-                        "FR" => "country-FR",
-                        _ => "country-ES",
-                    };
-                    out.push(B { kind: K::Radio, title: tr(name).into(), flag: cur == code, ..Default::default() }, Act::Key(key));
-                }
-            }
-            SettingsPage::Appearance => {
-                out.back_title = tr("Aspetto").into();
-                // Come AppearanceSettingsSection di Android: l'interruttore, poi i temi a gruppi.
-                let s = &self.settings;
-                let follow = s.theme_follow_system;
-                out.push(
-                    B { kind: K::Toggle, title: tr("Segui il sistema").into(), subtitle: tr("Un tema di giorno e uno di notte").into(), flag: follow, ..Default::default() },
-                    Act::Key("follow-system"),
-                );
-                // Le anteprime degli Adattivi usano il colore della copertina che suona.
-                let cover = self.accent.borrow().cover();
-                let groups: [(&str, &[&str]); 3] = [
-                    (tr("Dalla copertina che suona"), &["adattivo_pieno", "adattivo"]),
-                    (tr("Scuri"), &["scuro", "indigo", "prugna"]),
-                    (tr("Chiari"), &["bianco", "rosa", "verde_chiaro"]),
-                ];
-                for (title, keys) in groups {
-                    let mut cards = Vec::new();
-                    let mut acts = Vec::new();
-                    for &key in keys {
-                        let i = theme::index_of(key);
-                        // Seguendo il sistema sono scelti due temi: quello di giorno e quello di notte.
-                        let selected = if follow { key == s.active_theme(true) || key == s.active_theme(false) } else { key == self.theme_key() };
-                        cards.push(C { title: tr(theme::THEMES[i].1).into(), selected, swatch: Some(theme::palette_with(key, Some(cover))), ..Default::default() });
-                        acts.push(Act::KeyN("theme", i));
-                    }
-                    out.push(B { kind: K::Themes, title: title.into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
-                }
-                out.section(tr("Grafica"));
-                out.text("", tr("Leggera disegna con il processore; Scheda video usa la grafica del PC. Vale dal prossimo avvio."));
-                let gpu = self.settings.gpu();
-                out.push(B { kind: K::Radio, title: tr("Leggera (consigliata)").into(), flag: !gpu, ..Default::default() }, Act::Key("render-light"));
-                out.push(B { kind: K::Radio, title: tr("Scheda video").into(), flag: gpu, ..Default::default() }, Act::Key("render-gpu"));
-            }
-            SettingsPage::Startup => {
-                out.back_title = tr("Avvio").into();
-                out.section(tr("Con il PC"));
-                out.text("", tr("Se acceso, Hybris parte da solo quando accedi a Windows, già ridotto a icona: non copre quello che stai facendo. Il collegamento sul desktop si crea al primo avvio."));
-                let on = crate::startup::autostart_enabled();
-                out.push(B { kind: K::Radio, title: tr("Avvia Hybris con il PC").into(), flag: on, ..Default::default() }, Act::Key("autostart-on"));
-                out.push(B { kind: K::Radio, title: tr("Non avviare con il PC").into(), flag: !on, ..Default::default() }, Act::Key("autostart-off"));
-            }
-            SettingsPage::Privacy => {
-                out.back_title = tr("Statistiche e privacy").into();
-                out.section(tr("Statistiche e Wrapped"));
-                out.text(
-                    "",
-                    tr("Gli ascolti restano solo su questo PC: servono a statistiche, Wrapped e shuffle intelligente. Conta un brano ascoltato per almeno 30 secondi."),
-                );
-                out.add(B { kind: K::Info, title: tr("Ascolti registrati").into(), subtitle: num(self.lib.plays().len() as i64), ..Default::default() });
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Azzera statistiche"), Ic::Delete, 1)], ..Default::default() }, Act::Key("stats-reset"));
-                out.section(tr("Stato su Discord"));
-                if crate::discord::app_id().is_some() {
-                    out.text(
-                        "",
-                        tr("Mostra ai tuoi amici su Discord il brano che stai ascoltando, con copertina e tempo. Serve l'app Discord aperta su questo PC. In pausa lo stato sparisce dopo qualche secondo."),
-                    );
-                    let on = self.settings.discord;
-                    out.push(B { kind: K::Radio, title: tr("Acceso").into(), flag: on, ..Default::default() }, Act::Key("discord-on"));
-                    out.push(B { kind: K::Radio, title: tr("Spento").into(), flag: !on, ..Default::default() }, Act::Key("discord-off"));
-                } else {
-                    out.text("", tr("Non disponibile in questa versione di Hybris."));
-                }
-            }
-            SettingsPage::Storage => {
-                out.back_title = tr("Dati e spazio").into();
-                let mb = |b: u64| b as f64 / (1024.0 * 1024.0);
-                let limit = crate::store::limit_mb();
-                let used = crate::store::cache_bytes();
-                out.section(tr("Cache audio"));
-                out.text("", tr("I brani ascoltati restano qui e non consumano più dati. Quando è piena si eliminano quelli ascoltati meno di recente."));
-                let in_use = if limit == 0 { tr("Solo streaming: l'audio resta in RAM, sul disco non si salva niente").to_string() } else { tf!("{:.0} MB di {limit} MB", mb(used); limit = limit) };
-                out.add(B { kind: K::Info, title: tr("In uso").into(), subtitle: in_use, ..Default::default() });
-                let max = if limit == 0 { tr("0 MB (solo RAM)").to_string() } else { format!("{limit} MB") };
-                out.add(B { kind: K::Info, title: tr("Spazio massimo").into(), subtitle: tf!("{max} · da 0 (solo RAM) a {} MB", crate::store::MAX_MB; max = max), ..Default::default() });
-                out.push(
-                    B {
-                        kind: K::Buttons,
-                        cards: vec![
-                            button(tr("− Meno spazio"), Ic::None, 1),
-                            button(tr("+ Più spazio"), Ic::None, 1),
-                            button(tr("Svuota cache audio"), Ic::Delete, 1),
-                        ],
-                        ..Default::default()
-                    },
-                    Act::Key("cache"),
-                );
-                out.section(tr("Brani offline"));
-                out.text("", tr("Scaricati sul PC: non contano nella cache e non vengono mai eliminati da soli. Si scaricano dal menu di un brano o selezionando i brani di una playlist."));
-                let n = crate::store::offline_index().ids.len();
-                out.add(B { kind: K::Info, title: tr("Occupano").into(), subtitle: tf!("{:.0} MB · {}", mb(crate::store::offline_bytes()), count_label(n)), ..Default::default() });
-                out.add(B { kind: K::Info, title: tr("Cartella").into(), subtitle: crate::store::offline_dir().display().to_string(), ..Default::default() });
-            }
-            SettingsPage::Backup => {
-                out.back_title = tr("Backup manuale").into();
-                out.section(tr("File di backup"));
-                out.text("", tr("Playlist, cuori, tag, ascolti e testi in un file tuo."));
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Esporta"), Ic::Upload, 0), button(tr("Importa"), Ic::Download, 1)], ..Default::default() }, Act::Key("backup"));
-                out.text("", tr("Importare aggiunge solo quello che manca, anche le playlist cancellate dopo il backup: non cancella niente."));
-            }
-            SettingsPage::Connect => {
-                out.back_title = "Connect".into();
-                let r = self.connect_page_rows();
-                out.section(tr("Telefono e PC insieme"));
-                out.text(
-                    "",
-                    tr("Dal telefono comandi la musica del PC (play, coda, volume, shuffle) e le playlist e i preferiti restano uguali sui due. Solo sulla rete di casa (Wi-Fi o cavo), tutto cifrato. Ogni telefono si abbina una volta con un PIN."),
-                );
-                if !r.available {
-                    out.add(B { kind: K::Info, title: tr("Stato").into(), subtitle: tr("Non disponibile: il certificato del PC non si è potuto creare (vedi il registro in Info).").into(), ..Default::default() });
-                } else {
-                    out.push(B { kind: K::Radio, title: tr("Acceso").into(), flag: r.enabled, ..Default::default() }, Act::Key("connect-on"));
-                    out.push(B { kind: K::Radio, title: tr("Spento (porta chiusa, il PC non si fa vedere in rete)").into(), flag: !r.enabled, ..Default::default() }, Act::Key("connect-off"));
-                    let state = if !r.enabled {
-                        tr("Spento").to_string()
-                    } else if r.port == 0 {
-                        tr("Avvio in corso…").to_string()
-                    } else if r.connected > 0 {
-                        tf!("In ascolto sulla porta {} · {} collegati", r.port, r.connected)
-                    } else {
-                        tf!("In ascolto sulla porta {} · nessun telefono collegato", r.port)
-                    };
-                    out.add(B { kind: K::Info, title: tr("Stato").into(), subtitle: state, ..Default::default() });
-                    out.add(B { kind: K::Info, title: tr("Nome del PC").into(), subtitle: r.name.clone(), ..Default::default() });
-                    if r.enabled {
-                        if let Some(ip) = &r.address {
-                            let addr = if r.port == crate::connect::server::PORT { ip.clone() } else { format!("{ip}:{}", r.port) };
-                            out.add(B { kind: K::Info, title: tr("Indirizzo del PC").into(), subtitle: tf!("{addr} · da scrivere sul telefono solo se non trova il PC da solo"; addr = addr), ..Default::default() });
-                        }
-                    }
-                    if r.enabled {
-                        out.push(B { kind: K::Buttons, cards: vec![button(tr("Abbina un telefono"), Ic::Add, 1)], ..Default::default() }, Act::Key("connect-pair"));
-                    }
-                    out.section(tr("Telefoni abbinati"));
-                    if r.devices.is_empty() {
-                        out.text("", tr("Nessuno. Gli altri sulla stessa rete non vedono il nome di questo PC e non possono collegarsi senza il PIN."));
-                    } else {
-                        for (name, seen) in &r.devices {
-                            out.add(B { kind: K::Info, title: name.clone(), subtitle: seen.clone(), ..Default::default() });
-                        }
-                        out.push(
-                            B { kind: K::Buttons, cards: r.devices.iter().map(|(n, _)| button(&tf!("Rimuovi {n}"; n = n), Ic::Delete, 1)).collect(), ..Default::default() },
-                            Act::Key("connect-remove"),
-                        );
-                    }
-                    out.section(tr("Sicurezza"));
-                    out.add(B { kind: K::Info, title: tr("Impronta del certificato").into(), subtitle: r.fingerprint.clone(), ..Default::default() });
-                    out.text("", tr("Il telefono la fissa all'abbinamento: se un altro dispositivo si spaccia per questo PC, il collegamento viene rifiutato."));
-                }
-            }
-            SettingsPage::Cloud => self.cloud_page(&mut out),
-            SettingsPage::CloudRestore => self.cloud_restore_page(&mut out),
-            SettingsPage::Info => {
-                out.back_title = tr("Info e diagnostica").into();
-                out.add(B { kind: K::Text, title: format!("Hybris {}", crate::APP_VERSION), subtitle: tr("Solo audio, nessun account.").into(), flag: true, value: 18.0, ..Default::default() });
-                let label = if self.upd.checking { tr("Controllo…") } else { tr("Verifica aggiornamenti") };
-                out.push(B { kind: K::Buttons, cards: vec![button(label, Ic::None, 1)], ..Default::default() }, Act::Key("update-check"));
-                if !self.upd.manual_note.is_empty() {
-                    out.add(B { kind: K::Info, title: self.upd.manual_note.clone(), ..Default::default() });
-                }
-                out.section(tr("Sorgente audio"));
-                let src = if self.now.last_source.is_empty() { tr("Nessun brano caricato da YouTube in questa sessione.").to_string() } else { tf!("Ultimo brano da: {}", self.now.last_source) };
-                out.add(B { kind: K::Info, title: tr("In ascolto").into(), subtitle: src, ..Default::default() });
-                let chain: Vec<String> = self.repo.current().player_chain().iter().map(|c| c.client_name.clone()).collect();
-                out.add(B { kind: K::Info, title: tr("Ordine di prova").into(), subtitle: tf!("{} › NewPipe", chain.join(" › ")), ..Default::default() });
-                out.add(B { kind: K::Info, title: tr("Configurazione dei client").into(), subtitle: self.config_origin(), ..Default::default() });
-                out.section(tr("Diagnostica"));
-                out.add(B { kind: K::Info, title: tr("Registro").into(), subtitle: crate::diag::data_dir().join("diagnostics.log").display().to_string(), ..Default::default() });
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Apri la cartella"), Ic::None, 1)], ..Default::default() }, Act::Key("open-data-dir"));
-                out.section(tr("Licenze"));
-                out.add(B {
-                    kind: K::Info,
-                    title: tr("Software libero").into(),
-                    subtitle: tr("Hybris è distribuito con la licenza GNU GPL versione 3 o successiva e usa componenti di terze parti, ognuno con la sua licenza.").into(),
-                    ..Default::default()
-                });
-                out.push(B { kind: K::Buttons, cards: vec![button(tr("Licenze open source"), Ic::None, 1)], ..Default::default() }, Act::Key("licenses"));
             }
         }
         out

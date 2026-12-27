@@ -80,6 +80,28 @@ impl MenuAction {
     }
 }
 
+// Lo scorrimento è solo un'anteprima locale in Slint. Mai convertire un indice errato in 0 MB.
+fn cache_change(kind: &str, sub: i32, current: u64) -> Option<u64> {
+    let mb = match (kind, sub) {
+        ("cache-release", i) => *crate::store::STOPS_MB.get(usize::try_from(i).ok()?)?,
+        _ => return None,
+    };
+    (mb != current).then_some(mb)
+}
+
+#[test]
+fn cache_commits_only_valid_final_stops() {
+    for event in ["down", "drag", "move", "cancel", "key-pressed"] {
+        assert_eq!(cache_change(event, 0, 100), None);
+    }
+    for i in [-1, 19, i32::MAX] { assert_eq!(cache_change("cache-release", i, 100), None); }
+    for (i, &mb) in crate::store::STOPS_MB.iter().enumerate() {
+        assert_eq!(cache_change("cache-release", i as i32, 99), Some(mb));
+        assert_eq!(cache_change("cache-release", i as i32, mb), None);
+    }
+    assert_eq!(cache_change("button", 0, 100), None);
+}
+
 fn speed_rows(speed: f32) -> Vec<B> {
     crate::speed::STEPS.iter().map(|&s| {
         let mut title = crate::speed::label(s);
@@ -103,6 +125,7 @@ fn timer_rows(timer: &super::sleep::Sleep) -> Vec<B> {
 }
 
 pub enum Dialog {
+    Choice(super::settings_ui::Choice),
     Timer,
     Speed,
     /// `move_from`: playlist da cui togliere i brani una volta creata (Crea e sposta).
@@ -501,6 +524,10 @@ impl App {
 
     pub fn on_act(&mut self, list: &str, kind: &str, block: usize, sub: i32) {
         let act = self.list_act(list, block);
+        if list == "dialog" && kind == "pick" && matches!(self.dialog, Some(Dialog::Choice(_))) {
+            // Anche "Personalizzato" chiude la finestra, senza modificare la curva.
+            self.close_dialog();
+        }
         // Il tasto play del risultato principale su artista, album e playlist suona, non apre.
         let top = list == "page" && self.page.data.get(block).is_some_and(|b| b.kind == K::Top);
         if let Some(target) = top_play_target(top, kind, &act) {
@@ -539,6 +566,7 @@ impl App {
     fn run_act(&mut self, act: Act, kind: &str, sub: i32, list: &str, block: usize) {
         match act {
             Act::None => {}
+            Act::Choice(c) => self.open_dialog(Dialog::Choice(c)),
             Act::Track(t) => self.track_act(t, kind, sub),
             Act::Open(target) => match kind {
                 "move" => {
@@ -884,25 +912,20 @@ impl App {
             ("stats-reset", "button") => self.open_dialog(Dialog::ResetStats),
             ("connect-on", _) | ("connect-off", _) | ("connect-pair", "button") | ("connect-remove", "button") => self.connect_key(k, j),
             ("dev-pc", _) | ("dev-phone", _) | ("dev-settings", _) | ("dev-cast", _) | ("dev-cast-add", _) | ("dev-cast-clear", _) => self.device_key(k, block),
-            ("cache", "button") => {
-                let cur = crate::store::limit_mb();
-                match j {
-                    0 | 1 => {
-                        let mb = crate::store::step_mb(cur, j == 1);
-                        if mb != cur {
-                            crate::store::set_limit_mb(mb);
-                            self.settings.cache_limit_mb = mb;
-                            self.save_settings();
-                            diag::log(format!("Limite cache audio: {mb} MB (in uso {} MB)", crate::store::cache_bytes() / (1024 * 1024)));
-                        }
-                    }
-                    _ => {
-                        crate::store::clear_cache();
-                        diag::log("Cache audio svuotata");
-                        self.toast(tr("Cache audio svuotata"));
-                    }
-                }
+            ("cache", "button") if j == 2 => {
+                crate::store::clear_cache();
+                diag::log("Cache audio svuotata");
+                self.toast(tr("Cache audio svuotata"));
                 self.render();
+            }
+            ("cache", _) => {
+                if let Some(mb) = cache_change(kind, sub, crate::store::limit_mb()) {
+                    crate::store::set_limit_mb(mb);
+                    self.settings.cache_limit_mb = mb;
+                    self.save_settings();
+                    diag::log(format!("Limite cache audio: {mb} MB (in uso {} MB)", crate::store::cache_bytes() / (1024 * 1024)));
+                    self.render();
+                }
             }
             ("discord-on", _) | ("discord-off", _) => {
                 let on = k == "discord-on";
@@ -933,8 +956,18 @@ impl App {
                 };
                 if self.settings.language != choice {
                     self.settings.language = choice.into();
+                    // Prima di salvare: l'avviso di un salvataggio fallito deve restare.
+                    self.toast = None;
                     self.save_settings();
                     crate::i18n::apply(choice);
+                    self.upd.manual_note.clear();
+                    self.show_toast();
+                    if !self.np().get_lyrics_hint().is_empty() {
+                        self.np().set_lyrics_hint(tr("Il testo è di un'altra versione del brano: il tempo può non tornare.").into());
+                    }
+                    self.render_queue(false);
+                    self.render_up_next();
+                    self.render_links();
                     // Le Tendenze del paese cambiano con la lingua: copertine da caricare di nuovo.
                     self.trend_loading = false;
                     // Tutta la pagina da capo: anche le righe uguali hanno ora un altro testo.
@@ -999,13 +1032,13 @@ impl App {
                 }
             }
             ("autoeq-pick", _) => self.autoeq_pick(j),
-            ("eq-preset", "chip") => {
+            ("eq-preset", "pick") => {
                 if let Some((_, name, g)) = crate::dsp::PRESETS.get(j) {
                     self.settings.eq_gains = g.to_vec();
                     // Scegliere un preset accende l'equalizzatore (Piatto no: è come spento).
                     self.settings.eq_on = j != 0 || self.settings.eq_on;
                     self.apply_fx();
-                    self.toast(format!("Equalizzatore: {name}"));
+                    self.toast(format!("{} · {}", tr("Equalizzatore"), tr(name)));
                 }
             }
             ("eq-band", "band") => {
@@ -1018,7 +1051,7 @@ impl App {
                     self.apply_fx();
                 }
             }
-            ("crossfade", "chip") => {
+            ("crossfade", "pick") => {
                 if let Some(&s) = crate::dsp::CROSSFADE_STEPS.get(j) {
                     self.settings.crossfade_s = s;
                     self.save_settings();
@@ -2007,6 +2040,12 @@ impl App {
         let mut blocks: Vec<B> = Vec::new();
         let mut acts: Vec<Act> = Vec::new();
         let (style, title, body, input, placeholder, confirm, danger, cancel) = match d {
+            Dialog::Choice(choice) => {
+                let options = choice.options(&self.settings);
+                blocks = options.rows;
+                acts = options.acts;
+                (2, options.title.into(), options.hint.into(), false, "", "", false, tr("Annulla"))
+            }
             Dialog::Timer => {
                 blocks = timer_rows(&self.now.sleep);
                 acts.extend((0..blocks.len()).map(|i| Act::KeyN("timer-pick", i)));
@@ -2130,12 +2169,19 @@ impl App {
         };
         ds.set_links(matches!(d, Dialog::Links { .. }));
         ds.set_devices(matches!(d, Dialog::Devices));
+        ds.set_option_index(if matches!(d, Dialog::Choice(_)) {
+            blocks.iter().position(|b| b.current).unwrap_or_default() as i32
+        } else { -1 });
         // Larghezza utile dei testi di una riga (OptionRow): serve a contare le righe a capo.
         let line = (self.ui.window().size().width as f32 / self.ui.window().scale_factor() - 32.0).min(480.0) - 88.0;
         ds.set_rows_height(blocks.iter().map(|b| match b.kind {
             K::Browse if matches!(d, Dialog::Devices) => {
                 let lines = |s: &str, char_w: f32| (s.chars().count() as f32 * char_w / line).ceil();
                 (18.0 + 20.0 * lines(&b.title, 7.9) + 16.0 * lines(&b.subtitle, 6.6)).max(52.0)
+            }
+            K::Radio if matches!(d, Dialog::Choice(_)) => {
+                let lines = (b.title.chars().count() as f32 * 8.5 / line.max(1.0)).ceil();
+                (16.0 + 20.0 * lines).max(50.0)
             }
             K::Radio if b.subtitle.is_empty() => 50.0,
             K::Text | K::Chips | K::Pills => 48.0,

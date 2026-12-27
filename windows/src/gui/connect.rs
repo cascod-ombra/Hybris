@@ -25,6 +25,7 @@ const QUEUE_WINDOW: usize = 150;
 #[derive(Default)]
 pub(crate) struct ConnectView {
     pub c: Option<Connect>,
+    pub shot_enabled: bool,
     /// Posizione da raggiungere quando parte il brano mandato dal telefono (passaggio di ascolto).
     pending_seek: Option<(String, u64, Instant)>,
     pub volume_dirty: Option<Instant>,
@@ -128,7 +129,7 @@ fn when(ms: i64) -> String {
 
 impl App {
     fn connect_page_open(&self) -> bool {
-        matches!(self.stack.last(), Some((Page::Settings(SettingsPage::Connect), _)))
+        (self.stack.is_empty() && self.tab == 3) || matches!(self.stack.last(), Some((Page::Settings(SettingsPage::Connect), _)))
     }
 
     pub fn connect_request(&mut self, r: Request) {
@@ -550,6 +551,19 @@ impl App {
     }
 
     pub fn connect_page_rows(&self) -> ConnectRows {
+        if crate::diag::shots() {
+            let enabled = self.connect.shot_enabled;
+            return ConnectRows {
+                available: true, enabled, port: crate::connect::server::PORT,
+                name: "PC-Studio-Hybris".into(), connected: usize::from(enabled),
+                fingerprint: "DEMO 1234 DEMO 5678 DEMO 1234 DEMO 5678".into(),
+                address: Some("192.0.2.10".into()),
+                devices: if enabled { vec![
+                    ("Telefono di prova con un nome molto lungo per la verifica delle righe".into(), tr("Collegato ora").into()),
+                    ("Pixel".into(), tf!("Visto il {}", "23/12/2026")),
+                ] } else { vec![] },
+            };
+        }
         let Some(c) = &self.connect.c else {
             return ConnectRows { available: false, ..Default::default() };
         };

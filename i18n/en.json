@@ -1483,5 +1483,7 @@
   "{0} scaricati": "{0} downloaded",
   "Modifica e riordina": "Edit and reorder",
   "Scarica tutto": "Download all",
-  "Wrapped {0}": "{0} Wrapped"
+  "Wrapped {0}": "{0} Wrapped",
+  "{0} MB": "{0} MB",
+  "In ascolto sulla porta {} · un telefono collegato": "Listening on port {} · one phone connected"
 }

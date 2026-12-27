@@ -7,11 +7,11 @@ import { ListView, Palette } from "std-widgets.slint";
 import "fonts/Inter-VariableFont.ttf";
 import { Theme, Glyph, Icons, Bridge, ListNow } from "theme.slint";
 import { Icon, IconBtn, Field, GlassBar, GlassSurface } from "components.slint";
-import { Block, Card, Swatch, BlockKind, BlockView } from "blocks.slint";
+import { Block, Card, Swatch, BlockKind, CardPart, BlockView } from "blocks.slint";
 import { NowPlaying, LyricLine, MiniPlayer, FullPlayer, NowPlayingPanel } from "player.slint";
 import { MenuState, MenuEntry, DialogState, StoryState, StoryCard, ToastState, MenuOverlay, DialogOverlay, StoryOverlay } from "dialogs.slint";
 
-export { Theme, Glyph, Icons, Bridge, ListNow, NowPlaying, MenuState, MenuEntry, DialogState, StoryState, ToastState, BlockKind, Block, Card, Swatch, LyricLine, StoryCard }
+export { Theme, Glyph, Icons, Bridge, ListNow, NowPlaying, MenuState, MenuEntry, DialogState, StoryState, ToastState, BlockKind, CardPart, Block, Card, Swatch, LyricLine, StoryCard }
 
 // GlassTabBar: quattro parti uguali, etichetta sempre nel colore del testo.
 component GlassTab inherits Rectangle {
@@ -125,6 +125,8 @@ export component AppWindow inherits Window {
     in property <int> backdrop-mode;
     // Barra in cima: 0 titolo, 1 pagina di dettaglio (tasti tondi), 2 titolo grande (PageHeader).
     in property <int> bar-style;
+    in property <bool> settings-page;
+    property <length> settings-inset: settings-page ? max(0px, (page-width - 792px) / 2) : 0px;
     // Alone in cima alla pagina (vedi sotto): serve anche al velo della copertina.
     property <color> halo-top: root.has-halo ? root.page-halo.mix(Theme.background, Theme.light ? 0.35 : 0.6) : Theme.page-top;
     property <length> halo-h: root.has-halo ? root.height * 0.42 : Theme.halo-on ? root.height * 0.5 : min(360px, root.height * 0.45);
@@ -202,6 +204,10 @@ export component AppWindow inherits Window {
     // lei a dire dov'e' e la pagina ci si sposta.
     property <int> wanted-row: -1;
     property <length> wanted-offset;
+    // Un reset del modello non annulla la richiesta di scorrimento della ListView precedente.
+    public function first-page-row() {
+        page-list.ensure-row-visible(0, ScrollBehavior.instant);
+    }
     public function show-page-row(row: int, offset: length) {
         root.wanted-offset = offset;
         root.wanted-row = row;
@@ -339,7 +345,7 @@ export component AppWindow inherits Window {
         VerticalLayout {
             horizontal-stretch: 1;
             if root.has-back && root.bar-style != 1: HorizontalLayout {
-                padding-left: 4px;
+                padding-left: 4px + root.settings-inset;
                 padding-right: 4px;
                 height: 56px;
                 spacing: root.bar-style == 2 ? 4px : 0px;
@@ -358,6 +364,7 @@ export component AppWindow inherits Window {
                     color: Theme.text;
                     font-size: root.bar-style == 2 ? 22px : 18px;
                     font-weight: root.bar-style == 2 ? 700 : 600;
+                    wrap: root.settings-page ? TextWrap.word-wrap : TextWrap.no-wrap;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -419,6 +426,7 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "fixed";
+                        inset: root.settings-inset;
                     }
                 }
             }
@@ -434,6 +442,7 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "page";
+                        inset: root.settings-inset;
                         // L'ultimo spazio segue la misura effettiva della selezione, anche al resize.
                         space-height: root.dock-blocks.length > 0 && i == root.page-blocks.length - 1
                             ? bottom.preferred-height + 22px : b.value * 1px;

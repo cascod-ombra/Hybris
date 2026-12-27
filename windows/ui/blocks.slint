@@ -3,13 +3,15 @@
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
 import { Theme, Glyph, Icons, Bridge, Logo } from "theme.slint";
-import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, CategoryRow, HybrisMark, ScrollText } from "components.slint";
+import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
-    error, buttons, banner, artist, collection, text, about, category, radio, toggle, themes, info, kpis,
-    bars, pager, bar, pills, tagfilter, sort, footer, appcard, group, pinned, tiles, hero, eq,
-    segmented, lib-head, lib-grid
+    error, buttons, banner, artist, collection, text, about, radio, themes, info, kpis,
+    bars, pager, bar, pills, tagfilter, sort, footer, appcard, pinned, tiles, hero, eq,
+    segmented, lib-head, lib-grid,
+    setting-label, setting-note, setting-link, setting-value, setting-switch, setting-action, setting-info,
+    setting-radio, cache-slider
 }
 
 // Colori di un'anteprima di tema (Aspetto); `top` è l'alone dell'Adattivo sfumato.
@@ -39,7 +41,10 @@ export struct Card {
     swatch: Swatch,
 }
 
+export enum CardPart { none, single, first, middle, last }
+
 export struct Block {
+    part: CardPart,
     kind: BlockKind,
     title: string,
     subtitle: string,
@@ -923,18 +928,34 @@ component EqBands inherits Rectangle {
     in property <[Card]> cards;
     in property <bool> enabled;
     callback act(string, int);
-    property <length> slot: (self.width - 32px) / max(1, root.cards.length);
+    property <length> slot: (self.width - 16px) / max(1, root.cards.length);
     property <length> track-top: 28px;
     property <length> track-h: 140px;
     height: 200px;
     for c[j] in root.cards: Rectangle {
-        x: 16px + j * root.slot;
+        x: 8px + j * root.slot;
         width: root.slot;
         property <float> v: ta.pressed ? clamp(1 - (ta.mouse-y - root.track-top) / root.track-h, 0, 1) : c.value;
         property <float> db: round(self.v * 48) / 2 - 12;
         accessible-role: slider;
         accessible-label: c.title + " Hz";
-        accessible-value: c.subtitle;
+        accessible-value: self.db;
+        accessible-value-minimum: -12;
+        accessible-value-maximum: 12;
+        accessible-value-step: 0.5;
+        function adjust(g: float) { root.act("band", j * 100 + round((clamp(g, -12, 12) + 12) * 2)); }
+        accessible-action-increment => { self.adjust(self.db + 0.5); }
+        accessible-action-decrement => { self.adjust(self.db - 0.5); }
+        accessible-action-set-value(v) => { if (v.is-float()) { self.adjust(v.to-float()); } }
+        band-keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.modifiers.control) { return reject; }
+                if (e.text == Key.UpArrow || e.text == Key.RightArrow) { parent.adjust(parent.db + 0.5); return accept; }
+                if (e.text == Key.DownArrow || e.text == Key.LeftArrow) { parent.adjust(parent.db - 0.5); return accept; }
+                reject
+            }
+        }
         Text {
             y: 4px;
             x: (parent.width - self.width) / 2;
@@ -968,7 +989,7 @@ component EqBands inherits Rectangle {
         Rectangle {
             x: (parent.width - self.width) / 2;
             y: root.track-top + root.track-h * (1 - parent.v) - self.height / 2;
-            width: ta.pressed || ta.has-hover ? 18px : 14px;
+            width: ta.pressed || ta.has-hover || band-keys.has-focus ? 18px : 14px;
             height: self.width;
             border-radius: self.width / 2;
             background: root.enabled ? Theme.accent : Theme.text-secondary;
@@ -1502,7 +1523,14 @@ component ThemeChoice inherits Rectangle {
     // Stessa larghezza per tutti, qualunque sia il nome del tema.
     min-width: 0px;
     preferred-width: 0px;
-    background: ta.has-hover ? Theme.hover : transparent;
+    background: ta.has-hover || theme-keys.has-focus ? Theme.hover : transparent;
+    theme-keys := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; }
+            reject
+        }
+    }
     accessible-role: radio-button;
     accessible-label: root.c.title;
     accessible-checkable: true;
@@ -1589,7 +1617,272 @@ component ThemeChoice inherits Rectangle {
     }
 }
 
+// I 19 scatti vengono da store::STOPS_MB. Solo un rilascio o un comando
+// accessibile completo attraversa il Bridge. La cancellazione scarta l'anteprima.
+component CacheSlider inherits VerticalLayout {
+    in property <Block> b;
+    callback commit(int);
+    padding-left: 16px;
+    padding-right: 16px;
+    padding-top: 10px;
+    padding-bottom: 8px;
+    property <int> last: max(0, b.cards.length - 1);
+    property <int> pending: -1;
+    property <int> shown: drag.pressed ? at(drag.mouse-x) : pending >= 0 ? pending : b.number;
+    pure function at(x: length) -> int {
+        return round(clamp((x - 8px) / max(1px, drag.width - 16px), 0, 1) * root.last);
+    }
+    HorizontalLayout {
+        Text { text: root.b.title; color: Theme.text; font-size: 16px; font-weight: 500; horizontal-stretch: 1; wrap: word-wrap; }
+        Text { text: root.b.cards[root.shown].title; color: Theme.text-secondary; font-size: 15px; }
+    }
+    rail := Rectangle {
+        height: 40px;
+        accessible-role: slider;
+        // Il valore è lo scatto 0-18: la misura in MB deve stare nel nome, che si legge sempre.
+        accessible-label: root.b.title + ", " + root.b.cards[root.shown].title;
+        accessible-value: root.shown;
+        accessible-value-minimum: 0;
+        accessible-value-maximum: root.last;
+        accessible-value-step: 1;
+        accessible-action-increment => { root.commit(min(root.last, root.shown + 1)); }
+        accessible-action-decrement => { root.commit(max(0, root.shown - 1)); }
+        accessible-action-set-value(v) => { if (v.is-float()) { root.commit(round(clamp(v.to-float(), 0, root.last))); } }
+        property <length> amount: (self.width - 16px) * root.shown / max(1, root.last);
+        Rectangle {
+            x: 8px; y: 18px; width: parent.width - 16px; height: 4px; border-radius: 2px;
+            background: Theme.text.with-alpha(0.18);
+            Rectangle { x: 0; width: rail.amount; border-radius: 2px; background: Theme.accent; }
+        }
+        Rectangle {
+            width: drag.pressed || keys.has-focus ? 16px : 12px;
+            height: self.width; border-radius: self.width / 2;
+            x: 8px + parent.amount - self.width / 2;
+            background: Theme.accent;
+        }
+        keys := FocusScope {
+            changed has-focus => { if (!self.has-focus) { root.pending = -1; } }
+            key-pressed(e) => {
+                if (e.modifiers.control || drag.pressed) { return reject; }
+                if (e.text == Key.Home) { root.pending = 0; }
+                else if (e.text == Key.End) { root.pending = root.last; }
+                else if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.pending = max(0, root.shown - 1); }
+                else if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.pending = min(root.last, root.shown + 1); }
+                else if (e.text == Key.PageUp) { root.pending = min(root.last, root.shown + 2); }
+                else if (e.text == Key.PageDown) { root.pending = max(0, root.shown - 2); }
+                else { return reject; }
+                accept
+            }
+            key-released(e) => {
+                if (root.pending >= 0 && (e.text == Key.Home || e.text == Key.End || e.text == Key.LeftArrow
+                    || e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.DownArrow
+                    || e.text == Key.PageUp || e.text == Key.PageDown)) {
+                    root.commit(root.pending);
+                    root.pending = -1;
+                    return accept;
+                }
+                reject
+            }
+        }
+        drag := TouchArea {
+            mouse-cursor: pointer;
+            pointer-event(e) => {
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                    root.pending = -1;
+                    keys.focus();
+                }
+                if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                    root.commit(root.at(self.mouse-x));
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        Text { text: root.b.subtitle; color: Theme.text-secondary; font-size: 13px; horizontal-stretch: 1; }
+        Text { text: root.b.cards[root.last].title; color: Theme.text-secondary; font-size: 13px; }
+    }
+    if root.b.value > root.b.cards[root.shown].value: Text {
+        text: root.b.meta; color: Theme.text-secondary; font-size: 13px; wrap: word-wrap;
+    }
+}
+
+component SettingRow inherits Rectangle {
+    in property <Block> b;
+    callback act(string, int);
+    property <bool> first: b.part == CardPart.first || b.part == CardPart.single;
+    property <bool> last: b.part == CardPart.last || b.part == CardPart.single;
+    property <bool> link: b.kind == BlockKind.setting-link;
+    property <bool> value-row: b.kind == BlockKind.setting-value;
+    property <bool> action: b.kind == BlockKind.setting-action;
+    property <bool> toggle: b.kind == BlockKind.setting-switch;
+    property <bool> radio: b.kind == BlockKind.setting-radio;
+    property <bool> info: b.kind == BlockKind.setting-info;
+    // Riga di solo testo (istruzioni, elenco vuoto): carattere normale come su Android.
+    property <bool> prose: info && !b.flag && b.subtitle == "";
+    property <bool> custom: b.kind == BlockKind.eq || b.kind == BlockKind.cache-slider;
+    property <length> top: first ? 4px : 0px;
+    property <length> bottom: last ? 4px : 0px;
+    property <length> pad: toggle ? 7px : action ? 4px : 9px;
+    height: content.preferred-height + top + bottom;
+
+    // Un pixel di fondo opaco in comune assorbe gli arrotondamenti della scala DPI.
+    // Nessuna sovrapposizione delle superfici interattive.
+    Rectangle {
+        y: 0px; height: parent.height + (root.last ? 0px : 1px);
+        border-top-left-radius: root.first ? 20px : 0px;
+        border-top-right-radius: self.border-top-left-radius;
+        border-bottom-left-radius: root.last ? 20px : 0px;
+        border-bottom-right-radius: self.border-bottom-left-radius;
+        background: Theme.card;
+    }
+    content := VerticalLayout {
+        y: root.top;
+        width: root.width;
+        height: self.preferred-height;
+        if root.b.kind == BlockKind.eq: EqBands {
+            cards: root.b.cards;
+            enabled: root.b.flag;
+            act(k, s) => { root.act(k, s); }
+        }
+        if root.b.kind == BlockKind.cache-slider: CacheSlider {
+            b: root.b;
+            commit(i) => { root.act("cache-release", i); }
+        }
+        if !root.custom: HorizontalLayout {
+            min-height: root.info ? 0px : 54px;
+            padding-left: 16px;
+            padding-right: root.link || root.value-row ? 10px : root.action ? 6px : 16px;
+            padding-top: root.pad;
+            padding-bottom: root.pad;
+            if root.link: VerticalLayout {
+                alignment: center; padding-right: 16px;
+                Icon { width: 23px; height: 23px; glyph: root.b.icon; tint: Theme.accent; }
+            }
+            if root.b.title != "": VerticalLayout {
+                horizontal-stretch: 1; min-width: 0px; alignment: center; spacing: 2px;
+                Text {
+                    text: root.b.title; color: Theme.text;
+                    font-size: root.info && root.b.flag ? 18px : root.prose ? 14px : 16px;
+                    font-weight: root.info && root.b.flag ? 700 : root.prose ? 400 : 500;
+                    wrap: word-wrap; min-width: 0px;
+                }
+                if root.b.subtitle != "": Text {
+                    text: root.b.subtitle; color: Theme.text-secondary;
+                    font-size: root.info && root.b.flag ? 14px : 13px;
+                    wrap: word-wrap; min-width: 0px;
+                }
+            }
+            if root.b.meta != "" && !root.action: VerticalLayout {
+                alignment: center; padding-left: 12px;
+                Text {
+                    max-width: min(root.value-row ? 150px : 170px, root.width * 0.43);
+                    min-width: 0px; text: root.b.meta; color: Theme.text-secondary;
+                    font-size: root.value-row ? 15px : 14px;
+                    horizontal-alignment: right; wrap: word-wrap;
+                }
+            }
+            if root.link || root.value-row: VerticalLayout {
+                alignment: center;
+                Icon { width: 22px; height: 22px; glyph: Icons.chevron; tint: Theme.text-secondary; }
+            }
+            if root.toggle: VerticalLayout {
+                alignment: center; padding-left: 12px;
+                Rectangle {
+                    width: 52px; height: 32px; border-radius: 16px;
+                    background: root.b.flag ? Theme.accent : Theme.text.with-alpha(0.16);
+                    Rectangle {
+                        width: root.b.flag ? 24px : 16px; height: self.width; border-radius: self.width / 2;
+                        x: (root.b.flag ? 36px : 16px) - self.width / 2;
+                        background: root.b.flag ? Theme.on-accent : Theme.text-secondary;
+                    }
+                }
+            }
+            if root.radio: VerticalLayout {
+                alignment: center; padding-left: 12px;
+                Rectangle {
+                    width: 20px; height: 20px; border-radius: 10px;
+                    border-width: 2px; border-color: root.b.flag ? Theme.accent : Theme.text-secondary;
+                    if root.b.flag: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: Theme.accent; }
+                }
+            }
+            if root.action: Rectangle {
+                width: min(root.b.title == "" ? root.width - 32px : root.width * 0.45, label.preferred-width + 24px);
+                height: max(44px, label.preferred-height + 12px);
+                border-radius: 18px;
+                background: action-touch.has-hover || action-keys.has-focus ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: root.b.meta + " " + root.b.title;
+                accessible-description: root.b.subtitle;
+                accessible-action-default => { root.act("button", 0); }
+                label := Text {
+                    width: parent.width - 20px;
+                    text: root.b.meta; color: root.b.flag ? Theme.exclude : Theme.accent;
+                    font-size: 15px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap;
+                }
+                action-keys := FocusScope {
+                    focus-on-click: false;
+                    key-pressed(e) => {
+                        if (e.text == Key.Return || e.text == " ") { root.act("button", 0); return accept; }
+                        reject
+                    }
+                }
+                action-touch := TouchArea { mouse-cursor: pointer; clicked => { root.act("button", 0); } }
+            }
+            if root.action && root.b.title == "": Rectangle { horizontal-stretch: 1; }
+        }
+    }
+    if root.info: Rectangle { accessible-role: text; accessible-label: root.b.title + " " + root.b.subtitle; }
+    if root.toggle: Rectangle {
+        accessible-role: switch; accessible-label: root.b.title; accessible-description: root.b.subtitle;
+        accessible-checkable: true; accessible-checked: root.b.flag;
+        accessible-action-default => { root.act("button", 0); }
+    }
+    if root.radio: Rectangle {
+        accessible-role: radio-button; accessible-label: root.b.title; accessible-description: root.b.subtitle;
+        accessible-checkable: true; accessible-checked: root.b.flag;
+        accessible-action-default => { root.act("button", 0); }
+    }
+    if root.link || root.value-row: Rectangle {
+        accessible-role: button; accessible-label: root.b.title; accessible-description: root.b.meta;
+        accessible-action-default => { root.act("button", 0); }
+    }
+    if root.link || root.value-row || root.toggle || root.radio: Rectangle {
+        border-top-left-radius: root.first ? 20px : 0px;
+        border-top-right-radius: self.border-top-left-radius;
+        border-bottom-left-radius: root.last ? 20px : 0px;
+        border-bottom-right-radius: self.border-bottom-left-radius;
+        background: touch.has-hover || keys.has-focus ? Theme.hover : transparent;
+        keys := FocusScope {
+            focus-on-click: false;
+            key-pressed(e) => {
+                if (e.text == Key.Return || e.text == " ") { root.act("button", 0); return accept; }
+                reject
+            }
+        }
+        touch := TouchArea { mouse-cursor: pointer; clicked => { root.act("button", 0); } }
+    }
+}
+
 export component BlockView inherits VerticalLayout {
+    in property <length> inset;
+    padding-left: inset;
+    padding-right: inset;
+    if root.block.part != CardPart.none: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        SettingRow { b: root.block; act(k, s) => { root.act(k, s); } }
+    }
+    if root.block.kind == BlockKind.setting-label || root.block.kind == BlockKind.setting-note: HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: root.block.kind == BlockKind.setting-note ? 8px : 0px;
+        padding-bottom: root.block.kind == BlockKind.setting-label ? 8px : 0px;
+        Text {
+            text: root.block.title; color: Theme.text-secondary; wrap: word-wrap;
+            font-size: root.block.kind == BlockKind.setting-label ? 14px : 13px;
+            font-weight: root.block.kind == BlockKind.setting-label ? 600 : 400;
+        }
+    }
     in property <Block> block;
     in property <int> index;
     in property <string> list: "page";
@@ -1912,11 +2205,6 @@ export component BlockView inherits VerticalLayout {
         chip-height: root.block.value > 0 ? root.block.value * 1px : 32px;
         act(k, s) => { root.act(k, s); }
     }
-    if root.block.kind == BlockKind.eq: EqBands {
-        cards: root.block.cards;
-        enabled: root.block.flag;
-        act(k, s) => { root.act(k, s); }
-    }
     if root.block.kind == BlockKind.pills: PillRow {
         cards: root.block.cards;
         act(k, s) => { root.act(k, s); }
@@ -2193,29 +2481,29 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    // Scheda in cima alle Impostazioni (AppCard di Android): logo, nome, versione e tema in uso.
+    // Scheda in cima alle Impostazioni (AppCard di Android): logo, nome e versione.
     if root.block.kind == BlockKind.appcard: Rectangle {
-        height: 92px;
+        height: 108px;
         Rectangle {
             x: 16px;
             y: 6px;
             width: parent.width - 32px;
             height: 80px;
-            border-radius: 12px;
-            background: Theme.text.with-alpha(0.07);
+            border-radius: 20px;
+            background: Theme.card;
             HorizontalLayout {
                 padding: 14px;
                 spacing: 14px;
                 Rectangle {
                     width: 52px;
                     height: 52px;
-                    border-radius: 26px;
-                    background: Theme.text.with-alpha(0.08);
-                    HybrisMark {
-                        x: 10px;
-                        y: 10px;
-                        size: 32px;
-                        chroma: true;
+                    border-radius: 14px;
+                    background: #121212;
+                    Image {
+                        width: 40px;
+                        height: 40px;
+                        source: @image-url("../assets/logo_chroma.png");
+                        image-fit: contain;
                     }
                 }
                 VerticalLayout {
@@ -2289,26 +2577,6 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    // Titolo di un gruppo delle Impostazioni: 17, grassetto, 22 sopra e 4 sotto.
-    if root.block.kind == BlockKind.group: HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-top: 22px;
-        padding-bottom: 4px;
-        Text {
-            text: root.block.title;
-            color: Theme.text;
-            font-size: 17px;
-            font-weight: 700;
-            overflow: elide;
-        }
-    }
-    if root.block.kind == BlockKind.category: CategoryRow {
-        icon: root.block.icon;
-        title: root.block.title;
-        subtitle: root.block.subtitle;
-        clicked => { root.act("open", 0); }
-    }
     if root.block.kind == BlockKind.radio: Rectangle {
         height: root.block.subtitle != "" ? 64px : 56px;
         background: rta.has-hover ? Theme.hover : transparent;
@@ -2351,76 +2619,11 @@ export component BlockView inherits VerticalLayout {
             }
         }
     }
-    // SwitchRow di Android in una scheda (CardGroup): si tocca tutta la riga.
-    if root.block.kind == BlockKind.toggle: VerticalLayout {
-        padding-left: 16px;
-        padding-right: 16px;
-        padding-bottom: 22px;
-        Rectangle {
-            border-radius: 20px;
-            background: Theme.card;
-            clip: true;
-            Rectangle {
-                background: sw.has-hover ? Theme.hover : transparent;
-            }
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 16px;
-                padding-top: 11px;
-                padding-bottom: 11px;
-                spacing: 12px;
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        text: root.block.title;
-                        color: Theme.text;
-                        font-size: 16px;
-                        font-weight: 500;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: root.block.subtitle;
-                        color: Theme.text-secondary;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                }
-                VerticalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 52px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: root.block.flag ? Theme.accent : Theme.text.with-alpha(0.16);
-                        Rectangle {
-                            width: root.block.flag ? 24px : 16px;
-                            height: self.width;
-                            border-radius: self.width / 2;
-                            x: (root.block.flag ? 36px : 16px) - self.width / 2;
-                            y: (parent.height - self.height) / 2;
-                            background: root.block.flag ? Theme.on-accent : Theme.text-secondary;
-                        }
-                    }
-                }
-            }
-            sw := TouchArea {
-                mouse-cursor: pointer;
-                clicked => { root.act("pick", 0); }
-            }
-            accessible-role: switch;
-            accessible-label: root.block.title;
-            accessible-checkable: true;
-            accessible-checked: root.block.flag;
-            accessible-action-default => { root.act("pick", 0); }
-        }
-    }
     // Un gruppo di temi con le loro anteprime (ChoiceGrid di AppearanceSettings.kt).
     if root.block.kind == BlockKind.themes: VerticalLayout {
         padding-left: 16px;
         padding-right: 16px;
-        padding-bottom: 16px;
+        padding-bottom: 22px;
         HorizontalLayout {
             padding-left: 16px;
             padding-bottom: 8px;
@@ -2433,7 +2636,9 @@ export component BlockView inherits VerticalLayout {
         }
         HorizontalLayout {
             spacing: 12px;
+            alignment: start;
             for c[j] in root.block.cards: ThemeChoice {
+                preferred-width: root.block.cards.length == 2 ? 218px : 164px;
                 horizontal-stretch: 1;
                 c: c;
                 clicked => { root.act("card", j); }

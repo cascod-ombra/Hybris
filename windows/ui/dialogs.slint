@@ -24,6 +24,8 @@ export global DialogState {
     // 0 avviso, 1 ricerca ampia, 2 foglio. Solo gli artisti hanno Segui e Salva.
     in-out property <bool> links;
     in-out property <bool> devices;
+    // -1 fuori dalle finestre di scelta delle Impostazioni.
+    in-out property <int> option-index: -1;
     in-out property <length> rows-height;
     in-out property <int> style;
     in-out property <string> title;
@@ -169,6 +171,7 @@ export component MenuOverlay inherits Rectangle {
 
 // OptionRow di SettingRows.kt. Stesso stato per la spunta, il velo e il lettore di schermo.
 component OptionRow inherits HorizontalLayout {
+    in property <bool> highlighted;
     in property <Block> b;
     callback choose();
     padding-left: 12px;
@@ -177,6 +180,8 @@ component OptionRow inherits HorizontalLayout {
         height: max(50px, labels.preferred-height + 16px);
         border-radius: 14px;
         background: root.b.current ? Theme.text.with-alpha(0.10) : touch.has-hover ? Theme.hover : transparent;
+        border-width: root.highlighted ? 1px : 0px;
+        border-color: Theme.accent;
         // Il ruolo dev'essere costante: una scelta e un'azione hanno ciascuna il proprio.
         if root.b.kind == BlockKind.radio: Rectangle {
             accessible-role: radio-button;
@@ -229,6 +234,25 @@ component OptionRow inherits HorizontalLayout {
 }
 
 export component DialogOverlay inherits Rectangle {
+    property <bool> navigating: false;
+    // Il focus resta sul foglio, anche quando si riciclano le righe fuori schermo.
+    if DialogState.option-index >= 0: FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { DialogState.cancelled(); return accept; }
+            if (e.text == Key.Return || e.text == " ") {
+                Bridge.act("dialog", "pick", DialogState.option-index, 0);
+                return accept;
+            }
+            if (e.modifiers.control) { return reject; }
+            if (e.text == Key.UpArrow || e.text == Key.DownArrow || e.text == Key.Tab) {
+                root.navigating = true;
+                DialogState.option-index = mod(DialogState.option-index + (e.text == Key.UpArrow || (e.text == Key.Tab && e.modifiers.shift) ? -1 : 1) + DialogState.blocks.length, max(1, DialogState.blocks.length));
+                return accept;
+            }
+            reject
+        }
+    }
     property <length> box-w: min(root.width - (DialogState.style == 1 ? 16px : 32px), DialogState.style == 1 ? 760px : 480px);
     property <length> body-max: max(80px, root.height - (DialogState.has-input ? 350px : 230px));
     background: Theme.panel-dim;
@@ -295,7 +319,7 @@ export component DialogOverlay inherits Rectangle {
                 body-scroll := ScrollView {
                     min-height: min(body-text.preferred-height, root.body-max);
                     preferred-height: self.min-height;
-                    viewport-height: body-text.preferred-height;
+                    content-height: body-text.preferred-height;
                     body-text := Text {
                         x: 0px;
                         width: body-scroll.visible-width - 16px;
@@ -346,6 +370,13 @@ export component DialogOverlay inherits Rectangle {
                 }
             }
             if DialogState.blocks.length > 0: ListView {
+                property <int> selection: DialogState.option-index;
+                function show-selection() {
+                    if (self.selection >= 0) { self.ensure-row-visible(self.selection, ScrollBehavior.instant); }
+                }
+                // All'apertura la scelta attuale può stare sotto il bordo: si aspetta la prima misura.
+                changed selection => { self.show-selection(); }
+                changed visible-height => { self.show-selection(); }
                 vertical-stretch: 1;
                 min-height: 48px;
                 preferred-height: DialogState.rows-height;
@@ -362,6 +393,7 @@ export component DialogOverlay inherits Rectangle {
                     }
                     if b.kind == BlockKind.radio || (DialogState.devices && b.kind == BlockKind.browse): OptionRow {
                         b: b;
+                        highlighted: root.navigating && i == DialogState.option-index;
                         choose => { Bridge.act("dialog", b.kind == BlockKind.radio ? "pick" : "open", i, 0); }
                     }
                     if !DialogState.links && b.kind != BlockKind.radio && !(DialogState.devices && b.kind == BlockKind.browse): HorizontalLayout {

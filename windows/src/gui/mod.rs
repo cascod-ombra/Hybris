@@ -17,6 +17,8 @@ mod playercards;
 pub(crate) mod player_shots;
 mod suggest;
 mod sound;
+mod settings_ui;
+pub(crate) use settings_ui::SHOTS as SETTINGS_SHOTS;
 mod mixes;
 mod tour;
 mod updates;
@@ -116,23 +118,14 @@ pub(crate) struct LocalView {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum SettingsPage {
-    /// Categoria Audio: Qualità audio e Suono.
-    AudioHub,
-    Quality,
     Sound,
     Appearance,
-    /// Lingua dell'app e Paese delle Tendenze: voci proprie sotto Aspetto.
-    Language,
-    Country,
     Privacy,
     /// Avvio di Hybris con il PC.
     Startup,
     Storage,
-    /// Categoria Backup: manuale (file) e in una cartella.
-    BackupHub,
     Backup,
     Connect,
-    Cloud,
     /// Ripristino selettivo dalla cartella del backup (quale copia, cosa).
     CloudRestore,
     Info,
@@ -645,6 +638,9 @@ impl App {
         self.dock.clear();
         self.render();
         self.ui.set_page_y(-y);
+        if y == 0.0 && self.ui.get_settings_page() {
+            self.ui.invoke_first_page_row();
+        }
         if y > 0.0 {
             // Appena create le righe non hanno ancora la loro altezza: la ListView crede la pagina
             // corta e la riporta in cima. Fatto quel giro, si rimette il punto lasciato.
@@ -663,7 +659,7 @@ impl App {
     pub fn render(&mut self) {
         self.np().set_speed_label(if self.settings.speed == 1.0 { SharedString::new() } else { crate::speed::label(self.settings.speed).into() });
         let mut built = self.build();
-        built.bottom_inset(self.now.queue.current.is_some());
+        built.bottom_inset(self.now.queue.current.is_some() || (diag::shots() && self.np().get_has_current()));
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
         self.ui.set_back_title(built.back_title.as_str().into());
@@ -677,11 +673,19 @@ impl App {
         self.ui.set_page_halo(model::rgb(built.halo));
         self.ui.set_flat_top(built.flat_top);
         self.ui.set_bar_style(built.bar);
+        let was_settings = self.ui.get_settings_page();
+        let rows = self.page.data.len();
+        self.ui.set_settings_page(matches!(self.stack.last(), Some((Page::Settings(_), _))) || (self.stack.is_empty() && self.tab == 3));
         if self.stack.is_empty() && self.tab == 1 && self.search.query.trim().is_empty() {
             self.refresh_browse_covers();
         }
         self.fixed.sync(built.fixed, built.fixed_acts, &ui);
         self.page.sync(built.blocks, built.acts, &ui);
+        // Righe ricreate: il comando che aveva il focus non c'è più e la tastiera (Spazio, Esc,
+        // Ctrl+frecce) resterebbe muta. Le finestre aperte tengono il loro.
+        if (was_settings || self.ui.get_settings_page()) && rows != self.page.data.len() && self.dialog.is_none() {
+            self.ui.invoke_focus_keys();
+        }
         self.dock.sync(built.dock, built.dock_acts, &ui);
         self.backdrop.set_want(built.backdrop);
         self.apply_backdrop();
@@ -900,7 +904,14 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
 }
 
 fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, slint::PlatformError> {
-    let settings = Settings::load_from(&Settings::path());
+    let mut settings = Settings::load_from(&Settings::path());
+    if diag::shots() {
+        if let Ok(key) = std::env::var("HYBRIS_SHOTS_THEME") {
+            settings.theme_follow_system = false;
+            settings.pick_theme(&key);
+        }
+        if let Ok(lang) = std::env::var("HYBRIS_SHOTS_LANG") { settings.language = lang; }
+    }
     if !diag::shots() {
         crate::store::set_limit_mb(settings.cache_limit_mb);
     }
@@ -1089,8 +1100,10 @@ fn run_window(ui: AppWindow) -> Result<(), slint::PlatformError> {
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
     let mut steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-tag", 2), ("lista-caricamento", 2), ("lista-errore", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("artista-poco", 2), ("album", 8), ("artista-torna", 3), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2),
+        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-tag", 2), ("lista-caricamento", 2), ("lista-errore", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("artista-poco", 2), ("album", 8), ("artista-torna", 3), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3),
     ];
+    steps.extend(settings_ui::SHOTS.iter().map(|&name| (name, 2)));
+    steps.extend([("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2)]);
     steps.extend(player_shots::STEPS.iter().map(|&name| (name, 2)));
     steps.push(("fine", 1));
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
@@ -1101,6 +1114,11 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
         ui.window().set_size(slint::LogicalSize::new(1280.0, 860.0));
+    }
+    if player_shots::headless() {
+        if let Some(scale_factor) = std::env::var("HYBRIS_SHOTS_SCALE").ok().and_then(|v| v.parse::<f32>().ok()).filter(|v| (1.0..=3.0).contains(v)) {
+            ui.window().dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor });
+        }
     }
     // HYBRIS_SHOTS_SIZE=1000x1800: misura libera, per vedere le sezioni in fondo alla Home.
     if let Some((w, h)) = std::env::var("HYBRIS_SHOTS_SIZE").ok().and_then(|s| {
@@ -1114,6 +1132,8 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     if std::env::var_os("HYBRIS_SHOTS_PANEL").is_some() {
         let np = ui.global::<NowPlaying>();
         np.set_has_current(true);
+        np.set_links_state(2);
+        np.set_lyrics_state(4);
         np.set_source("Viaggio in auto".into());
         np.set_title("Canzone di prova".into());
         np.set_artist("Artista di prova".into());
@@ -1385,9 +1405,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                         app.open_target(pages::Target::Local(p.uid));
                     }
                 }),
-                Some("impostazioni") => with_app(|app| app.set_tab(3)),
-                Some("aspetto") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Appearance))),
-                Some("aspetto-giu") => ui.set_page_y(-600.0),
+                Some(step) if settings_ui::SHOTS.contains(&step) => with_app(move |app| app.settings_shot(step)),
                 // Menu di un brano, finestre, storia del Wrapped e avviso: colori sopra la pagina.
                 Some("menu") => {
                     with_app(|app| {
@@ -1433,18 +1451,6 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                         app.toast("Avviso di prova");
                     });
                 }
-                Some("lingua") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Language))),
-                Some("paese") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Country))),
-                Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),
-                Some("info") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Info))),
-                // Tasto "Verifica aggiornamenti": nella build di prova c'è già l'ultima versione o niente rete.
-                Some("info-verifica") => with_app(|app| app.check_update(true)),
-                Some("onedrive") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Cloud))),
-                Some("avvio") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Startup))),
-                Some("onedrive-attivo") => with_app(|app| {
-                    app.close_dialog();
-                    app.cloud_shots_state();
-                }),
                 Some(step) if (player_shots::STEPS.contains(&step) || step == "collegamenti") && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none() => {
                     with_app(move |app| player_shots::prepare(app, step));
                 }
@@ -1469,7 +1475,6 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     ui.invoke_queue_opened(true);
                 }
                 Some("coda-giu") => ui.set_queue_y(-1500.0),
-                Some("suono-giu") => ui.set_page_y(-500.0),
                 _ => {}
             }
             // Il renderer in memoria non ha un compositor che esegua il primo layout.
@@ -1608,6 +1613,7 @@ mod tests {
             }
         };
         ui.window().set_size(slint::LogicalSize::new(360.0, 660.0));
+        settings_ui::check_settings(&mut app, settle);
         let tracks: Vec<_> = (0..20).map(|i| Track { id: format!("id{i}"), title: format!("Brano {i}"), ..Default::default() }).collect();
         let uid = app.lib.create_playlist("Test", "local", None, &tracks);
         let mut filter = TagFilter::default();

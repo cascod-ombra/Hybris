@@ -29,7 +29,6 @@ pub enum Ic {
     Close,
     Computer,
     Cup,
-    Delete,
     Devices,
     Disc,
     Done,
@@ -84,7 +83,6 @@ pub fn icon(i: &Icons, ic: Ic) -> Glyph {
         Ic::Close => i.get_close(),
         Ic::Computer => i.get_computer(),
         Ic::Cup => i.get_cup(),
-        Ic::Delete => i.get_delete(),
         Ic::Devices => i.get_devices(),
         Ic::Disc => i.get_disc(),
         Ic::Done => i.get_done(),
@@ -161,6 +159,7 @@ pub struct B {
     /// Riga spenta: brano che su questo dispositivo non c'è (file solo sull'altro).
     pub dim: bool,
     pub mode: i32,
+    pub part: super::CardPart,
     pub value: f32,
     pub color: Option<Rgb>,
     pub color2: Option<Rgb>,
@@ -186,6 +185,7 @@ impl Default for B {
             flag2: false,
             dim: false,
             mode: 0,
+            part: super::CardPart::None,
             value: 0.0,
             color: None,
             color2: None,
@@ -279,10 +279,22 @@ pub fn to_block(b: &B, icons: &Icons) -> Block {
         flag2: b.flag2,
         dim: b.dim,
         mode: b.mode,
+        part: b.part,
         value: b.value,
         color: rgb(b.color),
         color2: rgb(b.color2),
         cards: ModelRc::new(VecModel::from(b.cards.iter().map(|c| to_card(c, icons, cs)).collect::<Vec<_>>())),
+    }
+}
+
+/// Bande e temi si aggiornano sul posto: con un modello nuovo Slint ricreerebbe i comandi e quello
+/// col focus sparirebbe, lasciando la tastiera senza risposta.
+fn keep_controls(old: &Block, new: &mut Block) {
+    if old.kind == new.kind && matches!(new.kind, BlockKind::Eq | BlockKind::Themes) && old.cards.row_count() == new.cards.row_count() {
+        for (j, card) in new.cards.iter().enumerate() {
+            old.cards.set_row_data(j, card);
+        }
+        new.cards = old.cards.clone();
     }
 }
 
@@ -308,7 +320,11 @@ impl List {
         if data.len() == self.data.len() {
             for (i, b) in data.iter().enumerate() {
                 if self.data[i] != *b {
-                    self.model.set_row_data(i, to_block(b, &icons));
+                    let mut block = to_block(b, &icons);
+                    if let Some(old) = self.model.row_data(i) {
+                        keep_controls(&old, &mut block);
+                    }
+                    self.model.set_row_data(i, block);
                 }
             }
         } else {
