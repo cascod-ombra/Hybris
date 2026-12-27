@@ -15,14 +15,31 @@ pub enum Sleep {
     #[default]
     Off,
     /// Pausa a quest'ora (monotona).
-    At(Instant),
+    At { end: Instant, minutes: u64 },
     /// Pausa alla fine del brano con questo id.
     EndOfTrack(String),
 }
 
 impl Sleep {
     pub fn minutes(m: u64, now: Instant) -> Sleep {
-        Sleep::At(now + Duration::from_secs(m * 60))
+        Sleep::At { end: now + Duration::from_secs(m * 60), minutes: m }
+    }
+
+    /// Il preset selezionato non cambia al diminuire del tempo residuo.
+    pub fn selected(&self) -> Option<u64> {
+        match self {
+            Sleep::Off => None,
+            Sleep::EndOfTrack(_) => Some(0),
+            Sleep::At { minutes, .. } => Some(*minutes),
+        }
+    }
+
+    pub fn description(&self, now: Instant) -> String {
+        match self {
+            Sleep::Off => tr("Timer disattivato").into(),
+            Sleep::EndOfTrack(_) => tr("La musica va in pausa alla fine del brano").into(),
+            Sleep::At { .. } => tf!("La musica va in pausa tra {}", self.label(now)),
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -33,7 +50,7 @@ impl Sleep {
     pub fn due(&self, now: Instant, current_id: &str, position_ms: u64, duration_ms: u64) -> bool {
         match self {
             Sleep::Off => false,
-            Sleep::At(end) => now >= *end,
+            Sleep::At { end, .. } => now >= *end,
             // Brano finito: o mancano pochi istanti, o è già partito il successivo.
             Sleep::EndOfTrack(id) => id != current_id || (duration_ms > 0 && position_ms + END_MARGIN_MS >= duration_ms),
         }
@@ -43,7 +60,7 @@ impl Sleep {
     pub fn label(&self, now: Instant) -> String {
         match self {
             Sleep::Off => String::new(),
-            Sleep::At(end) => countdown(end.saturating_duration_since(now).as_millis() as u64),
+            Sleep::At { end, .. } => countdown(end.saturating_duration_since(now).as_millis() as u64),
             Sleep::EndOfTrack(_) => tr("Fine brano").into(),
         }
     }

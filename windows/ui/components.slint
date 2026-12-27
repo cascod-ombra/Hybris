@@ -49,10 +49,11 @@ export component Icon inherits Rectangle {
 export component GlassBar inherits Rectangle {
     in property <bool> light: Theme.light;
     in property <color> veil: Theme.bar-veil;
+    in property <bool> reflection: true;
     background: root.veil;
     drop-shadow-blur: 18px;
     drop-shadow-color: #000000.with-alpha(root.light ? 0.16 : 0.45);
-    Rectangle {
+    if root.reflection: Rectangle {
         border-radius: root.border-radius;
         background: @linear-gradient(180deg, #FFFFFF.with-alpha(root.light ? 0.45 : 0.09) 0%, #FFFFFF00 55%);
     }
@@ -81,6 +82,13 @@ export component GlassBar inherits Rectangle {
         Close { }
     }
     @children
+}
+
+// Glass.kt, fallback senza sfocatura per menu, finestre e avvisi.
+export component GlassSurface inherits GlassBar {
+    veil: Theme.card.with-alpha(0.98);
+    reflection: false;
+    border-radius: 28px;
 }
 
 // Cerchio che gira (CircularProgressIndicator).

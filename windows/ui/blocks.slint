@@ -66,13 +66,14 @@ export struct Block {
 // Maniglia per riordinare trascinando (righe della coda, playlist in modifica, playlist in Libreria).
 component DragHandle inherits Rectangle {
     in property <length> row-height: 64px;
+    in property <length> icon-offset: 0px;
     out property <length> dy: ta.pressed ? ta.mouse-y - ta.pressed-y : 0px;
     callback dropped(int);
     width: 44px;
     accessible-role: none;
     Icon {
         x: 10px;
-        y: (parent.height - 24px) / 2;
+        y: (parent.height - 24px) / 2 + root.icon-offset;
         width: 24px;
         height: 24px;
         glyph: Icons.drag;
@@ -93,6 +94,7 @@ component TrackRowView inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
     callback menu(string, int, length, length);
+    in property <bool> queue;
     property <length> row-h: root.b.tags != "" ? 72px : 64px;
     height: root.row-h;
     // File che qui non c'è: la riga resta, spenta (il tocco spiega dove aggiungerlo).
@@ -113,7 +115,7 @@ component TrackRowView inherits Rectangle {
             }
         }
         pointer-event(e) => {
-            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && root.b.mode == 0) {
+            if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right && (root.b.mode == 0 || root.queue)) {
                 root.menu("track", 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -122,7 +124,7 @@ component TrackRowView inherits Rectangle {
         y: root.handle-dy;
         padding-left: root.b.mode == 2 ? 4px : 16px;
         // Senza i pulsanti in coda (es. "10×" delle statistiche) serve il margine intero.
-        padding-right: root.b.meta != "" ? 16px : 4px;
+        padding-right: root.queue && root.b.mode == 3 ? 60px : root.b.meta != "" ? 16px : 4px;
         padding-top: 6px;
         padding-bottom: 6px;
         spacing: 12px;
@@ -202,7 +204,7 @@ component TrackRowView inherits Rectangle {
                     horizontal-stretch: 1;
                     text: root.b.title;
                     active: ta.has-hover;
-                    color: root.b.current ? Theme.accent : Theme.text;
+                    color: root.queue ? white : root.b.current ? Theme.accent : Theme.text;
                     font-size: 16px;
                     font-weight: 500;
                 }
@@ -222,8 +224,8 @@ component TrackRowView inherits Rectangle {
                     horizontal-stretch: 1;
                     text: root.b.extra != "" ? root.b.subtitle + root.b.extra : root.b.subtitle;
                     active: ta.has-hover;
-                    color: Theme.text-secondary;
-                    font-size: 13px;
+                    color: root.queue ? #FFFFFF.with-alpha(0.74) : Theme.text-secondary;
+                    font-size: root.queue ? 14px : 13px;
                 }
             }
             if root.b.tags != "": Text {
@@ -261,12 +263,13 @@ component TrackRowView inherits Rectangle {
             alignment: center;
             IconBtn {
                 icon: Icons.close;
+                size: 44px;
                 label: @tr("ui" => "Togli dalla coda");
                 tint: Theme.text-secondary;
                 clicked => { root.act("remove", 0); }
             }
         }
-        if root.b.mode == 2 || root.b.mode == 3: DragHandle {
+        if root.b.mode == 2 || (root.b.mode == 3 && !root.queue): DragHandle {
             row-height: root.row-h;
             changed dy => { root.handle-dy = self.dy; }
             dropped(n) => {
@@ -275,6 +278,19 @@ component TrackRowView inherits Rectangle {
                     root.act("move", n);
                 }
             }
+        }
+    }
+    // La maniglia misura in coordinate fisse. Se si sposta anche la TouchArea,
+    // a ogni evento si sottrae dal movimento il tratto già percorso.
+    if root.queue && root.b.mode == 3: DragHandle {
+        x: parent.width - self.width - 4px;
+        height: parent.height;
+        row-height: root.row-h;
+        icon-offset: root.handle-dy;
+        changed dy => { root.handle-dy = self.dy; }
+        dropped(n) => {
+            root.handle-dy = 0px;
+            if (n != 0) { root.act("move", n); }
         }
     }
 }
@@ -1763,7 +1779,29 @@ export component BlockView inherits VerticalLayout {
             clicked => { root.act("more", 0); }
         }
     }
-    if root.block.kind == BlockKind.section && root.block.mode < 2: HorizontalLayout {
+    if root.block.kind == BlockKind.section && root.list == "queue" && root.block.flag: Text {
+        height: root.space-height;
+        text: root.block.title;
+        color: #FFFFFF.with-alpha(0.74);
+        font-size: 16px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.block.kind == BlockKind.section && root.list == "queue" && !root.block.flag: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 6px;
+        Text {
+            text: root.block.title;
+            color: white;
+            font-size: 16px;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+    }
+    if root.block.kind == BlockKind.section && root.block.mode < 2 && root.list != "queue": HorizontalLayout {
         padding-left: 16px;
         padding-right: 8px;
         padding-top: 26px;
@@ -1801,7 +1839,32 @@ export component BlockView inherits VerticalLayout {
         act(k, s) => { root.act(k, s); }
         menu(k, s, x, y) => { root.menu(k, s, x, y); }
     }
-    if root.block.kind == BlockKind.track && root.block.mode != 4: TrackRowView {
+    // Un solo elemento virtuale per la scheda, con gli stessi comandi della riga corrente.
+    if root.list == "queue" && root.block.kind == BlockKind.track && root.block.current: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Rectangle {
+            border-radius: 20px;
+            background: #FFFFFF.with-alpha(0.08);
+            VerticalLayout {
+                padding-top: 12px;
+                padding-bottom: 10px;
+                spacing: 6px;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    Text { text: @tr("ui" => "In riproduzione"); color: white; font-size: 16px; font-weight: 700; }
+                }
+                TrackRowView {
+                    b: root.block;
+                    queue: true;
+                    act(k, s) => { root.act(k, s); }
+                    menu(k, s, x, y) => { root.menu(k, s, x, y); }
+                }
+            }
+        }
+    }
+    if root.block.kind == BlockKind.track && root.block.mode != 4 && !(root.list == "queue" && root.block.current): TrackRowView {
+        queue: root.list == "queue";
         b: root.block;
         act(k, s) => { root.act(k, s); }
         menu(k, s, x, y) => { root.menu(k, s, x, y); }

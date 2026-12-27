@@ -169,14 +169,27 @@ fn touch(p: &Path) {
 
 /// File (non temporanei) di una cartella: percorso, byte, ultima modifica.
 fn files(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
-    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
-    rd.filter_map(Result::ok)
-        .filter(|e| !e.file_name().to_string_lossy().ends_with(".tmp"))
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            m.is_file().then(|| (e.path(), m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)))
-        })
-        .collect()
+    files_checked(dir).0
+}
+
+/// Come `files`, e dice se la lettura è completa (cartella o file che manca non è un errore).
+fn files_checked(dir: &Path) -> (Vec<(PathBuf, u64, SystemTime)>, bool) {
+    let missing = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => return (Vec::new(), missing(&e)),
+    };
+    let (mut all, mut complete) = (Vec::new(), true);
+    for e in rd {
+        match e.and_then(|e| Ok((e.metadata()?, e))) {
+            Ok((m, e)) if m.is_file() && !e.file_name().to_string_lossy().ends_with(".tmp") => {
+                all.push((e.path(), m.len(), m.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            }
+            Ok(_) => {}
+            Err(e) => complete &= missing(&e),
+        }
+    }
+    (all, complete)
 }
 
 pub fn cache_bytes() -> u64 {
@@ -281,11 +294,10 @@ pub fn offline_index() -> Arc<OfflineIndex> {
     if let Some(index) = &*cache {
         return index.clone();
     }
-    let dir = offline_dir();
-    // Cartella illeggibile in questo momento: l'elenco vuoto vale solo per questa volta.
-    let readable = std::fs::read_dir(&dir).map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
-    let index = Arc::new(scan_offline(&dir));
-    if readable {
+    let (index, complete) = scan_offline(&offline_dir());
+    let index = Arc::new(index);
+    // Lettura fallita o a metà: questo elenco vale solo per questa volta.
+    if complete {
         *cache = Some(index.clone());
     }
     index
@@ -301,8 +313,8 @@ pub fn rescan_offline() -> Arc<OfflineIndex> {
     offline_index()
 }
 
-fn scan_offline(dir: &Path) -> OfflineIndex {
-    let mut all = files(dir);
+fn scan_offline(dir: &Path) -> (OfflineIndex, bool) {
+    let (mut all, complete) = files_checked(dir);
     all.sort_by(|a, b| b.2.cmp(&a.2));
     let mut index = OfflineIndex::default();
     for (p, bytes, _) in all {
@@ -315,7 +327,7 @@ fn scan_offline(dir: &Path) -> OfflineIndex {
             index.ids.push(id);
         }
     }
-    index
+    (index, complete)
 }
 
 pub fn delete_offline(id: &str) -> bool {
@@ -531,9 +543,11 @@ mod tests {
         assert!(offline_in(&dir, "empty").is_none());
         std::fs::write(dir.join("abc~other.webm"), b"1").unwrap();
         std::fs::write(dir.join("partial.tmp"), b"1").unwrap();
-        let index = scan_offline(&dir);
+        let (index, complete) = scan_offline(&dir);
         assert_eq!(index.ids, ["abc"]);
-        assert!(index.set.contains("abc"));
+        assert!(index.set.contains("abc") && complete);
+        assert!(scan_offline(&dir.join("mai creata")).1, "cartella che manca: nessun download");
+        assert!(!scan_offline(&dir.join("abc.m4a")).1, "non leggibile come cartella");
         let _ = std::fs::remove_dir_all(dir);
     }
 

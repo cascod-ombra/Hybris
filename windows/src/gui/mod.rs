@@ -14,6 +14,7 @@ mod nowplaying;
 pub(crate) mod pages;
 pub(crate) mod browse;
 mod playercards;
+pub(crate) mod player_shots;
 mod suggest;
 mod sound;
 mod mixes;
@@ -28,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
+use self::pages::{Act, Target};
 use crate::audio::{Cmd, Player};
 use crate::config::{CONFIG_URL, ConfigRepository};
 use crate::covers::{self, Loader};
@@ -291,6 +293,7 @@ pub(crate) fn with_app(f: impl FnOnce(&mut App) + 'static) {
 
 /// Lavoro di rete in un thread; `done` torna nel thread dell'interfaccia e poi si ridisegna.
 pub(crate) fn spawn<T: Send + 'static>(net: &Arc<Net>, work: impl FnOnce(&Net) -> T + Send + 'static, done: impl FnOnce(&mut App, T) + Send + 'static) {
+    if diag::offline_shots() { return; }
     let net = net.clone();
     std::thread::spawn(move || {
         let out = work(&net);
@@ -333,16 +336,24 @@ impl Spot {
     }
 
     /// Dove si trova adesso la riga `row`: la più vicina con lo stesso contenuto, o lo stesso indice.
-    fn find(&self, row: i32, data: &[model::B]) -> i32 {
+    fn find(&self, row: i32, data: &[model::B], acts: &[Act]) -> i32 {
         let same = self.name.as_ref().and_then(|_| {
-            (0..data.len()).filter(|&i| spot_name(&data[i]) == self.name).min_by_key(|&i| (i as i32 - row).abs())
+            (0..data.len()).filter(|&i| spot_name(&data[i], acts.get(i)) == self.name).min_by_key(|&i| (i as i32 - row).abs())
         });
         same.map_or(row.min(data.len() as i32 - 1), |i| i as i32)
     }
 }
 
 /// Riconosce una riga fra due versioni della pagina (gli spazi e i separatori non hanno nome).
-fn spot_name(b: &model::B) -> Option<(BlockKind, String)> {
+/// Le proprie playlist si riconoscono dall'id: il nome può cambiare, o essere uguale a un altro.
+fn spot_name(b: &model::B, act: Option<&Act>) -> Option<(BlockKind, String)> {
+    let first = match act {
+        Some(Act::Cards(cards)) => cards.first(),
+        a => a,
+    };
+    if let Some(Act::Open(Target::Local(uid))) = first {
+        return Some((b.kind, format!("\u{1}{uid}")));
+    }
     let mut text = format!("{}\n{}", b.title, b.cover);
     if let Some(c) = b.cards.first() {
         text = format!("{text}\n{}\n{}", c.title, c.cover);
@@ -611,7 +622,7 @@ impl App {
     /// Il punto a cui è scorsa la pagina mostrata.
     fn spot(&self) -> Spot {
         let row = self.ui.get_page_top_row();
-        let name = usize::try_from(row).ok().and_then(|r| self.page.data.get(r)).and_then(spot_name);
+        let name = usize::try_from(row).ok().and_then(|r| spot_name(self.page.data.get(r)?, self.page.acts.get(r)));
         Spot { y: -self.ui.get_page_y(), row, offset: self.ui.get_page_top_y(), name }
     }
 
@@ -621,7 +632,7 @@ impl App {
             None => self.render_scrolled(spot.y),
             Some(row) => {
                 self.render_scrolled(0.0);
-                self.ui.invoke_show_page_row(spot.find(row, &self.page.data), spot.offset);
+                self.ui.invoke_show_page_row(spot.find(row, &self.page.data, &self.page.acts), spot.offset);
             }
         }
     }
@@ -650,6 +661,7 @@ impl App {
 
     /// Rifà la pagina mostrata (solo le righe cambiate arrivano a Slint).
     pub fn render(&mut self) {
+        self.np().set_speed_label(if self.settings.speed == 1.0 { SharedString::new() } else { crate::speed::label(self.settings.speed).into() });
         let mut built = self.build();
         built.bottom_inset(self.now.queue.current.is_some());
         let ui = self.ui.clone_strong();
@@ -861,7 +873,9 @@ pub fn run(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<(), slint::
         _ => Settings::load_from(&Settings::path()).gpu(),
     };
     let renderer = if gpu { "femtovg" } else { "software" };
-    if let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer.into()).select() {
+    if player_shots::headless() {
+        player_shots::install()?;
+    } else if let Err(e) = slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer.into()).select() {
         diag::log(format!("UI: renderer {renderer} non disponibile ({e}), uso software"));
         slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
     }
@@ -995,7 +1009,7 @@ fn run_window(ui: AppWindow) -> Result<(), slint::PlatformError> {
     });
     // Barra del titolo del tema e «Segui il sistema»: serve la finestra di Windows, che nasce col
     // ciclo degli eventi.
-    hook_window(50);
+    if !player_shots::headless() { hook_window(50); }
     // Tasti multimediali della tastiera (anche a finestra in secondo piano).
     if !diag::shots() {
         crate::win::media_keys(|k| {
@@ -1008,13 +1022,15 @@ fn run_window(ui: AppWindow) -> Result<(), slint::PlatformError> {
     }
     // Playlist importate da YouTube: si allineano a quella online poco dopo l'avvio e poi ogni
     // mezz'ora con l'app aperta (ytsync.rs).
-    std::thread::spawn(|| {
-        std::thread::sleep(Duration::from_secs(20));
-        loop {
-            let _ = slint::invoke_from_event_loop(|| with_app(|app| app.sync_yt_playlists(None, crate::ytsync::PERIOD)));
-            std::thread::sleep(crate::ytsync::PERIOD);
-        }
-    });
+    if !diag::shots() {
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(20));
+            loop {
+                let _ = slint::invoke_from_event_loop(|| with_app(|app| app.sync_yt_playlists(None, crate::ytsync::PERIOD)));
+                std::thread::sleep(crate::ytsync::PERIOD);
+            }
+        });
+    }
     if let Some(q) = std::env::var_os("HYBRIS_DEMO") {
         let q = q.to_string_lossy().to_string();
         with_app(move |app| app.demo(q));
@@ -1072,9 +1088,11 @@ fn run_window(ui: AppWindow) -> Result<(), slint::PlatformError> {
 /// il player e salva un PNG di ognuna, per confrontarle con il tablet. Poi l'app si chiude.
 fn shots(ui: &AppWindow, dir: PathBuf) {
     let _ = std::fs::create_dir_all(&dir);
-    let steps: Vec<(&'static str, u64)> = vec![
-        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-tag", 2), ("lista-caricamento", 2), ("lista-errore", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("artista-poco", 2), ("album", 8), ("artista-torna", 3), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2), ("finto", 3), ("player", 5), ("finto-menu", 2), ("schede", 3), ("testo", 3), ("pannello", 3), ("pannello-giu", 2), ("coda", 5), ("coda-giu", 4), ("fine", 1),
+    let mut steps: Vec<(&'static str, u64)> = vec![
+        ("home", 9), ("cerca", 4), ("cerca-recenti", 3), ("cerca-suggerimenti", 6), ("categoria", 6), ("ricerca", 6), ("libreria", 3), ("libreria-elenco", 3), ("libreria-piu", 2), ("libreria-altro", 2), ("cronologia", 3), ("lista", 3), ("ordina", 2), ("ordina-inverso", 2), ("casuale-spento", 2), ("casuale-attivo", 2), ("lista-menu", 2), ("lista-cerca", 2), ("lista-modifica", 2), ("lista-tag", 2), ("lista-caricamento", 2), ("lista-errore", 2), ("lista-vuota", 2), ("lista-uno", 2), ("lista-titolo", 3), ("lista-mille", 4), ("lista-mille-giu", 3), ("statistiche", 3), ("statistiche-giu", 2), ("statistiche-sempre", 3), ("cerca-artista", 6), ("artista", 9), ("artista-giu", 2), ("artista-poco", 2), ("album", 8), ("artista-torna", 3), ("cerca-podcast", 6), ("podcast", 9), ("lista-sel", 3), ("lista-attiva", 8), ("lista-pausa", 3), ("impostazioni", 3), ("aspetto", 3), ("aspetto-giu", 2), ("suono", 3), ("suono-giu", 2), ("info", 2), ("info-verifica", 6), ("onedrive", 3), ("onedrive-attivo", 2), ("avvio", 2), ("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2),
     ];
+    steps.extend(player_shots::STEPS.iter().map(|&name| (name, 2)));
+    steps.push(("fine", 1));
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
         Ok(only) => steps.into_iter().filter(|s| s.0 == "home" || s.0 == "fine" || only.split(',').any(|o| o.trim() == s.0)).collect(),
@@ -1096,6 +1114,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     if std::env::var_os("HYBRIS_SHOTS_PANEL").is_some() {
         let np = ui.global::<NowPlaying>();
         np.set_has_current(true);
+        np.set_source("Viaggio in auto".into());
         np.set_title("Canzone di prova".into());
         np.set_artist("Artista di prova".into());
     }
@@ -1123,7 +1142,8 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     let weak = ui.as_weak();
     fn go(weak: slint::Weak<AppWindow>, dir: PathBuf, steps: std::rc::Rc<Vec<(&'static str, u64)>>, i: usize, restore_y: Option<f32>) {
         let Some((name, wait)) = steps.get(i).copied() else { return };
-        slint::Timer::single_shot(Duration::from_secs(wait), move || {
+        let delay = if player_shots::headless() { Duration::from_millis(450) } else { Duration::from_secs(wait) };
+        slint::Timer::single_shot(delay, move || {
             let Some(ui) = weak.upgrade() else { return };
             if name == "fine" {
                 let _ = slint::quit_event_loop();
@@ -1164,6 +1184,10 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 });
             }
             let mut restore_y = None;
+            // Anche con ONLY il passo successivo non deve ereditare la conferma di eliminazione.
+            if ui.global::<DialogState>().get_open() {
+                with_app(|app| app.close_dialog());
+            }
             // Prepara la schermata successiva.
             match steps.get(i + 1).map(|s| s.0) {
                 Some("cerca") => with_app(|app| app.set_tab(1)),
@@ -1384,7 +1408,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                         app.open_dialog(actions::Dialog::DeletePlaylist { uid: p.uid, name: p.name });
                     }
                 }),
-                Some("collegamenti") => with_app(|app| {
+                Some("collegamenti") if !diag::offline_shots() => with_app(|app| {
                     app.close_dialog();
                     if let Some(t) = app.lib.recent(1).first() {
                         app.show_links(t);
@@ -1401,31 +1425,14 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 }
                 Some("avviso") => {
                     ui.global::<StoryState>().set_open(false);
+                    ui.set_show_full(false);
+                    ui.set_show_queue(false);
                     with_app(|app| {
                         app.back();
                         app.set_tab(0);
                         app.toast("Avviso di prova");
                     });
                 }
-                // Senza audio: mini player, player, testo e pannello con un brano finto.
-                Some("finto") => {
-                    with_app(|app| app.set_tab(0));
-                    let np = ui.global::<NowPlaying>();
-                    np.set_has_current(true);
-                    np.set_title("Canzone di prova con un titolo un po' lungo".into());
-                    np.set_artist("Artista di prova".into());
-                    np.set_position_text("1:05".into());
-                    np.set_progress(0.295);
-                    with_app(|app| app.now.sleep = sleep::Sleep::minutes(15, std::time::Instant::now()));
-                    np.set_duration_text("3:40".into());
-                    np.set_favorite(true);
-                    np.set_has_next(true);
-                    let tone = theme::player_tone(Rgb(0x20, 0x60, 0xC0));
-                    set_player_tone(&np, tone);
-                }
-                Some("finto-menu") => with_app(|app| {
-                    app.open_menu_shot();
-                }),
                 Some("lingua") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Language))),
                 Some("paese") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Country))),
                 Some("suono") => with_app(|app| app.open_target(pages::Target::Settings(SettingsPage::Sound))),
@@ -1438,33 +1445,26 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     app.close_dialog();
                     app.cloud_shots_state();
                 }),
+                Some(step) if (player_shots::STEPS.contains(&step) || step == "collegamenti") && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none() => {
+                    with_app(move |app| player_shots::prepare(app, step));
+                }
                 Some("player") => {
-                    with_app(|app| app.close_menu());
-                    with_app(|app| {
-                        app.back();
-                        app.back();
-                    });
-                    with_app(|app| app.set_tab(0));
                     ui.set_show_full(true);
                     ui.invoke_player_opened(true);
                 }
+                Some("finto-menu") => with_app(|app| app.open_menu_shot()),
                 Some("schede") => {
                     with_app(|app| app.close_menu());
                     ui.global::<NowPlaying>().set_shots_scroll(ui.window().size().height as f32 / ui.window().scale_factor() - 120.0);
                 }
-                Some("testo") => {
-                    ui.global::<NowPlaying>().set_shots_scroll(0.0);
-                    ui.global::<NowPlaying>().invoke_lyrics_toggled();
-                }
-                // Di nuovo la Home: col testo caricato il pannello a destra mostra l'anteprima.
+                Some("testo") => ui.global::<NowPlaying>().invoke_lyrics_toggled(),
                 Some("pannello") => {
-                    ui.global::<NowPlaying>().invoke_lyrics_toggled();
+                    ui.global::<NowPlaying>().set_lyrics_open(false);
                     ui.set_show_full(false);
                     ui.invoke_player_opened(false);
                 }
                 Some("pannello-giu") => ui.global::<NowPlaying>().set_shots_scroll(560.0),
                 Some("coda") => {
-                    with_app(|app| app.close_menu());
                     ui.set_show_queue(true);
                     ui.invoke_queue_opened(true);
                 }
@@ -1472,6 +1472,8 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                 Some("suono-giu") => ui.set_page_y(-500.0),
                 _ => {}
             }
+            // Il renderer in memoria non ha un compositor che esegua il primo layout.
+            if player_shots::headless() { let _ = ui.window().take_snapshot(); }
             go(weak, dir, steps, i + 1, restore_y);
         });
     }
@@ -1550,14 +1552,19 @@ mod tests {
     #[test]
     fn spot_follows_the_row_when_others_appear_above() {
         let row = |title: &str| model::B { title: title.into(), ..Default::default() };
-        let spot = |i: i32, title: &str| Spot { y: 300.0, row: i, offset: -20.0, name: spot_name(&row(title)) };
+        let spot = |i: i32, title: &str| Spot { y: 300.0, row: i, offset: -20.0, name: spot_name(&row(title), None) };
         let page = [row("Ascoltati"), row("Mix"), row(""), row("Tendenze"), row("Uscite")];
-        assert_eq!(spot(1, "Tendenze").find(1, &page), 3, "due righe nuove sopra");
-        assert_eq!(spot(3, "Sparita").find(3, &page), 3, "riga tolta: stesso indice");
-        assert_eq!(spot(9, "").find(9, &page), 4, "pagina più corta");
+        assert_eq!(spot(1, "Tendenze").find(1, &page, &[]), 3, "due righe nuove sopra");
+        assert_eq!(spot(3, "Sparita").find(3, &page, &[]), 3, "riga tolta: stesso indice");
+        assert_eq!(spot(9, "").find(9, &page, &[]), 4, "pagina più corta");
         // Lo stesso brano due volte: vale la copia più vicina.
         let twice = [row("A"), row("B"), row("A"), row("C")];
-        assert_eq!(spot(3, "A").find(3, &twice), 2);
+        assert_eq!(spot(3, "A").find(3, &twice, &[]), 2);
+        // Due playlist con lo stesso nome, quella in cima rinominata: resta lei.
+        let open = |uid: &str| Act::Open(Target::Local(uid.into()));
+        let (before, acts) = ([row("X"), row("Uguale"), row("Y"), row("Uguale")], [open("x"), open("uno"), open("y"), open("due")]);
+        let first = Spot { y: 300.0, row: 1, offset: 0.0, name: spot_name(&before[1], acts.get(1)) };
+        assert_eq!(first.find(1, &[row("X"), row("Nuovo"), row("Y"), row("Uguale")], &acts), 1);
         assert_eq!(Spot::default().target(), None);
     }
 
@@ -1571,13 +1578,12 @@ mod tests {
             std::fs::create_dir(&dir).unwrap();
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "gui::tests::detail_actions_and_shots_are_isolated", "--nocapture"])
-                .env("HYBRIS_DETAIL_TEST", "1").env("HYBRIS_SHOTS", &dir).env_remove("HYBRIS_SHOTS_PLAY")
+                .env("HYBRIS_DETAIL_TEST", "1").env("HYBRIS_SHOTS", &dir).env("HYBRIS_SHOTS_ONLY", "player").env_remove("HYBRIS_SHOTS_PLAY")
                 .env("APPDATA", &dir).env("LOCALAPPDATA", &dir).status().unwrap();
             assert!(status.success());
             let data = dir.join("Hybris");
             let files: Vec<_> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name()).collect();
-            assert_eq!(files, ["diagnostics.log"]);
-            std::fs::remove_file(data.join("diagnostics.log")).unwrap();
+            assert!(files.is_empty(), "modificati i dati della prova: {files:?}");
             std::fs::remove_dir(data).unwrap();
             std::fs::remove_dir(dir).unwrap();
             return;
@@ -1701,6 +1707,34 @@ mod tests {
         app.back();
         settle();
         assert_eq!(top_tile(&ui, &app.page.data), Some(tile));
+        // Il primo elemento della coda comprende l'intestazione. Il modello non perde gli indici
+        // neppure a metà lista e il menu della riga corrente non offre la rimozione.
+        player_shots::prepare(&mut app, "coda-mille");
+        settle();
+        assert_eq!(app.queue_list.data.len(), 1002);
+        assert!(ui.get_queue_y() < -1000.0);
+        for i in [0, 2, 502, 1001] {
+            app.on_menu("queue", "track", i, 0, 10.0, 10.0);
+            let remove = app.menu.iter().find_map(|m| match m.action {
+                actions::MenuAction::RemoveQueued(index, _) => Some(index),
+                _ => None,
+            });
+            assert_eq!(remove, if i == 0 { None } else { Some(i - 1) });
+        }
+        player_shots::prepare(&mut app, "timer");
+        app.on_act("dialog", "pick", 6, 0);
+        assert_eq!(app.now.sleep.selected(), Some(0));
+        app.open_dialog(actions::Dialog::Timer);
+        app.on_act("dialog", "pick", 7, 0);
+        assert!(!app.now.sleep.active());
+        player_shots::prepare(&mut app, "player-menu");
+        assert_eq!(app.menu.len(), 5);
+        app.menu_picked(4);
+        assert!(matches!(app.dialog, Some(actions::Dialog::Speed)));
+        app.on_act("dialog", "pick", 4, 0);
+        assert_eq!(app.settings.speed, 1.5);
+        assert!(!ui.global::<DialogState>().get_open());
+        assert_eq!(app.player.starts(), 0);
         app.rel.put("artist", vec![], 123);
         app.save_settings();
         crate::playlistcover::set(&uid, std::path::Path::new("cover.jpg")).unwrap();
@@ -1747,6 +1781,189 @@ mod tests {
         assert!(kotlin.contains("const val STROKE = 1.8f"));
         assert!(Glyph::default().outlined);
         assert_eq!(Glyph::default().weight, 1.8);
+    }
+
+    #[test]
+    fn player_resize_and_actions_in_memory() {
+        use slint::platform::{self, Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use std::{cell::Cell, rc::Rc};
+
+        struct Headless;
+        impl Platform for Headless {
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        platform::set_platform(Box::new(Headless)).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        let np = ui.global::<NowPlaying>();
+        np.set_has_current(true);
+        np.set_has_next(true);
+        np.set_links_state(2);
+        np.set_lyrics_state(4);
+        ui.set_show_full(true);
+        let draw = || {
+            platform::update_timers_and_animations();
+            ui.window().take_snapshot().unwrap();
+        };
+        let click = |x, y| {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+            ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        };
+        let key = |k: SharedString| {
+            ui.window().dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
+            ui.window().dispatch_event(WindowEvent::KeyReleased { text: k });
+        };
+        let hit = Rc::new(Cell::new(""));
+        macro_rules! watch {
+            ($callback:ident, $name:literal) => {{
+                let h = hit.clone();
+                np.$callback(move || h.set($name));
+            }};
+        }
+        watch!(on_prev, "prev");
+        watch!(on_next, "next");
+        watch!(on_toggle, "toggle");
+        watch!(on_shuffle_clicked, "shuffle");
+        watch!(on_repeat_clicked, "repeat");
+        watch!(on_speed_clicked, "speed");
+        watch!(on_add_to_playlist, "add");
+        watch!(on_favorite_clicked, "fav");
+        watch!(on_connect_clicked, "devices");
+        watch!(on_share_clicked, "share");
+        let h = hit.clone();
+        np.on_sleep_clicked(move |_, _| h.set("timer"));
+        let h = hit.clone();
+        np.on_download_clicked(move |_, _| h.set("download"));
+        let h = hit.clone();
+        np.on_seek(move |_| h.set("seek"));
+        let h = hit.clone();
+        np.on_volume_changed(move |_| h.set("volume"));
+        let h = hit.clone();
+        np.on_lyrics_toggled(move || h.set("lyrics"));
+        let check = |x, y, name| {
+            hit.set("");
+            click(x, y);
+            assert_eq!(hit.get(), name, "clic a {x},{y}");
+        };
+        // Il cambio di lato di un pixel non deve spostare di nuovo il layout al frame successivo.
+        for w in [699., 700., 701., 700., 699., 701.] {
+            ui.window().set_size(slint::LogicalSize::new(w, 700.));
+            for _ in 0..2 {
+                draw();
+                assert_eq!(np.invoke_landscape(w, 700.), w > 700.);
+                if w > 700. { check(530., 360., "toggle"); } else { check(350., 598., "toggle"); }
+            }
+        }
+        ui.window().set_size(slint::LogicalSize::new(1280., 860.));
+        draw();
+        for (x, y, name) in [
+            (674., 465., "shuffle"), (795., 465., "prev"), (930., 465., "toggle"),
+            (1065., 465., "next"), (1186., 465., "repeat"), (930., 390., "seek"),
+            (1090., 342., "add"), (1138., 342., "download"), (1186., 342., "fav"),
+            (674., 534., "devices"), (757., 534., "lyrics"), (839., 534., "timer"),
+            (922., 534., "share"), (1088., 534., "volume"),
+        ] { check(x, y, name); }
+        click(1005., 534.);
+        assert!(ui.get_show_queue());
+        key(Key::Escape.into());
+        assert!(!ui.get_show_queue() && ui.get_show_full());
+        ui.window().set_size(slint::LogicalSize::new(360., 800.));
+        np.set_speed_label("1,5×".into());
+        np.set_sleep_label("15:00".into());
+        draw();
+        check(130., 766., "speed");
+        check(182., 766., "volume");
+        check(80., 766., "timer");
+        hit.set("");
+        ui.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(240., 766.), delta_x: 0., delta_y: -24.,
+        });
+        assert_eq!(hit.get(), "volume", "rotella sulla barra stretta");
+        hit.set("");
+        key(" ".into());
+        assert_eq!(hit.get(), "toggle");
+
+        // Testo e pillola: i tre clic inviano sempre millisecondi, anche con la virgola.
+        np.set_lyrics_open(true);
+        np.set_lyrics_state(1);
+        np.set_lyrics_current(0);
+        np.set_lyrics(ModelRc::new(VecModel::from(vec![LyricLine { text: "Riga".into(), time_ms: 1100 }; 14])));
+        np.set_position_text("1:05".into());
+        np.set_remaining_text("-2:35".into());
+        let shift = Rc::new(Cell::new(1));
+        let offset = shift.clone();
+        np.on_lyrics_shift(move |ms| offset.set(ms));
+        draw();
+        for (x, expected) in [(70., -500), (290., 500), (180., 0)] {
+            click(x, 655.);
+            assert_eq!(shift.get(), expected);
+        }
+        let h = hit.clone();
+        np.on_lyrics_seek(move |ms| if ms == 1100 { h.set("line") });
+        check(50., 256., "line");
+        np.set_lyrics_open(false);
+
+        // Coda: gli indici inviati al bridge sono quelli delle righe, anche con un doppio clic.
+        let row = || Block { kind: BlockKind::Track, mode: 3, title: "Test".into(), ..Default::default() };
+        ui.set_queue_blocks(ModelRc::new(VecModel::from(vec![row(), row(), row()])));
+        let bridge = ui.global::<Bridge>();
+        let h = hit.clone();
+        bridge.on_act(move |list, kind, i, sub| {
+            assert_eq!(list, "queue");
+            assert_eq!(i, 0);
+            h.set(match (kind.as_str(), sub) {
+                ("play", 0) => "play",
+                ("remove", 0) => "remove",
+                ("move", 1) => "move",
+                _ => "unexpected",
+            });
+        });
+        let h = hit.clone();
+        bridge.on_menu(move |list, kind, i, _, _, _| {
+            if list == "queue" && kind == "track" && i == 0 { h.set("menu"); }
+        });
+        ui.set_show_queue(true);
+        draw();
+        check(100., 96., "play");
+        check(100., 96., "play");
+        check(278., 96., "remove");
+        let position = slint::LogicalPosition::new(100., 96.);
+        let button = PointerEventButton::Right;
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(hit.get(), "menu");
+        let button = PointerEventButton::Left;
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(334., 96.), button });
+        for y in [110., 130., 148.] {
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(334., y) });
+            draw();
+        }
+        let position = slint::LogicalPosition::new(334., 160.);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position });
+        ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
+        assert_eq!(hit.get(), "move");
+        key(Key::Escape.into());
+        let ds = ui.global::<DialogState>();
+        ds.set_has_input(true);
+        ds.set_open(true);
+        let h = hit.clone();
+        ds.on_accepted(move |text| if text == "a b" { h.set("enter") });
+        draw();
+        key("a".into());
+        key(" ".into());
+        key("b".into());
+        key(Key::Return.into());
+        assert_eq!(hit.get(), "enter");
+        ds.set_open(false);
+        ui.invoke_focus_keys();
+        key(Key::Escape.into());
+        assert!(!ui.get_show_full());
+        ui.hide().unwrap();
     }
 
     #[test]

@@ -64,10 +64,8 @@ pub enum MenuAction {
     /// Salva o togli una puntata da Libreria › Podcast.
     SaveEpisode(Track),
     Favorite(Track),
-    /// Timer di spegnimento: minuti (0 = fine del brano, None = disattiva).
-    Sleep(Option<u64>),
-    /// Velocità di riproduzione: None apre la scelta.
-    Speed(Option<f32>),
+    Downloading,
+    Speed,
     /// Menu ⋮ e copertina della playlist: la voce `back_action` con questo numero.
     Local(usize),
     /// "Aggiungi brani" dal menu della playlist.
@@ -76,7 +74,37 @@ pub enum MenuAction {
     DownloadAll,
 }
 
+impl MenuAction {
+    fn danger(&self) -> bool {
+        matches!(self, Self::Local(6) | Self::Delete(_) | Self::DeleteDownload(_) | Self::RemoveFrom(..) | Self::RemoveQueued(..))
+    }
+}
+
+fn speed_rows(speed: f32) -> Vec<B> {
+    crate::speed::STEPS.iter().map(|&s| {
+        let mut title = crate::speed::label(s);
+        if s == 1.0 {
+            title = format!("{title} ({})", tr("normale"));
+        }
+        B { kind: K::Radio, title, current: s == speed, ..Default::default() }
+    }).collect()
+}
+
+fn timer_rows(timer: &super::sleep::Sleep) -> Vec<B> {
+    use super::sleep::{PRESETS, preset_label};
+    PRESETS.into_iter().map(Some).chain([Some(0), None]).map(|m| {
+        let title = match m {
+            None => tr("Spento").into(),
+            Some(0) => tr("Fine del brano").into(),
+            Some(m) => preset_label(m),
+        };
+        B { kind: K::Radio, title, current: timer.selected() == m, ..Default::default() }
+    }).collect()
+}
+
 pub enum Dialog {
+    Timer,
+    Speed,
     /// `move_from`: playlist da cui togliere i brani una volta creata (Crea e sposta).
     NewPlaylist { tracks: Vec<Track>, move_from: Option<String> },
     Rename { uid: String },
@@ -231,8 +259,8 @@ impl App {
                 Download(_) => icons.get_download(),
                 Favorite(t) => if self.lib.is_favorite(&t.id) { icons.get_heart_solid() } else { icons.get_heart() },
                 SaveEpisode(t) => if self.lib.is_saved_episode(&t.id) { icons.get_bookmark_solid() } else { icons.get_bookmark() },
-                Speed(None) => icons.get_speed(),
-                Sleep(_) | Speed(Some(_)) => icons.get_none(),
+                Speed => icons.get_speed(),
+                Downloading => icons.get_none(),
                 Local(i) => match i {
                     1 => icons.get_select(),
                     2 => icons.get_drag(),
@@ -253,7 +281,10 @@ impl App {
                     accessible_label = format!("{}, {}", m.label, tr(if st.descending { "Decrescente" } else { "Crescente" }));
                 }
             }
-            super::MenuEntry { label: m.label.as_str().into(), icon, trailing, accessible_label: accessible_label.into() }
+            super::MenuEntry {
+                label: m.label.as_str().into(), icon, trailing, accessible_label: accessible_label.into(),
+                danger: m.action.danger(), busy: matches!(m.action, Downloading),
+            }
         }).collect();
         ms.set_heading(match items.first().map(|m| &m.action) {
             Some(MenuAction::Sort(..)) => tr("Ordina per").into(),
@@ -318,7 +349,9 @@ impl App {
                 ];
                 if crate::store::is_offline(&trk.id) {
                     v.push(MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(trk.clone()) });
-                } else if !crate::store::is_downloading(&trk.id) {
+                } else if crate::store::is_downloading(&trk.id) {
+                    v.push(MenuItem { label: tr("Download in corso…").into(), action: MenuAction::Downloading });
+                } else {
                     v.push(MenuItem { label: tr("Scarica offline").into(), action: MenuAction::Download(trk.clone()) });
                 }
                 match &t.origin {
@@ -357,7 +390,7 @@ impl App {
             "more" => {
                 let mut v = Vec::new();
                 if crate::store::is_downloading(&t.id) {
-                    // "Download in corso…" su Android è una voce spenta: qui semplicemente non c'è.
+                    v.push(MenuItem { label: tr("Download in corso…").into(), action: MenuAction::Downloading });
                 } else if crate::store::is_offline(&t.id) {
                     v.push(MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(t.clone()) });
                 } else {
@@ -366,38 +399,22 @@ impl App {
                 v.push(MenuItem { label: tr("Aggiungi a playlist").into(), action: MenuAction::AddTo(t.clone()) });
                 v.push(MenuItem { label: tr("Modifica tag").into(), action: MenuAction::Tags(t.clone()) });
                 v.push(MenuItem { label: tr("Vai all'artista o all'album").into(), action: MenuAction::Links(t) });
-                v.push(MenuItem { label: tf!("Velocità: {}", crate::speed::label(self.settings.speed)), action: MenuAction::Speed(None) });
+                v.push(MenuItem { label: tf!("Velocità: {}", crate::speed::label(self.settings.speed)), action: MenuAction::Speed });
                 v
             }
-            "speed" => crate::speed::STEPS
-                .iter()
-                .map(|&s| {
-                    let mut label = crate::speed::label(s);
-                    if s == 1.0 {
-                        label = format!("{label} ({})", tr("normale"));
-                    }
-                    if s == self.settings.speed {
-                        label = tf!("{} (in uso)", label);
-                    }
-                    MenuItem { label, action: MenuAction::Speed(Some(s)) }
-                })
-                .collect(),
+            "speed" => return self.open_dialog(Dialog::Speed),
             // Brano già offline: il tocco sul download chiede prima di eliminarlo.
             "download" => vec![MenuItem { label: tr("Elimina download").into(), action: MenuAction::DeleteDownload(t) }],
-            "sleep" => {
-                let mut v: Vec<MenuItem> = super::sleep::PRESETS.iter().map(|&m| MenuItem { label: super::sleep::preset_label(m), action: MenuAction::Sleep(Some(m)) }).collect();
-                v.push(MenuItem { label: tr("Fine del brano").into(), action: MenuAction::Sleep(Some(0)) });
-                if self.now.sleep.active() {
-                    v.push(MenuItem { label: tr("Disattiva timer").into(), action: MenuAction::Sleep(None) });
-                }
-                v
-            }
+            "sleep" => return self.open_dialog(Dialog::Timer),
             _ => return,
         };
         self.open_menu(items, x, y);
     }
 
     pub fn menu_picked(&mut self, i: usize) {
+        if self.menu.get(i).is_some_and(|m| matches!(m.action, MenuAction::Downloading)) {
+            return;
+        }
         let items = std::mem::take(&mut self.menu);
         self.ui.global::<MenuState>().set_open(false);
         let Some(item) = items.into_iter().nth(i) else { return };
@@ -439,32 +456,8 @@ impl App {
             MenuAction::Download(t) => self.download_tracks(vec![t]),
             MenuAction::Favorite(t) => self.toggle_favorite(&t),
             MenuAction::SaveEpisode(t) => self.toggle_saved(&t),
-            MenuAction::Speed(None) => {
-                let ms = self.ui.global::<MenuState>();
-                let (x, y) = (ms.get_x(), ms.get_y());
-                self.open_player_menu("speed", x, y);
-            }
-            MenuAction::Speed(Some(s)) => {
-                let s = crate::speed::clamp(s);
-                self.settings.speed = s;
-                self.save_settings();
-                self.player.send(Cmd::Speed(s));
-                self.toast(if s == 1.0 { tr("Velocità normale").to_string() } else { tf!("Velocità {}: vale finché non la cambi", crate::speed::label(s)) });
-                self.render();
-            }
-            MenuAction::Sleep(m) => {
-                use super::sleep::{preset_label, Sleep};
-                self.now.sleep = match m {
-                    None => Sleep::Off,
-                    Some(0) => Sleep::EndOfTrack(self.now.current_id.clone()),
-                    Some(m) => Sleep::minutes(m, std::time::Instant::now()),
-                };
-                self.toast(match m {
-                    None => tr("Timer disattivato").to_string(),
-                    Some(0) => tr("La musica va in pausa alla fine del brano").to_string(),
-                    Some(m) => tf!("La musica va in pausa tra {}", preset_label(m)),
-                });
-            }
+            MenuAction::Speed => self.open_dialog(Dialog::Speed),
+            MenuAction::Downloading => {}
             MenuAction::DeleteDownload(t) => {
                 if crate::store::delete_offline(&t.id) {
                     diag::log(format!("Offline: {} eliminato", t.id));
@@ -981,6 +974,30 @@ impl App {
                 self.toast(if self.settings.eq_on { tr("Equalizzatore acceso") } else { tr("Equalizzatore spento") });
             }
             ("autoeq", "button") => self.open_autoeq(),
+            ("speed-pick", _) if matches!(self.dialog, Some(Dialog::Speed)) => {
+                let Some(&speed) = crate::speed::STEPS.get(j) else { return };
+                self.close_dialog();
+                self.settings.speed = speed;
+                self.save_settings();
+                self.player.send(Cmd::Speed(speed));
+                self.toast(if speed == 1.0 { tr("Velocità normale").to_string() } else { tf!("Velocità {}: vale finché non la cambi", crate::speed::label(speed)) });
+                self.render();
+            }
+            ("timer-pick", _) if matches!(self.dialog, Some(Dialog::Timer)) => {
+                use super::sleep::{PRESETS, Sleep};
+                let now = std::time::Instant::now();
+                self.now.sleep = match PRESETS.get(j) {
+                    Some(&m) => Sleep::minutes(m, now),
+                    None if j == PRESETS.len() => Sleep::EndOfTrack(self.now.current_id.clone()),
+                    None if j == PRESETS.len() + 1 => Sleep::Off,
+                    None => return,
+                };
+                self.close_dialog();
+                match PRESETS.get(j) {
+                    Some(&m) => self.toast(tf!("La musica va in pausa tra {}", super::sleep::preset_label(m))),
+                    None => self.toast(self.now.sleep.description(now)),
+                }
+            }
             ("autoeq-pick", _) => self.autoeq_pick(j),
             ("eq-preset", "chip") => {
                 if let Some((_, name, g)) = crate::dsp::PRESETS.get(j) {
@@ -1990,6 +2007,16 @@ impl App {
         let mut blocks: Vec<B> = Vec::new();
         let mut acts: Vec<Act> = Vec::new();
         let (style, title, body, input, placeholder, confirm, danger, cancel) = match d {
+            Dialog::Timer => {
+                blocks = timer_rows(&self.now.sleep);
+                acts.extend((0..blocks.len()).map(|i| Act::KeyN("timer-pick", i)));
+                (2, tr("Timer di spegnimento").into(), self.now.sleep.description(std::time::Instant::now()), false, "", "", false, tr("Annulla"))
+            }
+            Dialog::Speed => {
+                blocks = speed_rows(self.settings.speed);
+                acts.extend((0..blocks.len()).map(|i| Act::KeyN("speed-pick", i)));
+                (2, tr("Velocità di riproduzione").into(), tr("Vale per tutto quello che ascolti finché non la cambi; il tono della voce resta lo stesso.").into(), false, "", "", false, tr("Annulla"))
+            }
             Dialog::NewPlaylist { .. } => (0, tr("Nuova playlist").to_string(), String::new(), true, tr("Nome della playlist"), tr("Crea"), false, tr("Annulla")),
             Dialog::Rename { .. } => (0, tr("Rinomina playlist").into(), String::new(), true, tr("Nome della playlist"), tr("Salva"), false, tr("Annulla")),
             Dialog::DeletePlaylist { name, .. } => (0, tr("Eliminare la playlist?").into(), tf!("\"{name}\" verrà rimossa. I preferiti restano."; name = name), false, "", tr("Elimina"), true, tr("Annulla")),
@@ -2006,7 +2033,7 @@ impl App {
             Dialog::Import { busy, .. } => (0, tr("Importa playlist").into(), tr("Incolla il link di una playlist pubblica YouTube o Spotify.").into(), !*busy, "https://…", if *busy { "" } else { tr("Importa") }, false, tr("Annulla")),
             Dialog::AddTo { move_from, .. } => {
                 let moving = move_from.is_some();
-                blocks.push(B { kind: K::Browse, title: if moving { tr("Crea e sposta").into() } else { tr("Nuova playlist").into() }, icon: Ic::Add, ..Default::default() });
+                blocks.push(B { kind: K::Browse, title: if moving { tr("Crea e sposta").into() } else { tr("Nuova playlist").into() }, extra: if moving { tr("Crea e sposta").into() } else { tr("Nuova playlist").into() }, icon: Ic::Add, ..Default::default() });
                 acts.push(Act::Key("addto-new"));
                 for p in self.lib.playlists().into_iter().filter(|p| move_from.as_deref() != Some(p.uid.as_str())) {
                     blocks.push(B { kind: K::Browse, title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() });
@@ -2101,6 +2128,19 @@ impl App {
                 (0, skipped_title(&rows), tr("Non trovati su YouTube Music durante l'importazione.").into(), false, "", tr("Non mostrare più"), false, tr("Chiudi"))
             }
         };
+        ds.set_links(matches!(d, Dialog::Links { .. }));
+        ds.set_devices(matches!(d, Dialog::Devices));
+        // Larghezza utile dei testi di una riga (OptionRow): serve a contare le righe a capo.
+        let line = (self.ui.window().size().width as f32 / self.ui.window().scale_factor() - 32.0).min(480.0) - 88.0;
+        ds.set_rows_height(blocks.iter().map(|b| match b.kind {
+            K::Browse if matches!(d, Dialog::Devices) => {
+                let lines = |s: &str, char_w: f32| (s.chars().count() as f32 * char_w / line).ceil();
+                (18.0 + 20.0 * lines(&b.title, 7.9) + 16.0 * lines(&b.subtitle, 6.6)).max(52.0)
+            }
+            K::Radio if b.subtitle.is_empty() => 50.0,
+            K::Text | K::Chips | K::Pills => 48.0,
+            _ => 72.0,
+        }).sum());
         ds.set_style(style);
         ds.set_title(title.into());
         ds.set_body(body.into());
@@ -2288,7 +2328,7 @@ impl App {
 
     // ------------------------------------------------------------------ importazione
 
-    fn open_import(&mut self) {
+    pub(super) fn open_import(&mut self) {
         self.open_dialog(Dialog::Import { cancel: Arc::new(AtomicBool::new(false)), busy: false });
     }
 
@@ -2867,6 +2907,36 @@ mod tests {
 
     fn song(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn player_choices_have_exactly_one_selection() {
+        use super::super::sleep::{Sleep, PRESETS};
+        let selected = |rows: Vec<B>| rows.into_iter().enumerate().filter(|(_, b)| b.current).map(|(i, _)| i).collect::<Vec<_>>();
+        for (i, &s) in crate::speed::STEPS.iter().enumerate() {
+            assert_eq!(selected(speed_rows(s)), [i]);
+        }
+        assert!(speed_rows(1.5)[2].title.contains(tr("normale")));
+        for (i, m) in PRESETS.into_iter().enumerate() {
+            let at = std::time::Instant::now();
+            let timer = Sleep::minutes(m, at);
+            let later = at + std::time::Duration::from_secs(61);
+            assert!(timer.description(later).contains(&timer.label(later)));
+            assert_eq!(selected(timer_rows(&timer)), [i]);
+        }
+        assert_eq!(selected(timer_rows(&Sleep::EndOfTrack("a".into()))), [6]);
+        assert_eq!(selected(timer_rows(&Sleep::Off)), [7]);
+    }
+
+    #[test]
+    fn danger_follows_the_action_not_the_translation() {
+        use MenuAction::*;
+        for action in [Delete("a".into()), Local(6), RemoveFrom("a".into(), song("b")), RemoveQueued(1, "b".into()), DeleteDownload(song("a"))] {
+            assert!(action.danger());
+        }
+        for action in [Speed, Downloading, Download(song("a")), Local(5), AddTo(song("a"))] {
+            assert!(!action.danger());
+        }
     }
 
     #[test]

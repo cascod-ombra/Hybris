@@ -149,10 +149,12 @@ impl App {
     /// Timer di spegnimento: pausa quando scade (anche con il player chiuso).
     fn sleep_tick(&mut self) {
         let at = Instant::now();
+        let timer_open = matches!(self.dialog, Some(super::actions::Dialog::Timer));
         if self.now.sleep.active() {
             let s = self.player.status();
             if self.now.sleep.due(at, &self.now.current_id, s.position_ms, s.duration_ms) {
                 self.now.sleep = super::sleep::Sleep::Off;
+                if timer_open { self.show_dialog(); }
                 if s.state == PlayState::Playing {
                     self.player.send(Cmd::Toggle);
                 }
@@ -161,7 +163,11 @@ impl App {
             }
         }
         let np = self.np();
-        np.set_sleep_label(self.now.sleep.label(at).into());
+        let label = self.now.sleep.label(at);
+        if timer_open && np.get_sleep_label() != label.as_str() {
+            self.ui.global::<super::DialogState>().set_body(self.now.sleep.description(at).into());
+        }
+        np.set_sleep_label(label.into());
         np.set_sleep_active(self.now.sleep.active());
     }
 
@@ -469,8 +475,6 @@ impl App {
         let empty = Default::default();
         if let Some(c) = qv.current {
             let t = &qv.items[c].track;
-            blocks.push(B::titled(K::Section, tr("In riproduzione")));
-            acts.push(Act::None);
             let mut b = track_block(t, true, self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
             b.meta = String::new();
             blocks.push(b);
@@ -478,13 +482,22 @@ impl App {
         }
         let start = qv.current.map(|c| c + 1).unwrap_or(0);
         let upcoming: Vec<Track> = qv.items.iter().skip(start).map(|q| q.track.clone()).collect();
-        blocks.push(B::titled(K::Section, if upcoming.is_empty() { tr("Nessun brano dopo questo").to_string() } else { tf!("Prossimi · {}", count_label(upcoming.len())) }));
+        // Coda finita: se poi arrivano altri brani la lista riparte dall'inizio, non dal vecchio punto.
+        if upcoming.is_empty() {
+            self.ui.set_queue_y(0.0);
+        }
+        blocks.push(if upcoming.is_empty() {
+            B { kind: K::Section, title: tr("Nessun brano dopo questo").into(), flag: true, ..Default::default() }
+        } else {
+            B::titled(K::Section, tf!("Prossimi · {}", count_label(upcoming.len())))
+        });
         acts.push(Act::None);
         let list = Rc::new(upcoming);
         let src: Rc<str> = qv.source.as_str().into();
         for (i, t) in list.iter().enumerate() {
             let mut b = track_block(t, false, self.lib.is_favorite(&t.id), tagmap.get(&t.id).unwrap_or(&empty));
             b.mode = 3;
+            b.meta.clear();
             blocks.push(b);
             acts.push(Act::Track(TrackAct { list: list.clone(), index: i, source: src.clone(), origin: Origin::Queue(start + i), filtered: false }));
         }
@@ -716,14 +729,17 @@ impl App {
     /// sincronizzato (pannello o anteprima nella scheda).
     fn lyrics_tick(&mut self) {
         let np = self.np();
-        let visible = self.cards_shown() && !self.now.lyrics.lines.is_empty();
+        let visible = self.cards_shown() && !self.ui.get_show_queue() && !self.now.lyrics.lines.is_empty();
         if !visible {
             if self.now.lyrics.timer.running() {
                 self.now.lyrics.timer.stop();
             }
             return;
         }
-        if !self.now.lyrics.timer.running() {
+        // In pausa basta il tick già esistente (anche per un seek a brano fermo).
+        if !np.get_playing() {
+            if self.now.lyrics.timer.running() { self.now.lyrics.timer.stop(); }
+        } else if !self.now.lyrics.timer.running() {
             self.now.lyrics.timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(LYRICS_TICK_MS), || with_app(|app| app.lyrics_tick()));
         }
         let Some(pos) = self.player.heard_ms() else { return };
@@ -733,6 +749,22 @@ impl App {
             self.now.lyrics.current = i;
             self.set_lyrics_preview(super::playercards::preview_synced(&self.now.lyrics.lines, i));
         }
+    }
+
+    pub(super) fn player_shot_content(&mut self, track: &Track) {
+        self.now.cover_url = Some(track.thumbnail.clone());
+        self.show_now_cover(&track.thumbnail, true);
+        let lines = [
+            "Sul vetro appannato", "una linea sottile", "l’ultima luce del porto", "si spegne alle sei",
+            "Sulla strada di casa", "le finestre si accendono", "e il vento solleva le foglie",
+            "Una curva, un lampione", "poi la piazza deserta", "Il rumore dei passi", "arriva da lontano",
+            "Le colline sul fondo", "disegnano il cielo", "fra le case di pietra", "e il mare di sera",
+        ].into_iter().enumerate().map(|(i, s)| LrcLine { time_ms: 45_000 + i as i64 * 5_000, text: s.into() }).collect();
+        self.now.lyrics.track_id = track.id.clone();
+        self.show_lyrics(LyricsResult::Synced { lines, offset_ms: 0, version_diff_sec: 0.0 });
+        self.now.lyrics.current = 4;
+        self.np().set_lyrics_current(4);
+        self.set_lyrics_preview(super::playercards::preview_synced(&self.now.lyrics.lines, 4));
     }
 
     fn show_lyrics(&mut self, r: LyricsResult) {
@@ -862,6 +894,7 @@ pub fn wire(ui: &AppWindow) {
         })
     });
     np.on_more_clicked(|x, y| with_app(move |app| app.open_player_menu("more", x, y)));
+    np.on_speed_clicked(|| with_app(|app| app.open_player_menu("speed", 0.0, 0.0)));
     np.on_sleep_clicked(|x, y| with_app(move |app| app.open_player_menu("sleep", x, y)));
     // Download: un tocco scarica; se è già offline chiede prima di eliminarlo.
     np.on_download_clicked(|x, y| {

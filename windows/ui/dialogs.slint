@@ -5,10 +5,10 @@
 import { ListView, ScrollView } from "std-widgets.slint";
 import { Theme, Glyph, Icons, Bridge } from "theme.slint";
 import { LinkRow } from "player.slint";
-import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field } from "components.slint";
-import { Block, Card, BlockView } from "blocks.slint";
+import { Icon, Spinner, IconBtn, Cover, Pill, TextBtn, Field, GlassSurface } from "components.slint";
+import { Block, Card, BlockView, BlockKind } from "blocks.slint";
 
-export struct MenuEntry { label: string, icon: Glyph, trailing: Glyph, accessible-label: string }
+export struct MenuEntry { label: string, icon: Glyph, trailing: Glyph, accessible-label: string, danger: bool, busy: bool }
 
 export global MenuState {
     in-out property <bool> open;
@@ -21,7 +21,10 @@ export global MenuState {
 
 export global DialogState {
     in-out property <bool> open;
-    // 0 finestra al centro, 1 schermo intero (aggiungi brani), 2 pannello in basso (link)
+    // 0 avviso, 1 ricerca ampia, 2 foglio. Solo gli artisti hanno Segui e Salva.
+    in-out property <bool> links;
+    in-out property <bool> devices;
+    in-out property <length> rows-height;
     in-out property <int> style;
     in-out property <string> title;
     in-out property <string> body;
@@ -68,9 +71,11 @@ export global ToastState {
 }
 
 export component MenuOverlay inherits Rectangle {
-    property <length> menu-w: min(root.width - 16px, max(260px, menu-col.preferred-width));
+    in property <float> reveal;
+    property <length> menu-w: min(root.width - 16px, max(220px, menu-col.preferred-width));
     property <length> menu-h: MenuState.items.length * 48px + 16px + (MenuState.heading != "" ? 28px : 0px);
     TouchArea {
+        enabled: MenuState.open;
         clicked => { MenuState.open = false; }
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down && e.button == PointerEventButton.right) {
@@ -78,20 +83,16 @@ export component MenuOverlay inherits Rectangle {
             }
         }
     }
-    Rectangle {
+    GlassSurface {
+        opacity: root.reveal;
         x: clamp(MenuState.x - root.menu-w + 24px, 8px, root.width - root.menu-w - 8px);
         y: MenuState.y + root.menu-h + 8px > root.height ? max(8px, MenuState.y - root.menu-h) : MenuState.y;
         width: root.menu-w;
         height: root.menu-h;
-        border-radius: 12px;
-        // Menu di Android: CardSurface nei chiari; negli scuri il rilievo, per staccare dal fondo.
-        background: Theme.light ? Theme.card : Theme.elevated;
-        border-width: Theme.light ? 1px : 0px;
-        border-color: Theme.outline;
-        drop-shadow-blur: 16px;
-        drop-shadow-color: Theme.light ? #00000040 : #00000099;
+        border-radius: 20px;
+        drop-shadow-blur: 8px;
         accessible-role: list;
-        TouchArea { }
+        TouchArea { enabled: MenuState.open; }
         menu-col := VerticalLayout {
             padding-top: 8px;
             padding-bottom: 8px;
@@ -109,27 +110,39 @@ export component MenuOverlay inherits Rectangle {
             for it[i] in MenuState.items: Rectangle {
                 height: 48px;
                 preferred-width: mt.preferred-width + mt.x + 16px + (it.trailing != Icons.none ? 32px : 0px);
-                background: mta.has-hover ? Theme.hover : transparent;
+                property <color> ink: it.danger ? Theme.exclude : it.busy ? Theme.text.with-alpha(0.5) : Theme.text;
+                border-radius: 14px;
+                background: mta.has-hover && !it.busy ? Theme.hover : transparent;
+                accessible-enabled: !it.busy && MenuState.open;
                 accessible-role: button;
                 accessible-label: it.accessible-label;
                 accessible-action-default => {
-                    MenuState.open = false;
-                    MenuState.picked(i);
+                    if (!it.busy && MenuState.open) {
+                        MenuState.open = false;
+                        MenuState.picked(i);
+                    }
                 }
-                if it.icon != Icons.none: Icon {
+                if it.busy: Spinner {
+                    x: 17px;
+                    y: 14px;
+                    width: 20px;
+                    height: 20px;
+                }
+                if !it.busy && it.icon != Icons.none: Icon {
+                    tint: parent.ink;
                     x: 16px;
                     y: (parent.height - self.height) / 2;
-                    width: 24px;
-                    height: 24px;
+                    width: 22px;
+                    height: 22px;
                     glyph: it.icon;
                 }
                 mt := Text {
-                    x: it.icon == Icons.none ? 16px : 48px;
+                    x: it.icon == Icons.none && !it.busy ? 16px : 50px;
                     width: parent.width - self.x - 16px - (it.trailing != Icons.none ? 32px : 0px);
                     height: parent.height;
                     text: it.label;
-                    color: Theme.text;
-                    font-size: 15px;
+                    color: parent.ink;
+                    font-size: 14px;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -142,6 +155,7 @@ export component MenuOverlay inherits Rectangle {
                     tint: Theme.accent;
                 }
                 mta := TouchArea {
+                    enabled: !it.busy && MenuState.open;
                     mouse-cursor: pointer;
                     clicked => {
                         MenuState.open = false;
@@ -153,12 +167,71 @@ export component MenuOverlay inherits Rectangle {
     }
 }
 
+// OptionRow di SettingRows.kt. Stesso stato per la spunta, il velo e il lettore di schermo.
+component OptionRow inherits HorizontalLayout {
+    in property <Block> b;
+    callback choose();
+    padding-left: 12px;
+    padding-right: 12px;
+    Rectangle {
+        height: max(50px, labels.preferred-height + 16px);
+        border-radius: 14px;
+        background: root.b.current ? Theme.text.with-alpha(0.10) : touch.has-hover ? Theme.hover : transparent;
+        // Il ruolo dev'essere costante: una scelta e un'azione hanno ciascuna il proprio.
+        if root.b.kind == BlockKind.radio: Rectangle {
+            accessible-role: radio-button;
+            accessible-label: root.b.title;
+            accessible-description: root.b.subtitle;
+            accessible-checked: root.b.current;
+            accessible-action-default => { root.choose(); }
+        }
+        if root.b.kind != BlockKind.radio: Rectangle {
+            accessible-role: button;
+            accessible-label: root.b.title;
+            accessible-description: root.b.subtitle;
+            accessible-action-default => { root.choose(); }
+        }
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 14px;
+            if root.b.icon != Icons.none: VerticalLayout {
+                alignment: center;
+                Icon { width: 22px; height: 22px; glyph: root.b.icon; tint: Theme.text; }
+            }
+            labels := VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.b.title;
+                    font-size: 16px;
+                    color: Theme.text;
+                    font-weight: root.b.current ? 600 : 400;
+                    wrap: word-wrap;
+                }
+                if root.b.subtitle != "": Text {
+                    text: root.b.subtitle;
+                    font-size: 13px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+            if root.b.current: VerticalLayout {
+                alignment: center;
+                Icon { width: 22px; height: 22px; glyph: Icons.done; tint: Theme.accent; }
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.choose(); }
+        }
+    }
+}
+
 export component DialogOverlay inherits Rectangle {
-    property <length> box-w: DialogState.style == 1 ? root.width : min(root.width - 32px, 480px);
-    property <length> list-max: DialogState.style == 1 ? root.height : root.height * 0.55;
-    // Spazio massimo del testo: il resto va a titolo e pulsanti.
-    property <length> body-max: max(80px, root.height - 260px);
-    background: DialogState.style == 1 ? Theme.background : #000000AA;
+    property <length> box-w: min(root.width - (DialogState.style == 1 ? 16px : 32px), DialogState.style == 1 ? 760px : 480px);
+    property <length> body-max: max(80px, root.height - (DialogState.has-input ? 350px : 230px));
+    background: Theme.panel-dim;
     TouchArea {
         clicked => {
             if (DialogState.style == 2) {
@@ -166,23 +239,18 @@ export component DialogOverlay inherits Rectangle {
             }
         }
     }
-    box := Rectangle {
+    box := GlassSurface {
         x: (root.width - root.box-w) / 2;
-        y: DialogState.style == 1 ? 0 : DialogState.style == 2 ? root.height - self.height : (root.height - self.height) / 2;
+        y: (root.height - self.height) / 2;
         width: root.box-w;
-        height: DialogState.style == 1 ? root.height : min(root.height - 32px, col.preferred-height);
-        border-radius: DialogState.style == 1 ? 0 : DialogState.style == 2 ? 30px : 28px;
-        // AlertDialog di Material (surfaceContainerHigh): CardSurface nei chiari, rilievo negli scuri.
-        background: DialogState.style == 1 ? Theme.background
-            : (Theme.light ? Theme.card : Theme.elevated).with-alpha(DialogState.style == 2 ? 0.97 : 1);
-        clip: true;
+        height: DialogState.style == 1 ? root.height - 16px : min(root.height - 24px, col.preferred-height);
         accessible-role: groupbox;
         accessible-label: DialogState.title;
         TouchArea { }
         col := VerticalLayout {
-            padding-top: DialogState.style == 1 ? 8px : 24px;
+            padding-top: DialogState.style == 1 ? 12px : 24px;
             padding-bottom: 12px;
-            spacing: 12px;
+            spacing: 10px;
             if DialogState.style == 1: HorizontalLayout {
                 padding-left: 4px;
                 padding-right: 16px;
@@ -194,6 +262,7 @@ export component DialogOverlay inherits Rectangle {
                 Text {
                     horizontal-stretch: 1;
                     text: DialogState.title;
+                    overflow: elide;
                     color: Theme.text;
                     font-size: 20px;
                     font-weight: 700;
@@ -212,22 +281,23 @@ export component DialogOverlay inherits Rectangle {
                 padding-left: 24px;
                 padding-right: 24px;
                 Text {
-                text: DialogState.title;
-                color: Theme.text;
-                font-size: 22px;
-                font-weight: 600;
-                wrap: word-wrap;
+                    text: DialogState.title;
+                    color: Theme.text;
+                    font-size: DialogState.style == 2 ? 20px : 22px;
+                    font-weight: DialogState.style == 2 ? 700 : 600;
+                    wrap: word-wrap;
                 }
             }
             // Testo lungo (note di una nuova versione): scorre, così i pulsanti restano visibili.
             if DialogState.body != "": HorizontalLayout {
                 padding-left: 24px;
-                padding-right: 8px;
+                padding-right: 24px;
                 body-scroll := ScrollView {
                     min-height: min(body-text.preferred-height, root.body-max);
                     preferred-height: self.min-height;
                     viewport-height: body-text.preferred-height;
                     body-text := Text {
+                        x: 0px;
                         width: body-scroll.visible-width - 16px;
                         text: DialogState.body;
                         color: Theme.text-secondary;
@@ -244,14 +314,16 @@ export component DialogOverlay inherits Rectangle {
                     text <=> DialogState.text;
                     placeholder: DialogState.placeholder;
                     icon: DialogState.style == 1 ? Icons.search : Icons.none;
-                    radius: DialogState.style == 1 ? 24px : 8px;
+                    radius: DialogState.style == 1 ? 24px : 14px;
                     error: DialogState.error;
-                    init => { self.focus-field(); }
+                    focus-serial: DialogState.focus-serial;
+                    autofocus: true;
                     edited(t) => { DialogState.edited(t); }
                     accepted(t) => { DialogState.accepted(t); }
                 }
                 if DialogState.error != "": Text {
                     text: DialogState.error;
+                    wrap: word-wrap;
                     color: Theme.exclude;
                     font-size: 12px;
                 }
@@ -273,31 +345,37 @@ export component DialogOverlay inherits Rectangle {
                     wrap: word-wrap;
                 }
             }
-            if DialogState.blocks.length > 0 && DialogState.style != 2: ListView {
+            if DialogState.blocks.length > 0: ListView {
                 vertical-stretch: 1;
-                min-height: min(root.list-max, DialogState.blocks.length * 72px);
-                for b[i] in DialogState.blocks: BlockView {
-                    block: b;
-                    index: i;
-                    list: "dialog";
-                }
-            }
-            // Artisti e album di un brano: le righe della scheda del player, con Segui e ⊕.
-            if DialogState.blocks.length > 0 && DialogState.style == 2: ListView {
-                vertical-stretch: 1;
-                min-height: min(root.list-max, DialogState.blocks.length * 72px);
-                for b[i] in DialogState.blocks: HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: 16px;
-                    LinkRow {
+                min-height: 48px;
+                preferred-height: DialogState.rows-height;
+                for b[i] in DialogState.blocks: VerticalLayout {
+                    if DialogState.links: HorizontalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        LinkRow {
+                            b: b;
+                            on-page: true;
+                            open => { Bridge.act("dialog", "open", i, 0); }
+                            follow => { Bridge.act("dialog", "pill", i, 0); }
+                        }
+                    }
+                    if b.kind == BlockKind.radio || (DialogState.devices && b.kind == BlockKind.browse): OptionRow {
                         b: b;
-                        on-page: true;
-                        open => { Bridge.act("dialog", "open", i, 0); }
-                        follow => { Bridge.act("dialog", "pill", i, 0); }
+                        choose => { Bridge.act("dialog", b.kind == BlockKind.radio ? "pick" : "open", i, 0); }
+                    }
+                    if !DialogState.links && b.kind != BlockKind.radio && !(DialogState.devices && b.kind == BlockKind.browse): HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        BlockView {
+                            block: b;
+                            index: i;
+                            list: "dialog";
+                        }
                     }
                 }
             }
-            if DialogState.style != 1: HorizontalLayout {
+            if DialogState.style != 1 && (DialogState.cancel != "" || DialogState.confirm != ""): HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
                 alignment: end;

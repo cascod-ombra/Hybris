@@ -209,6 +209,7 @@ fn load(http: &ureq::Agent, url: &str, px: u32) -> (Option<RgbaImage>, Src, usiz
                 return None;
             }
         }
+        if crate::diag::offline_shots() { return None; }
         // Un errore che può passare (timeout con molte copertine insieme, 5xx, 429) si riprova due
         // volte: prima la copertina restava vuota per tutta la sessione (es. i brani in coda).
         let mut got = fetch(http, u);
