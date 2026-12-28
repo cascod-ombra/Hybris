@@ -205,7 +205,9 @@ mod tests {
         c.remove("https://a/1");
         assert_eq!(c.get("https://a/1"), None);
         let names: Vec<String> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert!(names.iter().all(|n| !n.ends_with(".tmp")), "nessun temporaneo rimasto: {names:?}");
+        // Solo i nostri: altri programmi (antivirus) possono lasciare per un attimo un loro .tmp.
+        let ours = format!(".{}.", std::process::id());
+        assert!(names.iter().all(|n| !(n.ends_with(".tmp") && n.contains(&ours))), "nessun temporaneo rimasto: {names:?}");
         // Un file vuoto (scrittura interrotta da fuori) non vale come copertina.
         fs::write(c.path("https://a/3"), b"").unwrap();
         assert_eq!(c.get("https://a/3"), None);

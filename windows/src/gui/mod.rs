@@ -593,9 +593,9 @@ impl App {
         self.search.focused = false;
         self.tab = t;
         self.ui.set_tab(t as i32);
-        self.restore_position(self.tab_y[t].clone());
-        // Alla prossima apertura di Cerca si richiedono le copertine ancora mancanti.
+        // Prima di disegnare: aprendo Cerca si richiedono le copertine ancora mancanti.
         self.browse.checked = false;
+        self.restore_position(self.tab_y[t].clone());
         if t == 0 {
             self.home_loads();
         }
@@ -1177,7 +1177,14 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     let weak = ui.as_weak();
     fn go(weak: slint::Weak<AppWindow>, dir: PathBuf, steps: std::rc::Rc<Vec<(&'static str, u64)>>, i: usize, restore_y: Option<f32>) {
         let Some((name, wait)) = steps.get(i).copied() else { return };
-        let delay = if player_shots::headless() { Duration::from_millis(450) } else { Duration::from_secs(wait) };
+        let delay = if player_shots::headless() && std::env::var_os("HYBRIS_SHOTS_NET").is_none() { Duration::from_millis(450) } else { Duration::from_secs(wait) };
+        // Senza finestra le copertine si chiedono solo disegnando: un disegno prima dello scatto.
+        if std::env::var_os("HYBRIS_SHOTS_NET").is_some() {
+            let weak = weak.clone();
+            slint::Timer::single_shot(delay.saturating_sub(Duration::from_millis(1900)), move || {
+                if let Some(ui) = weak.upgrade() { let _ = ui.window().take_snapshot(); }
+            });
+        }
         slint::Timer::single_shot(delay, move || {
             let Some(ui) = weak.upgrade() else { return };
             if name == "fine" {

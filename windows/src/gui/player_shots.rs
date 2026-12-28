@@ -146,10 +146,10 @@ pub(super) fn prepare(app: &mut App, step: &str) {
         })),
         "autoeq" => {
             app.open_dialog(Dialog::AutoEq(sound::AutoEqDialog {
-                entries: Some(vec![crate::autoeq::Entry { name: "Studio 500".into(), path: String::new(), source: "Studio".into() }]),
+                entries: Some(crate::autoeq::with_built_in(vec![crate::autoeq::Entry { name: "Studio 500".into(), path: String::new(), source: "Studio".into() }])),
                 error: None, offline: None, busy: None,
             }));
-            ui.global::<DialogState>().set_text("Studio".into());
+            ui.global::<DialogState>().set_text("Buds 5 Pro".into());
             app.show_dialog();
         }
         "aggiornamento" => app.open_dialog(Dialog::Update),
@@ -160,7 +160,8 @@ pub(super) fn prepare(app: &mut App, step: &str) {
 
 // Opzionale: le stesse schermate senza creare finestre né prendere il focus sul desktop.
 pub(super) fn headless() -> bool {
-    diag::offline_shots() && std::env::var_os("HYBRIS_SHOTS_HEADLESS").is_some()
+    // Con HYBRIS_SHOTS_NET senza finestra ma con la rete vera: su dati isolati (APPDATA altrove).
+    diag::shots() && std::env::var_os("HYBRIS_SHOTS_PLAY").is_none() && std::env::var_os("HYBRIS_SHOTS_HEADLESS").is_some()
 }
 
 type Event = Option<Box<dyn FnOnce() + Send>>;

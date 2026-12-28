@@ -228,7 +228,8 @@ impl App {
         self.browse.checked = true;
         let now = now_ms();
         let ids: Vec<String> = CATEGORIES.iter().map(|c| c.playlists[0].0.to_string()).filter(|id| self.browse.stale(id, now)).collect();
-        if ids.is_empty() {
+        // Mai due giri insieme, anche uscendo e rientrando in Cerca con la rete lenta.
+        if ids.is_empty() || !self.yt_loading.insert("browse".into()) {
             return;
         }
         spawn(
@@ -251,6 +252,7 @@ impl App {
                 Ok::<_, String>(found)
             },
             |app, r| {
+                app.yt_loading.remove("browse");
                 let Ok(found) = r else { return };
                 let now = now_ms();
                 let mut changed = 0;
