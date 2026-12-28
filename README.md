@@ -10,7 +10,7 @@ The apps are in Italian.
 
 ## Download
 
-Ready-made builds are on the [Releases](https://github.com/cascod-ombra/Hybris/releases) page (all of them are pre-releases):
+Ready-made builds are on the [Releases](https://github.com/cascod-ombra/Hybris/releases) page (older ones are marked as pre-releases):
 
 - **Android** (8.0 or newer): download `Hybris-<version>.beta.apk` and install it. Android will ask you to allow installs from the browser or file manager you used.
 - **Windows** (10 or 11, 64-bit): download `Hybris-<version>.alpha.zip`, extract it anywhere and run the `.exe`. It needs no installer. The EXE is not code-signed, so Windows SmartScreen may warn you the first time.
