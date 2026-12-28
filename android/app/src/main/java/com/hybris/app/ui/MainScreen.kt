@@ -890,8 +890,9 @@ private fun TrendRow(
 ) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         items(trends, key = { it.id }) { t ->
-            val cover by androidx.compose.runtime.produceState<String?>(null, t.id) {
-                value = viewModel.loadPlaylist(t.id).getOrNull()?.thumbUrl
+            // Subito la copertina salvata, poi quella aggiornata: una richiesta leggera, non tutta la playlist.
+            val cover by androidx.compose.runtime.produceState(viewModel.savedBrowseCover(t.id), t.id) {
+                viewModel.untilLoaded { viewModel.browseCover(t.id) }?.let { value = it }
             }
             CoverCard(imageUrl = cover, title = t.title, subtitle = t.subtitle) {
                 onOpen(com.hybris.app.data.ytmusic.PlaylistItem(t.id, t.title, t.subtitle, cover))
@@ -1075,7 +1076,7 @@ private fun SearchScreen(
             // Campo vuoto: le ricerche recenti, con l'immagine di quanto cercato.
             // Campo vuoto e non toccato: "Sfoglia tutto", i riquadri di generi e momenti.
             typed.isEmpty() -> if (recents.isEmpty() || !focused) {
-                BrowseAllGrid(savedCoverOf = viewModel::savedBrowseCover, coverOf = viewModel::browseCover) { key, title -> closeKeyboard(); nav.open(Detail.Category(key, title)) }
+                BrowseAllGrid(savedCoverOf = viewModel::savedBrowseCover, coverOf = { id -> viewModel.untilLoaded { viewModel.browseCover(id) } }) { key, title -> closeKeyboard(); nav.open(Detail.Category(key, title)) }
             } else {
                 RecentSearchesList(
                     list = recents,

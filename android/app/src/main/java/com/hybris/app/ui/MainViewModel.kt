@@ -2057,8 +2057,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Una playlist di "Sfoglia tutto" appena letta aggiorna anche la copertina del riquadro.
             .onSuccess { page -> if (browseCovers.contains(id)) page.thumbUrl?.let { saveBrowseCover(id, it) } }
 
+    /**
+     * Ripete [load] finché non dà un risultato, mentre chi aspetta è a schermo. Prima un solo
+     * tentativo fallito (rete assente per un attimo) lasciava la copertina grigia fino al riavvio.
+     * Senza rete si aspetta che torni; in tutto al massimo sei tentativi, sempre più distanti.
+     */
+    suspend fun <T : Any> untilLoaded(load: suspend () -> T?): T? {
+        var wait = 2_000L
+        var tries = 0
+        while (true) {
+            load()?.let { return it }
+            if (++tries >= 6) return null
+            if (!app.networkMonitor.isOnline()) app.networkMonitor.awaitOnline() else {
+                delay(wait)
+                wait *= 2
+            }
+        }
+    }
+
     /*
-     * Copertine dei riquadri di "Sfoglia tutto" (1.23). Fino alla 1.22 ogni riquadro scaricava
+     * Copertine dei riquadri di "Sfoglia tutto" (1.23) e, dalla 1.38, delle Tendenze. Fino alla 1.22 ogni riquadro scaricava
      * l'intera playlist (brani compresi) a ogni avvio dell'app, solo per la copertina. Ora l'URL
      * resta salvato e il riquadro lo mostra subito (l'immagine è nella cache disco di Coil);
      * dopo 24 ore si richiede in background, con una sola richiesta leggera: se YouTube Music ha
@@ -2072,6 +2090,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         browseCovers.edit().putString(playlistId, url).putLong("$playlistId@at", System.currentTimeMillis()).apply()
     }
 
+    /** Null se è vecchia o manca e la richiesta non riesce: chi chiama mostra già quella salvata. */
     suspend fun browseCover(playlistId: String): String? {
         val saved = savedBrowseCover(playlistId)
         val age = System.currentTimeMillis() - browseCovers.getLong("$playlistId@at", 0L)
@@ -2080,7 +2099,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .onFailure { if (it is CancellationException) throw it }
             .getOrNull()
         if (fresh != null) saveBrowseCover(playlistId, fresh)
-        return fresh ?: saved
+        return fresh
     }
 
     /**

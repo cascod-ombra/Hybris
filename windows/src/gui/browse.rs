@@ -159,7 +159,7 @@ const TTL_MS: i64 = 24 * 3600 * 1000;
 pub struct BrowseCovers {
     map: HashMap<String, (String, i64)>,
     /// Controllo delle copertine vecchie già partito in questa sessione.
-    checked: bool,
+    pub(crate) checked: bool,
 }
 
 fn path() -> PathBuf {
@@ -219,7 +219,7 @@ impl App {
         out.push(B { kind: K::Tiles, title: tr("Sfoglia tutto").into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
     }
 
-    /// Una volta per sessione, con Cerca aperta: le copertine dei riquadri mancanti o vecchie,
+    /// Una volta per apertura di Cerca (set_tab): le copertine dei riquadri mancanti o vecchie,
     /// sei alla volta (prefetchBrowseCovers di Android).
     pub(crate) fn refresh_browse_covers(&mut self) {
         if self.browse.checked {
@@ -309,18 +309,26 @@ impl App {
     pub(crate) fn load_category(&mut self, key: &str) {
         let Some(c) = category(key) else { return };
         let key = c.key;
-        for (id, _) in c.playlists.iter().filter(|(id, _)| !self.yt_lists.contains_key(*id)) {
+        for (id, _) in c.playlists.iter() {
+            // Prefisso: una richiesta delle Tendenze per la stessa playlist non aggiorna questa pagina.
+            let loading = format!("cat:{id}");
+            if self.yt_lists.contains_key(*id) || !self.yt_loading.insert(loading.clone()) {
+                continue;
+            }
             let id = id.to_string();
             let id2 = id.clone();
-            spawn(&self.net, move |n| n.yt().playlist(&id, None, 500, |_, _| {}).map_err(|e| e.to_string()), move |app, r| match r {
-                Ok(pg) => {
-                    app.browse_cover_seen(&id2, &pg.thumb);
-                    app.yt_lists.insert(id2, pg);
-                    app.mix_category_loaded(key);
-                    let shown = matches!(app.stack.last(), Some((super::Page::Category { key: k, .. }, _)) if *k == key);
-                    app.page_loaded(shown);
+            spawn(&self.net, move |n| super::with_retries(|| n.yt().playlist(&id, None, 500, |_, _| {})).map_err(|e| e.to_string()), move |app, r| {
+                app.yt_loading.remove(&loading);
+                match r {
+                    Ok(pg) => {
+                        app.browse_cover_seen(&id2, &pg.thumb);
+                        app.yt_lists.insert(id2, pg);
+                        app.mix_category_loaded(key);
+                        let shown = matches!(app.stack.last(), Some((super::Page::Category { key: k, .. }, _)) if *k == key);
+                        app.page_loaded(shown);
+                    }
+                    Err(e) => crate::diag::log(format!("UI: playlist della categoria non letta: {e}")),
                 }
-                Err(e) => crate::diag::log(format!("UI: playlist della categoria non letta: {e}")),
             });
         }
     }

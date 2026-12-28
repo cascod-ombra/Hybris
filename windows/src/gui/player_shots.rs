@@ -147,7 +147,7 @@ pub(super) fn prepare(app: &mut App, step: &str) {
         "autoeq" => {
             app.open_dialog(Dialog::AutoEq(sound::AutoEqDialog {
                 entries: Some(vec![crate::autoeq::Entry { name: "Studio 500".into(), path: String::new(), source: "Studio".into() }]),
-                error: None, busy: None,
+                error: None, offline: None, busy: None,
             }));
             ui.global::<DialogState>().set_text("Studio".into());
             app.show_dialog();

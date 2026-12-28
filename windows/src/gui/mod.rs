@@ -246,7 +246,8 @@ pub(crate) struct App {
     pub browse: browse::BrowseCovers,
     /// "Mix per te" delle categorie (mixes.rs).
     pub mixes: mixes::Mixes,
-    pub trend_loading: bool,
+    /// Playlist in arrivo: mai due richieste per la stessa.
+    pub yt_loading: std::collections::HashSet<String>,
     pub releases_checking: bool,
     pub now: nowplaying::NowState,
     pub connect: connect::ConnectView,
@@ -282,6 +283,18 @@ pub(crate) fn with_app(f: impl FnOnce(&mut App) + 'static) {
     if let Some(f) = pending {
         slint::Timer::single_shot(Duration::ZERO, move || with_app(f));
     }
+}
+
+/// Ripete una lettura fallita (rete assente per un attimo) con attese crescenti, circa un minuto in
+/// tutto: prima un solo errore lasciava la copertina grigia fino al riavvio. Solo dentro `spawn`.
+pub(crate) fn with_retries<T, E>(mut work: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    for wait in [2, 4, 8, 16, 32] {
+        if let Ok(v) = work() {
+            return Ok(v);
+        }
+        std::thread::sleep(Duration::from_secs(wait));
+    }
+    work()
 }
 
 /// Lavoro di rete in un thread; `done` torna nel thread dell'interfaccia e poi si ridisegna.
@@ -581,6 +594,8 @@ impl App {
         self.tab = t;
         self.ui.set_tab(t as i32);
         self.restore_position(self.tab_y[t].clone());
+        // Alla prossima apertura di Cerca si richiedono le copertine ancora mancanti.
+        self.browse.checked = false;
         if t == 0 {
             self.home_loads();
         }
@@ -985,7 +1000,7 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
         yt_lists: HashMap::new(),
         browse: browse::BrowseCovers::load(),
         mixes: mixes::Mixes::load(),
-        trend_loading: false,
+        yt_loading: Default::default(),
         releases_checking: false,
         now: nowplaying::NowState::new(),
         connect: if diag::shots() { Default::default() } else { connect::ConnectView::new() },

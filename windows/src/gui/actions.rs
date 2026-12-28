@@ -944,8 +944,6 @@ impl App {
                     self.settings.country = choice.into();
                     self.save_settings();
                     pages::set_country(choice);
-                    // Altre Tendenze: copertine da caricare di nuovo.
-                    self.trend_loading = false;
                 }
                 self.render();
             }
@@ -968,8 +966,6 @@ impl App {
                     self.render_queue(false);
                     self.render_up_next();
                     self.render_links();
-                    // Le Tendenze del paese cambiano con la lingua: copertine da caricare di nuovo.
-                    self.trend_loading = false;
                     // Tutta la pagina da capo: anche le righe uguali hanno ora un altro testo.
                     self.relayout_page();
                 } else {
@@ -1963,29 +1959,29 @@ impl App {
 
     // ------------------------------------------------------------------ Home
 
-    /// Copertine delle Tendenze e uscite degli artisti seguiti (una volta per avvio, come Android).
+    /// Copertine delle Tendenze ancora mancanti e uscite degli artisti seguiti (una volta per avvio, come Android).
     pub fn home_loads(&mut self) {
         self.refresh_mix_profiles();
-        if !self.trend_loading {
-            self.trend_loading = true;
-            for (id, _, _) in pages::trends_country().1.iter().chain(pages::TRENDS_GLOBAL.iter()) {
-                if self.yt_lists.contains_key(*id) {
-                    continue;
-                }
-                let id = id.to_string();
-                spawn(
-                    &self.net,
-                    {
-                        let id = id.clone();
-                        move |n| n.yt().playlist(&id, None, 200, |_, _| {}).ok()
-                    },
-                    move |app, r| {
-                        if let Some(pl) = r {
-                            app.yt_lists.insert(id, pl);
-                        }
-                    },
-                );
+        // Quelle che mancano (anche dopo un cambio di paese o una lunga assenza di rete).
+        for (id, _, _) in pages::trends_country().1.iter().chain(pages::TRENDS_GLOBAL.iter()) {
+            if self.yt_lists.contains_key(*id) || !self.yt_loading.insert(id.to_string()) {
+                continue;
             }
+            let id = id.to_string();
+            spawn(
+                &self.net,
+                {
+                    let id = id.clone();
+                    move |n| super::with_retries(|| n.yt().playlist(&id, None, 200, |_, _| {})).ok()
+                },
+                move |app, r| {
+                    app.yt_loading.remove(&id);
+                    if let Some(pl) = r {
+                        // Mai al posto di quella completa, se una pagina l'ha letta nel frattempo.
+                        app.yt_lists.entry(id).or_insert(pl);
+                    }
+                },
+            );
         }
         if !self.releases_checking {
             self.releases_checking = true;

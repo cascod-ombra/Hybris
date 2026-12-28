@@ -36,6 +36,25 @@ class AutoEqTest {
     }
 
     @Test
+    fun ourOwnProfilesJoinTheListAndNeverDuplicateAName() {
+        val all = AutoEq.withBuiltIn(AutoEq.parseIndex(index))
+        val buds = AutoEq.search(all, "xiaomi buds 5 pro")
+        assertEquals(4, buds.size)
+        for (e in buds) {
+            val b = AutoEq.builtInBands(e)!!
+            assertEquals(10, b.size)
+            assertEquals(0f, b.max(), 0.01f)
+            assertTrue(b.all { it >= -12f && (it * 2) % 1f == 0f })
+        }
+        assertNull(AutoEq.builtInBands(all.first { it.name == "Sennheiser HD 600" }))
+        // Se AutoEq pubblica lo stesso nome vale il suo, una volta sola (la lista usa il nome come chiave).
+        val official = AutoEq.Entry("xiaomi buds 5 pro (flat)", "x/y", "Rtings")
+        val merged = AutoEq.withBuiltIn(listOf(official))
+        assertEquals(merged.size, merged.map { it.name.lowercase() }.toSet().size)
+        assertTrue(official in merged)
+    }
+
+    @Test
     fun searchNeedsEveryWord() {
         val e = AutoEq.parseIndex(index)
         assertEquals(listOf("Sennheiser HD 600"), AutoEq.search(e, "hd 600 senn").map { it.name })

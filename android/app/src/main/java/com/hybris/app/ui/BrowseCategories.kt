@@ -233,10 +233,11 @@ fun BrowseAllGrid(savedCoverOf: (String) -> String?, coverOf: suspend (String) -
 @Composable
 private fun DuotoneArt(url: String?, tint: Color, modifier: Modifier) {
     val gray = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) })
+    val request = com.hybris.app.ui.components.rememberCoverRequest(url)
     // Ritaglio sul riquadro: l'immagine ingrandita non deve uscire oltre la sfumatura.
     Box(modifier.clipToBounds()) {
         coil.compose.AsyncImage(
-            model = url, contentDescription = null,
+            model = request.model, contentDescription = null, onError = request.onError,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop,
             colorFilter = gray,
             modifier = Modifier
@@ -302,7 +303,7 @@ internal fun CategoryScreen(detail: Detail.Category, viewModel: MainViewModel, n
             }
             items(category?.playlists.orEmpty(), key = { it.id }) { p ->
                 val page by produceState<com.hybris.app.data.ytmusic.PlaylistPage?>(null, p.id) {
-                    value = viewModel.loadPlaylist(p.id).getOrNull()
+                    value = viewModel.untilLoaded { viewModel.loadPlaylist(p.id).getOrNull() }
                 }
                 Column(
                     Modifier.clickable {

@@ -62,6 +62,40 @@ import com.hybris.app.ui.theme.COVER_FADE_MS
 import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.i18n.tr
 
+/** Attese prima di riprovare un'immagine non arrivata, finché è a schermo. */
+private val COVER_RETRY_MS = longArrayOf(2_000, 5_000, 15_000, 30_000, 60_000)
+
+/** Cosa chiedere a Coil per una copertina e cosa fare se non arriva. */
+class CoverRequest(val model: Any?, val onError: (coil.compose.AsyncImagePainter.State.Error) -> Unit)
+
+/**
+ * Un'immagine non arrivata si richiede di nuovo, finché è a schermo: una richiesta diversa (il
+ * numero del tentativo) fa ripartire Coil. Se il server risponde che non c'è, non si insiste.
+ */
+@Composable
+fun rememberCoverRequest(url: String?, full: Boolean = false): CoverRequest {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var attempt by androidx.compose.runtime.remember(url) { androidx.compose.runtime.mutableIntStateOf(0) }
+    var failed by androidx.compose.runtime.remember(url) { androidx.compose.runtime.mutableStateOf(false) }
+    if (failed && attempt < COVER_RETRY_MS.size) androidx.compose.runtime.LaunchedEffect(url, attempt) {
+        (context.applicationContext as? com.hybris.app.MusicApp)?.networkMonitor?.awaitOnline()
+        kotlinx.coroutines.delay(COVER_RETRY_MS[attempt])
+        failed = false
+        attempt++
+    }
+    return androidx.compose.runtime.remember(url, full, attempt) {
+        // [full]: copertina del player, sempre a piena risoluzione (anche fuori dal Wi-Fi).
+        val model: Any? = if (url == null || (!full && attempt == 0)) url else coil.request.ImageRequest.Builder(context).data(url)
+            .apply { if (full) setParameter(com.hybris.app.data.images.CoverSizeInterceptor.FULL_COVER, true, memoryCacheKey = null) }
+            .setParameter("hybris.attempt", attempt, memoryCacheKey = null)
+            .build()
+        CoverRequest(model) { st ->
+            val code = (st.result.throwable as? coil.network.HttpException)?.response?.code
+            failed = url != null && !(code != null && code in 400..499 && code != 408 && code != 429)
+        }
+    }
+}
+
 /** Copertina ridimensionata da Coil alla dimensione esatta del componente. */
 @Composable
 fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 10.dp, full: Boolean = false) {
@@ -72,17 +106,12 @@ fun CoverImage(url: String?, modifier: Modifier = Modifier, cornerRadius: Dp = 1
     var barred by androidx.compose.runtime.remember(url) {
         androidx.compose.runtime.mutableStateOf(url != null && ("/hqdefault" in url || "/sddefault" in url))
     }
-    val context = androidx.compose.ui.platform.LocalContext.current
-    // [full]: copertina del player, sempre a piena risoluzione (anche fuori dal Wi-Fi).
-    val model: Any? = if (!full || url == null) url else androidx.compose.runtime.remember(url) {
-        coil.request.ImageRequest.Builder(context).data(url)
-            .setParameter(com.hybris.app.data.images.CoverSizeInterceptor.FULL_COVER, true, memoryCacheKey = null)
-            .build()
-    }
+    val request = rememberCoverRequest(url, full)
     SubcomposeAsyncImage(
-        model = model,
+        model = request.model,
         contentDescription = null,
         contentScale = ContentScale.Crop,
+        onError = request.onError,
         onSuccess = { st ->
             val d = st.result.drawable
             if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {

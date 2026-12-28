@@ -135,11 +135,13 @@ private fun AutoEqDialog(onDismiss: () -> Unit, onPicked: (String, List<Float>) 
     var query by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<AutoEq.Entry>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    // Elenco non scaricato: restano le cuffie incluse nell'app, e lo si dice.
+    var offline by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         runCatching { AutoEq.index(context) }
             .onSuccess { entries = it }
-            .onFailure { error = tr("Elenco delle cuffie non disponibile: controlla la connessione") }
+            .onFailure { entries = AutoEq.withBuiltIn(emptyList()); offline = tr("Elenco delle cuffie non disponibile: controlla la connessione") }
     }
     val results = remember(entries, query) { entries?.let { AutoEq.search(it, query) } ?: emptyList() }
     GlassAlertDialog(
@@ -159,8 +161,8 @@ private fun AutoEqDialog(onDismiss: () -> Unit, onPicked: (String, List<Float>) 
                     when {
                         error != null -> Text(error!!, color = Danger, fontSize = 13.sp)
                         entries == null -> CircularProgressIndicator(color = Accent, modifier = Modifier.align(Alignment.Center))
-                        query.isBlank() -> Text(tr("Scrivi marca e modello, per esempio Sony WH-1000XM4."), color = TextSecondary, fontSize = 13.sp)
-                        results.isEmpty() -> Text(tr("Nessun profilo per queste cuffie."), color = TextSecondary, fontSize = 13.sp)
+                        query.isBlank() -> Text(offline ?: tr("Scrivi marca e modello, per esempio Sony WH-1000XM4."), color = TextSecondary, fontSize = 13.sp)
+                        results.isEmpty() -> Text(offline ?: tr("Nessun profilo per queste cuffie."), color = TextSecondary, fontSize = 13.sp)
                         else -> LazyColumn {
                             items(results, key = { it.name }) { e ->
                                 Row(

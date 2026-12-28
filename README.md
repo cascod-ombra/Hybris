@@ -1,6 +1,6 @@
 # Hybris
 
-Hybris is a free and open-source music player for **Android** and **Windows** that uses YouTube Music as its catalogue: search, library, playlists, synced lyrics, offline listening, smart shuffle, listening stats and themes (Adaptive, which takes its colours from the cover of the song that is playing, plus Green, Emerald, Indigo, Cyan and Amber).
+Hybris is a free and open-source music player for **Android** and **Windows** that uses YouTube Music as its catalogue: search, library, playlists, synced lyrics, offline listening, smart shuffle, listening stats and eight themes, dark and light (two of them take their colours from the cover of the song that is playing), with an option to follow the system's day and night mode.
 
 The two apps talk to each other with **Connect**: from the phone you pick the PC as the audio output, the songs you start on the phone play on the PC, and the phone becomes the remote control.
 

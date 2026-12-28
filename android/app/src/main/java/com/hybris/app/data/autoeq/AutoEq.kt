@@ -109,6 +109,28 @@ object AutoEq {
         return g0 + (g1 - g0) * t
     }
 
+    /**
+     * Cuffie che il progetto AutoEq non ha, calcolate da noi con le stesse regole (bersaglio
+     * AutoEq in-ear) dalle misure pubbliche di chi è indicato. Xiaomi Buds 5 Pro: boizoff.squig.link,
+     * agosto 2025, banco tipo 711, ANC acceso, media dei due lati. Il suono cambia con l'effetto scelto
+     * nell'app Xiaomi, quindi c'è un profilo per effetto. Sopra gli 11 kHz quel banco non è
+     * affidabile: la banda a 16 kHz segue quella a 8. Uguale su Windows.
+     */
+    private val BUILT_IN: Map<Entry, List<Float>> = listOf(
+        "Harman AudioEFX" to listOf(-3f, -4.5f, -3.5f, -4.5f, -4.5f, -4f, -3.5f, -3.5f, 0f, 0f),
+        "Harman Master" to listOf(-6.5f, -7f, -4f, -3.5f, -3f, -2f, -4f, -3.5f, 0f, 0f),
+        "Audiophile" to listOf(0f, -2f, -1f, -2f, -1.5f, -1f, -2.5f, -1.5f, -1.5f, -1.5f),
+        "Flat" to listOf(-0.5f, -3f, -2.5f, -2.5f, -2f, -1f, -2f, -1.5f, 0f, 0f)
+    ).associate { (preset, gains) -> Entry("Xiaomi Buds 5 Pro ($preset)", "", "boizoff") to gains }
+
+    /** L'elenco di AutoEq più le nostre; se un giorno AutoEq ha lo stesso nome, vale il suo. */
+    fun withBuiltIn(entries: List<Entry>): List<Entry> {
+        val names = entries.mapTo(HashSet()) { it.name.lowercase() }
+        return (entries + BUILT_IN.keys.filter { it.name.lowercase() !in names }).sortedBy { it.name.lowercase() }
+    }
+
+    fun builtInBands(e: Entry): List<Float>? = BUILT_IN[e]
+
     private val http by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
 
     private fun get(url: String): String =
@@ -125,10 +147,10 @@ object AutoEq {
             onSuccess = { t -> runCatching { file.writeText(t) }; t },
             onFailure = { e -> if (file.exists()) file.readText() else throw e }
         )
-        parseIndex(text)
+        withBuiltIn(parseIndex(text))
     }
 
-    suspend fun bands(e: Entry): List<Float> = withContext(Dispatchers.IO) {
+    suspend fun bands(e: Entry): List<Float> = builtInBands(e) ?: withContext(Dispatchers.IO) {
         toBands(parseGraphicEq(get(profileUrl(e)))) ?: throw java.io.IOException("profilo non valido")
     }
 

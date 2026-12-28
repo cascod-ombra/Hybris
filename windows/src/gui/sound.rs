@@ -18,6 +18,8 @@ pub struct AutoEqDialog {
     /// Elenco delle cuffie (None finché arriva).
     pub entries: Option<Vec<Entry>>,
     pub error: Option<String>,
+    /// Elenco non scaricato: restano le cuffie incluse nell'app, e lo si dice.
+    pub offline: Option<String>,
     /// Cuffie di cui si sta scaricando il profilo.
     pub busy: Option<String>,
 }
@@ -31,14 +33,15 @@ impl App {
     }
 
     pub(crate) fn open_autoeq(&mut self) {
-        self.open_dialog(Dialog::AutoEq(AutoEqDialog { entries: None, error: None, busy: None }));
+        self.open_dialog(Dialog::AutoEq(AutoEqDialog { entries: None, error: None, offline: None, busy: None }));
         spawn(&self.net, |n| autoeq::index(&n.http), |app, r| {
             let Some(Dialog::AutoEq(d)) = &mut app.dialog else { return };
             match r {
                 Ok(v) => d.entries = Some(v),
                 Err(e) => {
                     crate::diag::log(format!("AutoEQ: elenco non scaricato: {e}"));
-                    d.error = Some(tr("Elenco delle cuffie non disponibile: controlla la connessione").into());
+                    d.entries = Some(autoeq::with_built_in(Vec::new()));
+                    d.offline = Some(tr("Elenco delle cuffie non disponibile: controlla la connessione").into());
                 }
             }
             app.show_dialog();
@@ -53,12 +56,12 @@ impl App {
             acts.push(Act::None);
         } else if let Some(all) = &d.entries {
             if query.trim().is_empty() {
-                blocks.push(note(tr("Scrivi marca e modello, per esempio Sony WH-1000XM4.")));
+                blocks.push(note(d.offline.as_deref().unwrap_or(tr("Scrivi marca e modello, per esempio Sony WH-1000XM4."))));
                 acts.push(Act::None);
             } else {
                 let shown = autoeq::search(all, query, SHOWN);
                 if shown.is_empty() {
-                    blocks.push(note(tr("Nessun profilo per queste cuffie.")));
+                    blocks.push(note(d.offline.as_deref().unwrap_or(tr("Nessun profilo per queste cuffie."))));
                     acts.push(Act::None);
                 }
                 for (i, e) in shown.iter().enumerate() {

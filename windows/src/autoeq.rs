@@ -125,6 +125,35 @@ fn interpolate(points: &[(f32, f32)], f: f32) -> f32 {
     g0 + (g1 - g0) * t
 }
 
+/// Cuffie che il progetto AutoEq non ha, calcolate da noi con le stesse regole (bersaglio AutoEq
+/// in-ear) dalle misure pubbliche di chi è indicato. Xiaomi Buds 5 Pro: boizoff.squig.link, agosto
+/// 2025, banco tipo 711, ANC acceso, media dei due lati; un profilo per effetto scelto nell'app
+/// Xiaomi. La banda a 16 kHz segue quella a 8: lì quel banco non è affidabile. Uguale su Android.
+const BUILT_IN: [(&str, [f32; 10]); 4] = [
+    ("Xiaomi Buds 5 Pro (Harman AudioEFX)", [-3.0, -4.5, -3.5, -4.5, -4.5, -4.0, -3.5, -3.5, 0.0, 0.0]),
+    ("Xiaomi Buds 5 Pro (Harman Master)", [-6.5, -7.0, -4.0, -3.5, -3.0, -2.0, -4.0, -3.5, 0.0, 0.0]),
+    ("Xiaomi Buds 5 Pro (Audiophile)", [0.0, -2.0, -1.0, -2.0, -1.5, -1.0, -2.5, -1.5, -1.5, -1.5]),
+    ("Xiaomi Buds 5 Pro (Flat)", [-0.5, -3.0, -2.5, -2.5, -2.0, -1.0, -2.0, -1.5, 0.0, 0.0]),
+];
+
+/// L'elenco di AutoEq più le nostre; se un giorno AutoEq ha lo stesso nome, vale il suo.
+pub fn with_built_in(mut v: Vec<Entry>) -> Vec<Entry> {
+    for (name, _) in BUILT_IN {
+        if !v.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+            v.push(Entry { name: name.into(), path: String::new(), source: "boizoff".into() });
+        }
+    }
+    v.sort_by_key(|e| e.name.to_lowercase());
+    v
+}
+
+fn built_in_bands(e: &Entry) -> Option<[f32; 10]> {
+    if !e.path.is_empty() {
+        return None;
+    }
+    BUILT_IN.iter().find(|(n, _)| *n == e.name).map(|(_, b)| *b)
+}
+
 fn get(http: &ureq::Agent, url: &str) -> Result<String, String> {
     let mut r = http.get(url).call().map_err(|e| format!("rete: {e}"))?;
     if r.status().as_u16() != 200 {
@@ -156,10 +185,13 @@ pub fn index(http: &ureq::Agent) -> Result<Vec<Entry>, String> {
             Err(e) => std::fs::read_to_string(&file).map_err(|_| e)?,
         },
     };
-    Ok(parse_index(&text))
+    Ok(with_built_in(parse_index(&text)))
 }
 
 pub fn bands(http: &ureq::Agent, e: &Entry) -> Result<[f32; 10], String> {
+    if let Some(b) = built_in_bands(e) {
+        return Ok(b);
+    }
     to_bands(&parse_graphic_eq(&get(http, &profile_url(e))?)).ok_or_else(|| "profilo non valido".to_string())
 }
 
@@ -184,6 +216,22 @@ mod tests {
         assert_eq!(e[0].path, "HypetheSonics/GRAS%20RA0045%20in-ear/1MORE%20Aero%20(ANC%20Off)");
         assert_eq!(e[0].source, "HypetheSonics");
         assert_eq!(profile_url(&e[1]), format!("{BASE}/oratory1990/over-ear/Sennheiser%20HD%20600/Sennheiser%20HD%20600%20GraphicEQ.txt"));
+    }
+
+    #[test]
+    fn our_own_profiles_join_the_list_once() {
+        let all = with_built_in(parse_index(INDEX));
+        let buds = search(&all, "xiaomi buds 5 pro", 40);
+        assert_eq!(buds.len(), 4);
+        for e in buds {
+            let b = built_in_bands(e).unwrap();
+            assert_eq!(b.iter().cloned().fold(f32::MIN, f32::max), 0.0);
+            assert!(b.iter().all(|g| *g >= -12.0 && (g * 2.0).fract() == 0.0));
+        }
+        let official = Entry { name: "xiaomi buds 5 pro (flat)".into(), path: "x/y".into(), source: "Rtings".into() };
+        let merged = with_built_in(vec![official.clone()]);
+        assert_eq!(merged.len(), 4);
+        assert!(merged.contains(&official) && built_in_bands(&official).is_none());
     }
 
     #[test]
