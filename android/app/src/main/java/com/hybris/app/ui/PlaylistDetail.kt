@@ -204,17 +204,23 @@ internal fun PlaylistDetailScreen(
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null && uid.isNotBlank()) viewModel.setPlaylistCover(uid, uri) }
     var menu by remember { mutableStateOf(false) }
+    // I tre puntini della riga fissa: stesse voci di quelli in testata.
+    var barMenu by remember { mutableStateOf(false) }
+    fun closeMenus() {
+        menu = false
+        barMenu = false
+    }
     val focusManager = LocalFocusManager.current
     fun chooseCover() {
         coverMenu = false
-        menu = false
+        closeMenus()
         pickCover.launch(androidx.activity.result.PickVisualMediaRequest(
             androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
         ))
     }
     fun resetCover() {
         coverMenu = false
-        menu = false
+        closeMenus()
         viewModel.clearPlaylistCover(uid)
     }
     val customCover = summary.coverUrl?.startsWith("file://") == true
@@ -259,6 +265,45 @@ internal fun PlaylistDetailScreen(
     val scrollTracks = if (editMode) reorder.items else visible
     val lang = com.hybris.app.i18n.I18n.lang
     val info = remember(all, summary.playlist.source, lang) { playlistHeaderInfo(all, summary.playlist.source) }
+    // I tre puntini in testata escono dallo schermo dopo circa la loro altezza di scorrimento.
+    val topBarPx = with(LocalDensity.current) { 52.dp.roundToPx() }
+    val headerMenuGone by remember(listState, topBarPx) {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > topBarPx }
+    }
+    val menuItems: @Composable () -> Unit = {
+        HybrisMenuItem(HybrisIcons.PlaylistAdd, tr("Aggiungi brani")) {
+            closeMenus()
+            addTracksOpen = true
+        }
+        HybrisMenuItem(HybrisIcons.Drag, tr("Modifica e riordina")) {
+            closeMenus()
+            editMode = !editMode
+            selection = null
+        }
+        if (all.isNotEmpty()) HybrisMenuItem(HybrisIcons.Select, tr("Seleziona brani")) {
+            closeMenus()
+            editMode = false
+            // La tastiera della ricerca coprirebbe la barra della selezione.
+            focusManager.clearFocus()
+            selection = if (selection == null) emptySet() else null
+        }
+        HybrisMenuItem(HybrisIcons.Edit, tr("Rinomina playlist")) {
+            closeMenus()
+            renameOpen = true
+        }
+        HybrisMenuItem(HybrisIcons.Image, tr("Cambia copertina"), onClick = ::chooseCover)
+        if (customCover) HybrisMenuItem(
+            HybrisIcons.Restore, tr("Usa la copertina del primo brano"), onClick = ::resetCover
+        )
+        if (all.any { !it.isOffline }) HybrisMenuItem(HybrisIcons.Download, tr("Scarica tutto")) {
+            closeMenus()
+            viewModel.downloadTracks(all)
+        }
+        HybrisMenuItem(HybrisIcons.Delete, tr("Elimina playlist"), danger = true) {
+            closeMenus()
+            confirmDelete = true
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         DetailList(
@@ -292,38 +337,7 @@ internal fun PlaylistDetailScreen(
                         Box {
                             GlassIconButton(glass, HybrisIcons.More, tr("Altre azioni")) { menu = true }
                             HybrisDropdownMenu(menu, { menu = false }) {
-                                HybrisMenuItem(HybrisIcons.PlaylistAdd, tr("Aggiungi brani")) {
-                                    menu = false
-                                    addTracksOpen = true
-                                }
-                                HybrisMenuItem(HybrisIcons.Drag, tr("Modifica e riordina")) {
-                                    menu = false
-                                    editMode = !editMode
-                                    selection = null
-                                }
-                                if (all.isNotEmpty()) HybrisMenuItem(HybrisIcons.Select, tr("Seleziona brani")) {
-                                    menu = false
-                                    editMode = false
-                                    // La tastiera della ricerca coprirebbe la barra della selezione.
-                                    focusManager.clearFocus()
-                                    selection = if (selection == null) emptySet() else null
-                                }
-                                HybrisMenuItem(HybrisIcons.Edit, tr("Rinomina playlist")) {
-                                    menu = false
-                                    renameOpen = true
-                                }
-                                HybrisMenuItem(HybrisIcons.Image, tr("Cambia copertina"), onClick = ::chooseCover)
-                                if (customCover) HybrisMenuItem(
-                                    HybrisIcons.Restore, tr("Usa la copertina del primo brano"), onClick = ::resetCover
-                                )
-                                if (all.any { !it.isOffline }) HybrisMenuItem(HybrisIcons.Download, tr("Scarica tutto")) {
-                                    menu = false
-                                    viewModel.downloadTracks(all)
-                                }
-                                HybrisMenuItem(HybrisIcons.Delete, tr("Elimina playlist"), danger = true) {
-                                    menu = false
-                                    confirmDelete = true
-                                }
+                                menuItems()
                             }
                         }
                     }
@@ -341,21 +355,30 @@ internal fun PlaylistDetailScreen(
                     if (tracks != null && all.isEmpty()) AddToThisPlaylistButton { addTracksOpen = true }
                 }
             }
-            val finders: @Composable () -> Unit = {
+            val search: @Composable () -> Unit = {
                 if (searchOpen) PlaylistSearchField(query) { query = it }
-                if (all.isNotEmpty()) {
-                    TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false, leading = {
-                        SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
-                    }) { filter = it }
-                }
             }
-            // In orizzontale ricerca e filtro aperti coprirebbero tutta la lista: lì scorrono via, mentre
-            // download, «Annulla» e la barra di modifica restano sempre in vista.
-            if (shortScreen) item(key = "finders") { Column { finders() } }
+            // In orizzontale la ricerca aperta ruberebbe troppo spazio: lì scorre via. La riga con
+            // ordine, tag e menu resta fissa insieme a download, «Annulla» e barra di modifica.
+            if (shortScreen) item(key = "search") { Column { search() } }
             stickyHeader(key = "controls") {
                 // pointerInput: un tocco nel vuoto non deve arrivare al brano che scorre sotto.
                 Column(Modifier.onSizeChanged { controlsHeight = it.height }.pageBackgroundHere().pointerInput(Unit) {}) {
-                    if (!shortScreen) finders()
+                    if (!shortScreen) search()
+                    if (all.isNotEmpty()) {
+                        TagFilterBar(available, filter, tagFiltered.size, all.size, showCount = false, leading = {
+                            SortRow(sort, metaProgress, if (filtered) visible.size else null, all.size) { sort = sort.tap(it) }
+                        }, trailing = {
+                            AnimatedVisibility(headerMenuGone && selection == null && !editMode) {
+                                Box {
+                                    IconButton(onClick = { barMenu = true }) {
+                                        Icon(HybrisIcons.More, tr("Altre azioni"), tint = TextPrimary, modifier = Modifier.size(22.dp))
+                                    }
+                                    HybrisDropdownMenu(barMenu, { barMenu = false }) { menuItems() }
+                                }
+                            }
+                        }) { filter = it }
+                    }
                     bulk?.let { BulkDownloadBar(it, viewModel::cancelBulkDownload) }
                     undo?.let { UndoBar(it.label, viewModel::undoRemove, viewModel::forgetUndo) }
                     if (editMode) EditBar(onAdd = { addTracksOpen = true }, onDone = { editMode = false })

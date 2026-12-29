@@ -82,6 +82,7 @@ fun TagFilterBar(
     total: Int,
     showCount: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
     onChange: (TagFilter) -> Unit
 ) {
     var open by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +102,7 @@ fun TagFilterBar(
                     modifier = Modifier.size(22.dp)
                 )
             }
+            trailing?.invoke()
             if (leading == null && filter.isActive) {
                 val count = if (showCount) tr("{0} di {1}", shown, countLabel(total)) else ""
                 Text(
