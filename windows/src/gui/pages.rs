@@ -583,12 +583,14 @@ fn shuffle_card(on: bool) -> C {
     c
 }
 
-fn upcoming_cards(out: &mut Built, all: &[Release], now: i64, home: bool) {
+fn upcoming_cards(out: &mut Built, all: &[Release], now: i64, home: bool, visible: bool) {
     let list = releases::coming(all, now);
     if list.is_empty() { return; }
     // A mezzanotte (o quando esce la prima) le etichette sono da rifare.
     let midnight = timeutil::local_midnight_ms(timeutil::local_date(now).plus_days(1));
     out.cards_at = Some(list.iter().filter_map(|r| r.upcoming.filter(|u| u.exact).map(|u| u.at)).fold(midnight, i64::min));
+    // Anche con la riga nascosta, "Nuove uscite" cambia allo scadere del conto alla rovescia.
+    if !visible { return; }
     out.section(tr("In arrivo"));
     let cards = list.iter().map(|r| C {
         title: r.title.clone(),
@@ -893,7 +895,7 @@ impl App {
         // playlist), Wrapped, Ascoltati di recente, Nuove uscite per te, Tendenze, le altre playlist.
         let mut out = Built::new();
         let filter = self.home_filter;
-        let (show_playlists, show_tracks) = (filter != 2, filter != 1);
+        use super::home;
         out.push(
             B {
                 kind: K::Logo,
@@ -903,18 +905,19 @@ impl App {
             Act::Key("home-filter"),
         );
         let playlists = self.lib.playlists();
-        if !playlists.is_empty() && show_playlists {
+        let skip = if self.home_shows(home::SHORTCUTS) { 8 } else { 0 };
+        if !playlists.is_empty() && skip > 0 {
             let first: Vec<_> = playlists.iter().take(8).collect();
             out.push(
                 B { kind: K::Shortcuts, cards: first.iter().map(|p| C { title: p.name.clone(), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                 Act::Cards(Rc::new(first.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
             );
         }
-        if filter == 0 {
+        if self.home_shows(home::WRAPPED) {
             self.wrapped_banners(&mut out);
         }
         let recent = Rc::new(self.lib.recent(20));
-        if !recent.is_empty() && show_tracks {
+        if !recent.is_empty() && self.home_shows(home::RECENT) {
             // "Vedi tutto" apre la cronologia (SectionTitle con onMore di Android).
             out.push(B { kind: K::Section, title: tr("Ascoltati di recente").into(), meta: tr("Vedi tutto").into(), mode: 2, ..Default::default() }, Act::Key("history"));
             let src: Rc<str> = tr("Ascoltati di recente").into();
@@ -928,53 +931,55 @@ impl App {
                 Act::Cards(Rc::new((0..recent.len()).map(|i| Act::Track(TrackAct { list: recent.clone(), index: i, source: src.clone(), origin: Origin::Plain, filtered: false })).collect())),
             );
         }
-        if show_playlists {
+        if self.home_shows(home::MIXES) {
             self.home_mixes(&mut out);
         }
         let followed: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
-        if !followed.is_empty() && show_tracks {
+        if !followed.is_empty() && self.home_needs_releases() {
             let now = timeutil::now_ms();
             let all = self.rel.followed_releases(&followed);
-            upcoming_cards(&mut out, &all, now, true);
-            out.section(tr("Nuove uscite per te"));
-            let list = releases::for_home(&all, now, timeutil::local_date(now).y);
-            if list.is_empty() {
-                out.text("", tr("Nessuna uscita recente dagli artisti che segui."));
-            } else {
-                let src: Rc<str> = tr("Nuove uscite").into();
-                out.push(
-                    B { kind: K::Cards, value: CARD, flag: true, cards: list.iter().map(|r| release_card(r, true)).collect(), ..Default::default() },
-                    Act::Cards(Rc::new(list.into_iter().map(|r| Act::Release(Rc::new(r), src.clone())).collect())),
-                );
+            upcoming_cards(&mut out, &all, now, true, self.home_shows(home::UPCOMING));
+            if self.home_shows(home::RELEASES) {
+                out.section(tr("Nuove uscite per te"));
+                let list = releases::for_home(&all, now, timeutil::local_date(now).y);
+                if list.is_empty() {
+                    out.text("", tr("Nessuna uscita recente dagli artisti che segui."));
+                } else {
+                    let src: Rc<str> = tr("Nuove uscite").into();
+                    out.push(
+                        B { kind: K::Cards, value: CARD, flag: true, cards: list.iter().map(|r| release_card(r, true)).collect(), ..Default::default() },
+                        Act::Cards(Rc::new(list.into_iter().map(|r| Act::Release(Rc::new(r), src.clone())).collect())),
+                    );
+                }
             }
         }
-        if show_playlists {
-            let (country, local) = trends_country();
-            for (title, list) in [(tr(country), local), (tr("Tendenze nel mondo"), TRENDS_GLOBAL)] {
-                out.section(title);
-                out.push(
-                    B {
-                        kind: K::Cards,
-                        value: CARD,
-                        cards: list
-                            .iter()
-                            .map(|(id, t, s)| C { title: (*t).into(), subtitle: tr(s).into(), cover: self.yt_lists.get(*id).map(|p| p.thumb.clone()).unwrap_or_default(), ..Default::default() })
-                            .collect(),
-                        ..Default::default()
-                    },
-                    Act::Cards(Rc::new(list.iter().map(|(id, t, _)| Act::Open(Target::YtList { id: (*id).into(), title: (*t).into() })).collect())),
-                );
-            }
+        for (_, title, list) in self.home_trends() {
+            out.section(title);
+            out.push(
+                B {
+                    kind: K::Cards,
+                    value: CARD,
+                    cards: list
+                        .iter()
+                        .map(|(id, t, s)| C { title: (*t).into(), subtitle: tr(s).into(), cover: self.yt_lists.get(*id).map(|p| p.thumb.clone()).unwrap_or_default(), ..Default::default() })
+                        .collect(),
+                    ..Default::default()
+                },
+                Act::Cards(Rc::new(list.iter().map(|(id, t, _)| Act::Open(Target::YtList { id: (*id).into(), title: (*t).into() })).collect())),
+            );
         }
-        if playlists.len() > 8 && show_playlists {
+        if playlists.len() > skip && self.home_shows(home::PLAYLISTS) {
             out.section(tr("Le tue playlist"));
-            let others: Vec<_> = playlists.iter().skip(8).collect();
+            let others: Vec<_> = playlists.iter().skip(skip).collect();
             out.push(
                 B { kind: K::Cards, value: CARD, cards: others.iter().map(|p| C { title: p.name.clone(), subtitle: count_label(p.count), cover: p.thumb.clone(), ..Default::default() }).collect(), ..Default::default() },
                 Act::Cards(Rc::new(others.iter().map(|p| Act::Open(Target::Local(p.uid.clone()))).collect())),
             );
         }
-        if recent.is_empty() && playlists.is_empty() {
+        if recent.is_empty() && playlists.is_empty() && followed.is_empty() && self.lib.favorite_count() == 0
+            && self.lib.podcast_shows().is_empty() && self.lib.saved_episodes().is_empty()
+            && self.offline_tracks().is_empty() && crate::personal::snapshot().entries.is_empty()
+        {
             out.add(B {
                 kind: K::Empty,
                 title: tr("Benvenuto in Hybris").into(),
@@ -983,6 +988,13 @@ impl App {
                 ..Default::default()
             });
             out.push(B { kind: K::Buttons, flag: true, cards: vec![button(tr("Cerca un brano"), Ic::None, 0), button(tr("Importa playlist"), Ic::None, 1)], ..Default::default() }, Act::Key("welcome"));
+        } else if out.blocks.len() == 1 {
+            out.add(B {
+                kind: K::Empty,
+                title: tr("Nessuna sezione da mostrare").into(),
+                subtitle: tr("Scegli cosa vedere in Impostazioni › Aspetto › Sezioni della Home.").into(),
+                ..Default::default()
+            });
         }
         out
     }
@@ -1251,6 +1263,43 @@ impl App {
 
     // ------------------------------------------------------------------ Libreria
 
+    /// La barra laterale usa le stesse destinazioni e le stesse copertine della Libreria.
+    /// Il filtro qui cerca le raccolte. I filtri dei brani restano nella pagina centrale.
+    pub(super) fn render_sidebar(&mut self) {
+        if !self.ui.get_side_wide() { return; }
+        let query = sort::fold(self.ui.get_library_query().trim());
+        let mut out = Built::new();
+        let active = self.tab == 2 && self.stack.is_empty();
+        let downloads = crate::store::offline_index().ids.len();
+        for (c, section) in pinned(self.lib.favorite_count(), downloads).into_iter().chain([
+            (C { title: tr("Podcast").into(), icon: Ic::Headphones, ..Default::default() }, LIB_PODCAST),
+            (C { title: tr("I tuoi file").into(), icon: Ic::Folder, ..Default::default() }, LIB_FILES),
+        ]) {
+            if query.is_empty() || sort::fold(&c.title).contains(&query) {
+                out.push(B {
+                    kind: K::Browse, title: c.title, subtitle: c.subtitle, icon: c.icon,
+                    flag: c.color.is_some(), color: c.color, color2: c.color2,
+                    current: active && self.libv.section == section, ..Default::default()
+                }, Act::KeyN("sidebar-section", section));
+            }
+        }
+        let albums = self.lib.album_uids();
+        for p in self.lib.playlists() {
+            let album = albums.contains(p.uid.as_str());
+            let kind = if album { tr("Album") } else { tr("Playlist") };
+            if !query.is_empty() && !sort::fold(&p.name).contains(&query) && !sort::fold(kind).contains(&query) {
+                continue;
+            }
+            out.push(B {
+                kind: K::Browse, title: p.name, subtitle: format!("{} · {}", kind, count_label(p.count)),
+                cover: p.thumb, icon: if album { Ic::Disc } else { Ic::Note },
+                current: matches!(self.stack.last(), Some((Page::Local(v), _)) if v.uid == p.uid),
+                ..Default::default()
+            }, Act::Open(Target::Local(p.uid)));
+        }
+        self.sidebar.sync(out.blocks, out.acts, &self.ui);
+    }
+
     fn build_library(&self) -> Built {
         let mut out = Built::new();
         // Titolo corto e due azioni (LibraryScreen di Android): + e ⋮ aprono un menu (state 1).
@@ -1455,7 +1504,7 @@ impl App {
         }
         let now = timeutil::now_ms();
         let all = self.rel.stored(&page.id);
-        upcoming_cards(&mut out, &all, now, false);
+        upcoming_cards(&mut out, &all, now, false, true);
         let latest = releases::for_artist(&all, now, timeutil::local_date(now).y);
         if !latest.is_empty() {
             out.section(tr("Ultime uscite"));

@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import androidx.annotation.DrawableRes
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.hybris.app.R
 import com.hybris.app.i18n.tr
 
@@ -36,6 +40,7 @@ enum class AppIcon(internal val alias: String, private val labelIt: String, @Dra
  */
 object Appearance {
     private const val PREFS = "hybris_appearance"
+    private const val KEY_HIDDEN_HOME = "hidden_home_sections"
     private const val KEY_APP_THEME = "app_theme"
     private const val KEY_FOLLOW_SYSTEM = "theme_follow_system"
     private const val KEY_DARK = "theme_dark"
@@ -57,8 +62,24 @@ object Appearance {
         }
     }
 
+    var hiddenHomeSections by mutableStateOf(emptySet<String>())
+        private set
+
+    internal fun readHiddenHomeSections(prefs: SharedPreferences): Set<String> =
+        (prefs.all[KEY_HIDDEN_HOME] as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty()
+
+    internal fun writeHiddenHomeSections(prefs: SharedPreferences, hidden: Set<String>) {
+        prefs.edit().putStringSet(KEY_HIDDEN_HOME, hidden).apply()
+    }
+
+    fun saveHiddenHomeSections(context: Context, hidden: Set<String>) {
+        hiddenHomeSections = hidden.toSet()
+        writeHiddenHomeSections(prefs(context), hiddenHomeSections)
+    }
+
     fun loadAppTheme(context: Context) {
         val prefs = prefs(context)
+        hiddenHomeSections = readHiddenHomeSections(prefs)
         val saved = SavedThemes(
             prefs.getString(KEY_APP_THEME, null),
             prefs.getString(KEY_DARK, null),

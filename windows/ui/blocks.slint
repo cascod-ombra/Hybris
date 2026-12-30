@@ -3,7 +3,7 @@
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
 import { Theme, Glyph, Icons, Bridge, Logo, ListNow } from "theme.slint";
-import { LightGlass, Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
+import { LightGlass, GlassBar, Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
@@ -645,8 +645,8 @@ component TileRow inherits Rectangle {
     }
 }
 
-// SegmentedSwitch di Android (PageControls.kt): pillola di CardSurface alta 44, il segmento
-// scelto è una pillola piena del colore del tema che scorre.
+// SegmentedSwitch di Android (PageControls.kt): pillola alta 44 dello stesso vetro del mini
+// player, il segmento scelto è una pillola piena del colore del tema che scorre.
 component SegmentedSwitch inherits Rectangle {
     in property <[Card]> cards;
     callback picked(int);
@@ -656,15 +656,18 @@ component SegmentedSwitch inherits Rectangle {
     animate pos { duration: 180ms; easing: ease-out; }
     height: 44px;
     border-radius: 22px;
-    background: Theme.glass ? transparent : Theme.card;
-    if Theme.glass: LightGlass { }
+    GlassBar {
+        light: false;
+        veil: Theme.player-veil;
+        border-radius: 22px;
+    }
     Rectangle {
         x: 3px + root.pos * root.seg;
         y: 3px;
         width: root.seg;
         height: 38px;
         border-radius: 19px;
-        background: Theme.accent;
+        background: Theme.light ? #FFFFFF : Theme.accent;
     }
     for c[j] in root.cards: Rectangle {
         x: 3px + j * root.seg;
@@ -672,7 +675,7 @@ component SegmentedSwitch inherits Rectangle {
         width: root.seg;
         height: 38px;
         border-radius: 19px;
-        background: sta.has-hover && !c.selected ? Theme.hover : transparent;
+        background: sta.has-hover && !c.selected ? #FFFFFF.with-alpha(0.10) : transparent;
         accessible-role: tab;
         accessible-label: c.title;
         accessible-item-selected: c.selected;
@@ -682,7 +685,7 @@ component SegmentedSwitch inherits Rectangle {
             width: parent.width - 8px;
             height: parent.height;
             text: c.title;
-            color: c.selected ? Theme.on-accent : Theme.text;
+            color: !c.selected ? #FFFFFF : Theme.light ? #111111 : Theme.on-accent;
             font-size: 14px;
             font-weight: 700;
             horizontal-alignment: center;
@@ -872,8 +875,7 @@ component Shortcuts inherits Rectangle {
         height: 56px;
         border-radius: 14px;
         clip: true;
-        background: Theme.glass ? (sta.has-hover ? Theme.hover : transparent) : sta.has-hover ? Theme.elevated : Theme.card;
-        if Theme.glass: LightGlass { border-radius: 14px; }
+        background: Theme.glass ? #FFFFFF.with-alpha(sta.has-hover ? 0.13 : 0.08) : sta.has-hover ? Theme.elevated : Theme.card;
         accessible-role: button;
         accessible-label: c.title;
         accessible-action-default => { root.act("card", j); }
@@ -1892,6 +1894,7 @@ component SettingRow inherits Rectangle {
 }
 
 export component BlockView inherits VerticalLayout {
+    in property <bool> desktop;
     in property <length> inset;
     padding-left: inset;
     padding-right: inset;
@@ -1928,7 +1931,7 @@ export component BlockView inherits VerticalLayout {
     // foto profilo, e il segmentato Tutto / Playlist / Brani al centro della finestra.
     if root.block.kind == BlockKind.logo: Rectangle {
         height: 64px;
-        HybrisMark {
+        if !root.desktop: HybrisMark {
             x: 16px;
             y: 8px + (56px - self.height) / 2;
             size: 30px;
@@ -1995,7 +1998,7 @@ export component BlockView inherits VerticalLayout {
                 }
             }
         }
-        VerticalLayout {
+        if !root.desktop: VerticalLayout {
             alignment: center;
             padding-left: 4px;
             padding-right: 4px;

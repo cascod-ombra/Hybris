@@ -147,6 +147,13 @@ internal fun AppearanceSettingsSection(cover: Color?) {
         }
     }
     WidgetStyleSection()
+    CardGroup(tr("Sezioni della Home")) {
+        HomeSection.entries.forEach { section ->
+            SwitchRow(section.label, null, section.id !in Appearance.hiddenHomeSections) { visible ->
+                Appearance.saveHiddenHomeSections(context, section.setVisible(Appearance.hiddenHomeSections, visible))
+            }
+        }
+    }
 }
 
 /** L'icona dell'app disegnata come sul telefono; il simbolo si ingrandisce come fa il launcher (108/72). */

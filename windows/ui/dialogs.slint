@@ -73,6 +73,7 @@ export global ToastState {
 }
 
 export component MenuOverlay inherits Rectangle {
+    in property <length> title-height;
     in property <float> reveal;
     property <length> menu-w: min(root.width - 16px, max(220px, menu-col.preferred-width));
     property <length> menu-h: MenuState.items.length * 48px + 16px + (MenuState.heading != "" ? 28px : 0px);
@@ -88,7 +89,7 @@ export component MenuOverlay inherits Rectangle {
     GlassSurface {
         opacity: root.reveal;
         x: clamp(MenuState.x - root.menu-w + 24px, 8px, root.width - root.menu-w - 8px);
-        y: MenuState.y + root.menu-h + 8px > root.height ? max(8px, MenuState.y - root.menu-h) : MenuState.y;
+        y: max(root.title-height, MenuState.y + root.menu-h + 8px > root.height ? MenuState.y - root.menu-h : MenuState.y);
         width: root.menu-w;
         height: root.menu-h;
         border-radius: 20px;

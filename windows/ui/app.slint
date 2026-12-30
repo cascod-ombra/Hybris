@@ -1,6 +1,7 @@
 // Hybris per Windows: stessa grafica dell'app Android, copiata dal codice Compose.
 // Le pagine scorrevoli sono liste di blocchi costruite in Rust (src/gui/pages.rs).
 
+import { TitleBar, Divider, LibraryPane } from "desktop.slint";
 import { ListView, Palette } from "std-widgets.slint";
 // Inter (OFL 1.1, lo stesso che Slint porta con sé): disegno vicino al font di sistema di Android,
 // più leggibile del Segoe UI col renderer FemtoVG. Pesi dal font variabile.
@@ -107,8 +108,77 @@ component CoverGlow inherits Rectangle {
     background: @radial-gradient(circle root.radius at root.center-x root.center-y, root.tint, root.tint.with-alpha(0));
 }
 
+// La luce del tema Vetro, uguale nei tre riquadri. `span` è la larghezza del riquadro centrale: i
+// cerchi hanno le stesse misure ovunque, così intensità e altezza non cambiano con la larghezza.
+// `shift`: quanto di quel riquadro resta a sinistra di questo (negativo per la Libreria: zero).
+component PaneGlow inherits Rectangle {
+    in property <length> span;
+    in property <length> shift;
+    in property <length> corner;
+    in property <color> glow;
+    CoverGlow {
+        border-radius: root.corner;
+        radius: root.span * 0.90;
+        center-x: root.span * 0.10 - root.shift;
+        center-y: root.height * 0.08;
+        tint: root.glow;
+    }
+    CoverGlow {
+        border-radius: root.corner;
+        radius: root.span * 0.75;
+        center-x: root.span * 0.95 - root.shift;
+        center-y: root.height * 0.20;
+        tint: root.glow.transparentize(0.30);
+    }
+    // Come sul telefono: il colore sta in alto e sfuma nel fondo. In una finestra larga i cerchi
+    // da soli la coprirebbero tutta.
+    Rectangle {
+        border-radius: root.corner;
+        background: @linear-gradient(180deg, Theme.background.with-alpha(0) 0%, Theme.background.with-alpha(0) 6%, Theme.background.with-alpha(0.6) 30%, Theme.background 52%);
+    }
+}
+
+// Fondo di un riquadro laterale nel tema Vetro: velo in cima e luce della copertina, come la Home.
+// Riquadro laterale con l'alone di Adattivo sfumato: alto e sfumato come quello del centro.
+component HaloPane inherits Rectangle {
+    in property <color> base;
+    in property <color> halo;
+    in property <length> halo-h;
+    border-radius: 12px;
+    background: root.base;
+    Rectangle {
+        y: 0;
+        height: min(root.halo-h, root.height);
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        background: @linear-gradient(180deg, root.halo 0%, root.base 100%);
+    }
+}
+
+component SideGlow inherits Rectangle {
+    in property <length> span;
+    in property <length> shift;
+    in property <color> glow;
+    border-radius: 12px;
+    background: Theme.background;
+    Rectangle {
+        y: 0;
+        height: min(360px, root.height * 0.45);
+        border-top-left-radius: 12px;
+        border-top-right-radius: 12px;
+        background: @linear-gradient(180deg, Theme.page-top 0%, Theme.background 100%);
+    }
+    PaneGlow {
+        span: root.span;
+        shift: root.shift;
+        corner: 12px;
+        glow: root.glow;
+    }
+}
+
 export component AppWindow inherits Window {
     title: "Hybris";
+    no-frame: true;
     default-font-family: "Inter";
     // Logo a colori (logo_chroma.png), messo da Rust: non segue il tema.
     in property <image> app-icon;
@@ -117,7 +187,7 @@ export component AppWindow inherits Window {
     preferred-height: 860px;
     min-width: 360px;
     min-height: 560px;
-    background: Theme.background;
+    background: root.side-wide && !root.dark-overlay ? (Theme.light ? Theme.background.mix(Theme.text, 0.93) : Theme.background.darker(0.38)) : Theme.background;
     default-font-size: 14px;
 
     in-out property <int> tab;
@@ -137,7 +207,7 @@ export component AppWindow inherits Window {
     property <length> settings-inset: settings-page ? max(0px, (page-width - 792px) / 2) : 0px;
     // Alone in cima alla pagina (vedi sotto): serve anche al velo della copertina.
     property <color> halo-top: root.has-halo ? root.page-halo.mix(Theme.background, Theme.light ? 0.35 : 0.6) : Theme.page-top;
-    property <length> halo-h: root.has-halo ? root.height * 0.42 : Theme.halo-on ? root.height * 0.5 : min(360px, root.height * 0.45);
+    property <length> halo-h: root.has-halo ? root.pane-h * 0.42 : Theme.halo-on ? root.pane-h * 0.5 : min(360px, root.pane-h * 0.45);
     // Colore del fondo pagina all'altezza `y` della finestra: il velo della copertina finisce
     // esattamente in quello, così con l'alone non si vede lo stacco.
     pure function bg-at(y: length) -> color {
@@ -153,6 +223,7 @@ export component AppWindow inherits Window {
     in property <color> page-halo;
     // La pagina ha in cima una foto a tutta larghezza (artista): sotto niente alone, sennò si vede il taglio.
     in property <bool> flat-top;
+    property <bool> halo-sides: !Theme.glass && (root.has-halo || Theme.halo-on);
     in-out property <string> field-text;
     in-out property <length> page-y;
     // Dove sta davvero il primo blocco della pagina (0 in cima). `page-y` non basta: la ListView,
@@ -169,17 +240,74 @@ export component AppWindow inherits Window {
     in-out property <bool> show-full;
     in-out property <bool> show-queue;
     out property <bool> wide-player: root.show-full && !root.show-queue && !NowPlaying.lyrics-open
-        && NowPlaying.landscape(root.width, root.height);
+        && NowPlaying.landscape(root.width, root.body-h);
     callback wide-player-changed();
     changed wide-player => { root.wide-player-changed(); }
     // Pannello In riproduzione a destra (Spotify desktop): scelta salvata, si vede solo con la
     // finestra larga e un brano; Rust carica le schede quando compare (side-changed).
     in-out property <bool> side-open: true;
-    out property <bool> side-wide: root.width >= 900px;
+    out property <bool> side-wide: root.width >= 1024px;
     out property <bool> side-shown: root.side-wide && root.side-open && NowPlaying.has-current;
-    property <length> side-w: root.side-shown ? clamp(root.width * 0.28, 300px, 400px) : 0px;
-    // Larghezza della pagina (senza il pannello): Rust ci calcola le colonne della Libreria.
-    out property <length> page-width: root.width - root.side-w;
+    // Le preferenze si aggiornano solo col mouse. Ridurre la finestra non le sovrascrive.
+    in-out property <length> library-width: 248px;
+    in-out property <length> panel-width: 312px;
+    property <length> gap: root.side-wide ? 8px : 0px;
+    property <length> room: root.width - root.gap * (root.side-shown ? 3 : 2) - 480px;
+    property <length> panel-min: 240px;
+    // Senza colonna della Libreria: menu in basso, e nelle finestre larghe il pannello a destra.
+    out property <length> library-w: 0px;
+    out property <length> side-w: root.side-shown ? clamp(root.panel-width, root.panel-min, min(460px, root.room - root.library-w)) : 0px;
+    out property <length> page-x: root.gap;
+    out property <length> page-width: root.width - root.page-x - root.gap - root.side-w - (root.side-shown ? root.gap : 0px);
+    out property <length> title-h: 32px;
+    property <length> body-h: root.height - root.title-h;
+    property <length> pane-h: root.body-h - root.gap;
+    property <color> pane-glow: NowPlaying.has-current ? Theme.cover-glow.transparentize(0.66) : transparent;
+    animate pane-glow { duration: 600ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+    in property <[Block]> library-rows;
+    in-out property <string> library-query;
+    in-out property <string> global-query;
+    in-out property <int> global-focus-serial;
+    in property <bool> has-forward;
+    callback forward();
+    callback browse();
+    callback global-focus(bool);
+    callback library-filter();
+    in property <int> global-select-serial;
+    property <bool> library-typing;
+    // Il campo col cursore può sparire (player, finestra stretta, Libreria a sole copertine):
+    // se non si ridà il focus, Spazio, Esc e Ctrl+frecce restano muti.
+    function keys-back() {
+        root.library-typing = false;
+        if (!DialogState.open) {
+            keys.focus();
+            root.field-focus-changed(false);
+        }
+    }
+    changed side-wide => {
+        root.keys-back();
+        if (root.side-wide) { root.library-filter(); }
+    }
+    callback save-widths();
+    callback window-command(int);
+    callback caption-areas(length, length, length, length, length);
+    // La geometria iniziale può essere già stabilita prima di collegare i callback.
+    public function report-caption() {
+        root.caption-areas(MenuState.open ? 0px : bar.height, bar.start, (bar.width - bar.group-width) / 2,
+            (bar.width + bar.group-width) / 2, bar.finish);
+    }
+    property <string> hint;
+    property <length> hint-y;
+    changed library-w => {
+        root.hint = "";
+        if (root.library-w == 72px && root.library-typing) {
+            root.keys-back();
+        }
+        if (root.library-w == 72px && root.library-query != "") {
+            root.library-query = "";
+            root.library-filter();
+        }
+    }
     // Larghezza per cui la pagina e' gia' stata rifatta: finche' differisce, le righe in vista sono
     // quelle vecchie in una pagina nuova e non dicono piu' cosa c'era in cima.
     property <length> settled-width: 0px;
@@ -188,6 +316,9 @@ export component AppWindow inherits Window {
         root.settled-width = root.page-width;
     }
     changed side-shown => { root.side-changed(self.side-shown); }
+    property <color> player-veil: (NowPlaying.has-tint ? NowPlaying.mini-tint : Theme.mini-card).with-alpha(0.98);
+    changed player-veil => { Theme.player-veil = root.player-veil; }
+    animate player-veil { duration: 1200ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
     in property <[Block]> queue-blocks;
     property <bool> queue-empty: root.queue-blocks.length > 0 && root.queue-blocks.length <= 2
         && root.queue-blocks[root.queue-blocks.length - 1].kind == BlockKind.section
@@ -243,11 +374,17 @@ export component AppWindow inherits Window {
     animate menu-reveal { duration: 115ms; easing: ease-out; }
     out property <bool> dark-overlay: root.show-full || root.show-queue || StoryState.open;
     callback dark-overlay-changed(bool);
-    changed dark-overlay => { root.dark-overlay-changed(self.dark-overlay); }
+    changed dark-overlay => {
+        root.dark-overlay-changed(self.dark-overlay);
+        if (self.dark-overlay) { root.keys-back(); }
+    }
+    // Con un menu aperto la fascia del titolo non trascina: il clic lì deve chiudere il menu.
+    property <bool> menu-open: MenuState.open;
+    changed menu-open => { root.report-caption(); }
     // Barre di scorrimento e altri controlli di Slint chiari o scuri come il tema, non come Windows.
     property <bool> light-theme: Theme.light;
     changed light-theme => { Palette.color-scheme = self.light-theme ? ColorScheme.light : ColorScheme.dark; }
-    init => { Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark; }
+    init => { Palette.color-scheme = Theme.light ? ColorScheme.light : ColorScheme.dark; Theme.player-veil = root.player-veil; }
 
     public function focus-keys() {
         keys.focus();
@@ -293,42 +430,43 @@ export component AppWindow inherits Window {
             reject
         }
 
+        if root.side-shown: Divider {
+            x: root.page-x + root.page-width;
+            y: root.title-h;
+            height: root.pane-h;
+            actual: root.side-w;
+            right: true;
+            adjust(w) => { root.panel-width = clamp(w, root.panel-min, min(460px, root.room - root.library-w)); }
+            commit => { root.save-widths(); }
+        }
+
+        Rectangle {
+            x: root.page-x;
+            y: root.title-h;
+            width: root.page-width;
+            height: root.pane-h;
+            border-radius: root.side-wide ? 12px : 0px;
+            clip: true;
+            background: Theme.background;
         // In cima alle pagine: il colore della categoria (CategoryScreen di Android), l'alone della
         // copertina con Adattivo sfumato (pageBackground) o, negli altri temi scuri, un velo del
         // colore del tema (scelta di Windows). Nei temi chiari senza alone il fondo è pieno.
         if !root.flat-top || root.has-halo: Rectangle {
             x: 0;
             y: 0;
-            width: parent.width - root.side-w;
+            width: root.page-width;
             height: root.halo-h;
             background: @linear-gradient(180deg, root.halo-top 0%, Theme.background 100%);
         }
 
         // Solo alla radice delle schede, nel contenuto a sinistra del pannello del player.
-        if Theme.glass && !root.has-back: Rectangle {
+        if Theme.glass && !root.has-back: PaneGlow {
             x: 0;
             y: 0;
             width: root.page-width;
-            height: root.height;
-            property <color> glow: NowPlaying.has-current ? Theme.cover-glow.transparentize(0.66) : transparent;
-            animate glow { duration: 600ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-            CoverGlow {
-                radius: self.width * 0.90;
-                center-x: self.width * 0.10;
-                center-y: self.height * 0.08;
-                tint: parent.glow;
-            }
-            CoverGlow {
-                radius: self.width * 0.75;
-                center-x: self.width * 0.95;
-                center-y: self.height * 0.20;
-                tint: parent.glow.transparentize(0.30);
-            }
-            // Come sul telefono: il colore sta in alto e sfuma nel fondo. In una finestra larga i cerchi
-            // da soli la coprirebbero tutta.
-            Rectangle {
-                background: @linear-gradient(180deg, Theme.background.with-alpha(0) 0%, Theme.background.with-alpha(0) 6%, Theme.background.with-alpha(0.6) 30%, Theme.background 52%);
-            }
+            height: root.pane-h;
+            span: root.page-width;
+            glow: root.pane-glow;
         }
 
         // Copertina dietro l'intestazione (DetailBackdrop di Android): scorre con la pagina.
@@ -375,14 +513,11 @@ export component AppWindow inherits Window {
             }
         }
 
-        // x e y espliciti: la riga non ridimensiona la finestra (niente giro di binding con side-wide).
-        HorizontalLayout {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height;
         VerticalLayout {
-            horizontal-stretch: 1;
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
             if root.has-back && root.bar-style != 1: HorizontalLayout {
                 padding-left: 4px + root.settings-inset;
                 padding-right: 4px;
@@ -465,6 +600,7 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "fixed";
+                        desktop: false;
                         inset: root.settings-inset;
                     }
                 }
@@ -481,9 +617,10 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "page";
+                        desktop: false;
                         inset: root.settings-inset;
                         // L'ultimo spazio segue la misura effettiva della selezione, anche al resize.
-                        space-height: root.dock-blocks.length > 0 && i == root.page-blocks.length - 1
+                        space-height: i == root.page-blocks.length - 1 && b.kind == BlockKind.space && root.dock-blocks.length > 0
                             ? bottom.preferred-height + 22px : b.value * 1px;
                         // La ListView non dice qual e' la prima riga visibile: lo dice la riga.
                         property <bool> at-top: self.y + root.page-y <= 48px && self.y + self.height + root.page-y > 48px;
@@ -597,14 +734,28 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        }
 
-        if root.side-shown: VerticalLayout {
+        if root.side-shown: Rectangle {
             visible: !root.show-full && !root.show-queue;
+            x: root.width - root.gap - root.side-w;
+            y: root.title-h;
             width: root.side-w;
-            padding-top: 8px;
-            padding-right: 8px;
-            padding-bottom: 8px;
+            height: root.pane-h;
+            // Allineato al bordo destro del riquadro centrale: la luce di destra resta a destra.
+            if Theme.glass: SideGlow {
+                span: root.page-width;
+                shift: root.page-width - root.side-w;
+                glow: root.pane-glow;
+            }
+            // Il pannello resta scuro anche con un tema chiaro (ha i testi bianchi).
+            if root.halo-sides: HaloPane {
+                base: Theme.light ? Theme.dark-background.mix(#FFFFFF, 0.95) : Theme.background;
+                halo: Theme.light ? root.page-halo.mix(self.base, 0.35) : root.halo-top;
+                halo-h: root.halo-h;
+            }
             NowPlayingPanel {
+                lit: root.halo-sides;
                 close => {
                     root.side-open = false;
                     root.side-toggled(false);
@@ -626,12 +777,29 @@ export component AppWindow inherits Window {
                 }
             }
         }
+
+        if root.hint != "" && root.library-w == 72px: Rectangle {
+            x: root.page-x;
+            y: clamp(root.hint-y + 10px, root.title-h, root.height - self.height - 8px);
+            width: min(400px, hint-text.preferred-width + 24px);
+            height: 36px;
+            border-radius: 10px;
+            background: Theme.elevated;
+            hint-text := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                text: root.hint;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
 
         if root.show-full: FullPlayer {
             visible: !root.show-queue;
             width: root.width;
-            height: root.height;
+            y: root.title-h;
+            height: root.body-h;
             close => {
                 root.show-full = false;
                 root.player-opened(false);
@@ -644,7 +812,8 @@ export component AppWindow inherits Window {
 
         if root.show-queue: Rectangle {
             width: root.width;
-            height: root.height;
+            y: root.title-h;
+            height: root.body-h;
             property <color> top: NowPlaying.has-tint ? NowPlaying.tint : Theme.dark-elevated;
             background: @linear-gradient(180deg, self.top 0%, Theme.dark-background 75%);
             TouchArea { }
@@ -685,7 +854,7 @@ export component AppWindow inherits Window {
                         block: b;
                         index: i;
                         list: "queue";
-                        space-height: (NowPlaying.has-current ? 0.55 : 0.90) * (root.height - 64px);
+                        space-height: (NowPlaying.has-current ? 0.55 : 0.90) * (root.body-h - 64px);
                     }
                 }
                 if !root.queue-empty: ListView {
@@ -702,18 +871,50 @@ export component AppWindow inherits Window {
 
         if DialogState.open: DialogOverlay {
             width: root.width;
-            height: root.height;
+            y: root.title-h;
+            height: root.body-h;
         }
 
         if StoryState.open && StoryState.cards.length > 0: StoryOverlay {
             width: root.width;
-            height: root.height;
+            y: root.title-h;
+            height: root.body-h;
         }
 
         if MenuState.open || root.menu-reveal > 0: MenuOverlay {
+            title-height: root.title-h;
             reveal: root.menu-reveal;
             width: root.width;
             height: root.height;
+        }
+
+        bar := TitleBar {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.title-h;
+            navigation: false;
+            blocked: MenuState.open;
+            dismiss => { MenuState.open = false; }
+            maximized: root.maximized;
+            settings: root.tab == 3;
+            has-back: root.has-back;
+            has-forward: root.has-forward;
+            command(c) => { root.window-command(c); }
+            home => { root.tab-clicked(0); }
+            back => { root.back(); }
+            forward => { root.forward(); }
+            browse => { root.focus-keys(); root.browse(); }
+            preferences => { root.tab-clicked(3); }
+            query <=> root.global-query;
+            focus-serial: root.global-focus-serial;
+            select-serial: root.global-select-serial;
+            focused(f) => { root.global-focus(f); }
+            edited(t) => { root.global-focus(true); root.field-edited(t); }
+            accepted(t) => { root.global-focus(true); root.field-accepted(t); }
+            changed width => { root.report-caption(); }
+            changed height => { root.report-caption(); }
+            changed navigation => { root.report-caption(); }
         }
 
         if ToastState.text != "": GlassSurface {

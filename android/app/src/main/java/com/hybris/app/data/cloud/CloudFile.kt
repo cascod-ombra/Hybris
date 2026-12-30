@@ -31,9 +31,13 @@ object CloudFile {
     @Serializable
     data class Device(val platform: String = "", val id: String = "", val name: String = "")
 
-    /** Impostazioni principali: chiave del tema e qualità audio ("HIGH" | "DATA_SAVER"). */
     @Serializable
-    data class Settings(val theme: String? = null, val audioQuality: String? = null)
+    data class Settings(
+        val theme: String? = null,
+        val audioQuality: String? = null,
+        // Assente nei vecchi backup. Un elenco vuoto riattiva tutte le sezioni.
+        val hiddenHomeSections: Set<String>? = null
+    )
 
     /** Nome di una copia del giorno, letto. [day] è "YYYY-MM-DD". */
     data class Version(val platform: String, val id: String, val day: String)

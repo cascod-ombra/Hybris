@@ -512,6 +512,9 @@ export component Field inherits Rectangle {
     in property <bool> clearable: true;
     // Cambia per chiedere il cursore nel campo; `autofocus` lo chiede appena il campo nasce.
     in property <int> focus-serial;
+    // Cambia per selezionare tutto il testo: ciò che si scrive dopo lo sostituisce.
+    in property <int> select-serial;
+    changed select-serial => { input.select-all(); }
     in-out property <bool> autofocus;
     in property <string> error;
     callback edited(string);

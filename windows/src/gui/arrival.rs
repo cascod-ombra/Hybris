@@ -103,7 +103,16 @@ impl App {
         );
     }
 
-    pub(super) fn check_followed(&mut self, now: i64) {
+    pub(super) fn update_home_releases(&mut self) {
+        if !self.home_needs_releases() {
+            self.arrival.queue.clear();
+            self.arrival.swept = 0;
+        } else if self.arrival.swept == 0 && !diag::shots() {
+            self.check_followed(now_ms());
+        }
+    }
+
+    fn check_followed(&mut self, now: i64) {
         self.arrival.swept = now;
         self.arrival.queue = self.lib.followed().iter().map(|f| f.id.clone()).collect();
         self.next_followed();
@@ -189,7 +198,7 @@ impl App {
     }
 
     pub(super) fn arrival_tick(&mut self, now: i64) {
-        if now - self.arrival.swept >= SWEEP_MS {
+        if self.home_needs_releases() && now - self.arrival.swept >= SWEEP_MS {
             self.check_followed(now);
         }
         // Ridotta a icona o coperta da player e coda: niente timer né richieste.

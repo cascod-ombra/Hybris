@@ -351,6 +351,7 @@ unsafe extern "system" {
 
 #[link(name = "dwmapi")]
 unsafe extern "system" {
+    fn DwmExtendFrameIntoClientArea(hwnd: *mut c_void, margins: *const [i32; 4]) -> i32;
     fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, data: *const c_void, len: u32) -> i32;
 }
 
@@ -368,6 +369,147 @@ const RRF_RT_REG_DWORD: u32 = 0x10;
 const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
 const WM_SETTINGCHANGE: u32 = 0x001A;
 const WM_NCDESTROY: u32 = 0x0082;
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetClientRect(hwnd: *mut c_void, rect: *mut Rect) -> i32;
+    fn ScreenToClient(hwnd: *mut c_void, pt: *mut [i32; 2]) -> i32;
+    fn IsZoomed(hwnd: *mut c_void) -> i32;
+    fn GetDpiForWindow(hwnd: *mut c_void) -> u32;
+    fn PostMessageW(hwnd: *mut c_void, msg: u32, wp: usize, lp: isize) -> i32;
+}
+
+// no-frame di Slint lascia a winit gli stili per Snap e WM_NCCALCSIZE (rcWork del
+// monitor quando massimizzata). A Windows servono solo le zone di trascinamento.
+thread_local! {
+    static CAPTION: std::cell::Cell<[f32; 5]> = const { std::cell::Cell::new([0.; 5]) };
+}
+
+pub fn caption_areas(height: f32, start: f32, left: f32, right: f32, finish: f32) {
+    CAPTION.set([height, start, left, right, finish]);
+}
+
+fn frame_hit(x: f32, y: f32, w: f32, h: f32, zoomed: bool, bar: [f32; 5]) -> isize {
+    // HTLEFT ... HTBOTTOMRIGHT. I bordi precedono la fascia trascinabile.
+    if !zoomed {
+        let col = if x < 6. { 0 } else if x >= w - 6. { 2 } else { 1 };
+        let row = if y < 6. { 0 } else if y >= h - 6. { 2 } else { 1 };
+        if col != 1 || row != 1 {
+            return [[13, 12, 14], [10, 1, 11], [16, 15, 17]][row][col];
+        }
+    }
+    let [height, start, left, right, finish] = bar;
+    if y < height && ((start..left).contains(&x) || (right..finish).contains(&x)) {
+        2 // HTCAPTION: trascinamento, doppio clic e menu di sistema nativi.
+    } else {
+        1 // HTCLIENT
+    }
+}
+
+// Barra delle applicazioni a scomparsa: l'area di lavoro è tutto lo schermo, e una finestra senza
+// cornice ingrandita la coprirebbe senza lasciarla più risalire.
+const AUTOHIDE_GAP: i32 = 2;
+
+#[repr(C)]
+#[derive(Default)]
+struct MonitorInfo {
+    size: u32,
+    monitor: Rect,
+    work: Rect,
+    flags: u32,
+}
+
+#[repr(C)]
+struct AppBarData {
+    size: u32,
+    hwnd: *mut c_void,
+    message: u32,
+    edge: u32,
+    rect: Rect,
+    lparam: isize,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn MonitorFromRect(rect: *const Rect, flags: u32) -> *mut c_void;
+    fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHAppBarMessage(message: u32, data: *mut AppBarData) -> usize;
+}
+
+/// Lati del monitor di `proposed` con una barra a scomparsa: sinistra, alto, destra, basso.
+fn autohide_edges(proposed: &Rect) -> [bool; 4] {
+    let mut info = MonitorInfo { size: std::mem::size_of::<MonitorInfo>() as u32, ..Default::default() };
+    // MONITOR_DEFAULTTONEAREST
+    if unsafe { GetMonitorInfoW(MonitorFromRect(proposed, 2), &mut info) } == 0 {
+        return [false; 4];
+    }
+    std::array::from_fn(|edge| {
+        let mut data = AppBarData {
+            size: std::mem::size_of::<AppBarData>() as u32,
+            hwnd: std::ptr::null_mut(),
+            message: 0,
+            edge: edge as u32, // ABE_LEFT, ABE_TOP, ABE_RIGHT, ABE_BOTTOM
+            rect: info.monitor,
+            lparam: 0,
+        };
+        unsafe { SHAppBarMessage(0x0B, &mut data) != 0 } // ABM_GETAUTOHIDEBAREX
+    })
+}
+
+fn leave_gap(mut r: Rect, [left, top, right, bottom]: [bool; 4]) -> Rect {
+    r.left += AUTOHIDE_GAP * left as i32;
+    r.top += AUTOHIDE_GAP * top as i32;
+    r.right -= AUTOHIDE_GAP * right as i32;
+    r.bottom -= AUTOHIDE_GAP * bottom as i32;
+    r
+}
+
+#[test]
+fn autohide_taskbar_keeps_its_edge() {
+    let full = Rect { left: -1920, top: 0, right: 0, bottom: 1080 };
+    let sides = |r: Rect| [r.left, r.top, r.right, r.bottom];
+    assert_eq!(sides(leave_gap(full, [false; 4])), [-1920, 0, 0, 1080]);
+    assert_eq!(sides(leave_gap(full, [false, false, false, true])), [-1920, 0, 0, 1078]);
+    assert_eq!(sides(leave_gap(full, [true, true, false, false])), [-1918, 2, 0, 1080]);
+    assert_eq!(sides(leave_gap(full, [false, false, true, false])), [-1920, 0, -2, 1080]);
+    // Le strutture passate a Windows hanno la sua misura, o le chiamate falliscono in silenzio.
+    assert_eq!(std::mem::size_of::<MonitorInfo>(), 40);
+    #[cfg(target_pointer_width = "64")]
+    assert_eq!(std::mem::size_of::<AppBarData>(), 48);
+    let _ = autohide_edges(&full); // sola lettura: la chiamata vera non deve rompersi
+}
+
+pub fn window_command(command: i32) {
+    let hwnd = MAIN_WINDOW.load(Ordering::Relaxed) as *mut c_void;
+    if hwnd.is_null() { return; }
+    let action = match command {
+        0 => 0xF020, // SC_MINIMIZE
+        1 if unsafe { IsZoomed(hwnd) } != 0 => 0xF120, // SC_RESTORE
+        1 => 0xF030, // SC_MAXIMIZE
+        2 => 0xF060, // SC_CLOSE: stesso percorso della X nativa e di Alt+F4.
+        _ => return,
+    };
+    unsafe { PostMessageW(hwnd, 0x0112, action, 0) }; // WM_SYSCOMMAND
+}
+
+#[test]
+fn frame_edges_and_title_controls() {
+    let bar = [64., 92., 400., 968., 1174.];
+    let hit = |x, y, zoomed| frame_hit(x, y, 1368., 800., zoomed, bar);
+    for (y, expected) in [(1., [13, 12, 14]), (400., [10, 1, 11]), (799., [16, 15, 17])] {
+        assert_eq!([1., 684., 1367.].map(|x| hit(x, y, false)), expected);
+    }
+    assert_eq!([20., 200., 684., 980., 1200., 1350.].map(|x| hit(x, 32., false)), [1, 2, 1, 2, 1, 1]);
+    assert_eq!(hit(200., 64., false), 1);
+    assert_eq!(hit(1367., 1., true), 1);
+    assert_eq!(hit(200., 1., true), 2);
+    // Menu aperto: altezza 0, nessuna zona trascinabile.
+    assert_eq!(frame_hit(200., 32., 1368., 800., false, [0., 92., 400., 968., 1174.]), 1);
+}
 
 static TITLE_DARK: AtomicBool = AtomicBool::new(true);
 static MAIN_WINDOW: AtomicIsize = AtomicIsize::new(0);
@@ -408,12 +550,31 @@ fn paint_title_bar() {
 }
 
 unsafe extern "system" fn theme_messages(hwnd: *mut c_void, msg: u32, wparam: usize, lparam: isize, _id: usize, _data: usize) -> isize {
+    if msg == 0x0084 { // WM_NCHITTEST, coordinate fisiche con segno anche sui monitor a sinistra.
+        let mut pt = [lparam as i16 as i32, (lparam >> 16) as i16 as i32];
+        let mut rect = Rect::default();
+        if unsafe { ScreenToClient(hwnd, &mut pt) != 0 && GetClientRect(hwnd, &mut rect) != 0 } {
+            let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
+            let logical = |n: i32| n as f32 * 96. / dpi;
+            return frame_hit(logical(pt[0]), logical(pt[1]), logical(rect.right), logical(rect.bottom),
+                unsafe { IsZoomed(hwnd) } != 0, CAPTION.get());
+        }
+    }
     if msg == WM_NCDESTROY {
         let _ = MAIN_WINDOW.compare_exchange(hwnd as isize, 0, Ordering::Relaxed, Ordering::Relaxed);
         unsafe { RemoveWindowSubclass(hwnd, theme_messages, _id) };
     }
+    // WM_NCCALCSIZE da ingrandita: winit mette l'area di lavoro, poi si lascia libero il lato della
+    // barra a scomparsa. Il monitor è quello del rettangolo proposto, prima che winit lo cambi.
+    let proposed = (msg == 0x0083 && wparam != 0 && unsafe { IsZoomed(hwnd) } != 0)
+        .then(|| unsafe { *(lparam as *const Rect) });
     // Prima winit: quando cambia un'impostazione rimette la barra come quella di Windows.
     let out = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+    if let Some(proposed) = proposed {
+        // NCCALCSIZE_PARAMS comincia con il rettangolo dell'area client.
+        let client = lparam as *mut Rect;
+        unsafe { *client = leave_gap(*client, autohide_edges(&proposed)) };
+    }
     if msg == WM_SETTINGCHANGE {
         paint_title_bar();
         if let Some(f) = SETTING_CHANGED.get() {
@@ -432,6 +593,12 @@ pub fn theme_window(changed: fn()) -> bool {
         return false;
     }
     MAIN_WINDOW.store(hwnd, Ordering::Relaxed);
+    // Un pixel di cornice DWM per l'ombra. Windows 11 arrotonda solo in stato normale.
+    unsafe {
+        let window = hwnd as *mut c_void;
+        DwmExtendFrameIntoClientArea(window, &[1, 1, 1, 1]);
+        DwmSetWindowAttribute(window, 33, (&2i32 as *const i32).cast(), 4); // DWMWCP_ROUND
+    }
     paint_title_bar();
     changed();
     true

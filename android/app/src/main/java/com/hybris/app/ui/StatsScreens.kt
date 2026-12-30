@@ -425,17 +425,12 @@ private fun TopArtistLine(rank: Int, row: TopArtistRow) {
 
 /** Banner del Wrapped settimanale, solo se ci sono dati (quello annuale resta nelle Statistiche). */
 @Composable
-fun WrappedBanners(viewModel: MainViewModel) {
+fun WrappedBanners(viewModel: MainViewModel, weekly: StatsSummary) {
     var open by remember { mutableStateOf<StatsSummary?>(null) }
-    val weekly by produceState<StatsSummary?>(null) {
-        value = runCatching { viewModel.suggestedWrapped() }.getOrNull()
-    }
-    weekly?.let { w ->
-        WrappedBannerCard(
-            if (w.range.offset == 0) tr("La tua settimana finora") else tr("Il tuo Wrapped settimanale"),
-            "${w.range.label} · ${minutesLabel(w.minutes)}"
-        ) { open = w }
-    }
+    WrappedBannerCard(
+        if (weekly.range.offset == 0) tr("La tua settimana finora") else tr("Il tuo Wrapped settimanale"),
+        "${weekly.range.label} · ${minutesLabel(weekly.minutes)}"
+    ) { open = weekly }
     open?.let { s -> WrappedStory(s, viewModel) { open = null } }
 }
 

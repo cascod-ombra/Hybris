@@ -122,14 +122,14 @@ mod how_tests {
     }
 }
 
-pub(crate) const WHAT: &str = "Salva in una cartella a tua scelta le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti, il tema e la qualità audio, con una copia al giorno tenuta 30 giorni. Niente audio né testi. Nessun account e nessun server di Hybris: se la cartella è sincronizzata dall'app del tuo cloud, il resto lo fa lei.";
+pub(crate) const WHAT: &str = "Salva in una cartella a tua scelta le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti, il tema, la qualità audio e le sezioni della Home, con una copia al giorno tenuta 30 giorni. Niente audio né testi. Nessun account e nessun server di Hybris: se la cartella è sincronizzata dall'app del tuo cloud, il resto lo fa lei.";
 
 /// Righe "Cosa ripristinare", nell'ordine di [Parts::get].
 const PART_LABELS: [(&str, &str); 4] = [
     ("Playlist", "Le playlist che mancano e i brani che mancano in quelle che hai"),
     ("Preferiti", "I cuori"),
     ("Cronologia", "Gli ascolti, per statistiche e Wrapped"),
-    ("Impostazioni", "Tema e qualità audio"),
+    ("Impostazioni", "Tema, qualità audio e sezioni della Home"),
 ];
 
 impl App {
@@ -380,9 +380,13 @@ impl App {
         Device { platform: file::PLATFORM.into(), id: self.cloud.st.device_id[..12].into(), name: crate::connect::server::pc_name() }
     }
 
-    /// Tema e qualità audio da salvare con il backup.
+    /// Impostazioni condivise con Android.
     fn cloud_prefs(&self) -> Prefs {
-        Prefs { theme: theme::from_key(&self.settings.theme).into(), audio_quality: self.settings.audio_quality.clone() }
+        Prefs {
+            theme: theme::from_key(&self.settings.theme).into(),
+            audio_quality: self.settings.audio_quality.clone(),
+            hidden_home_sections: Some(self.settings.hidden_home_sections.clone()),
+        }
     }
 
     /// Salva il file di questo PC e la copia del giorno. `manual`: chiesto dall'utente (avvisi e
@@ -521,9 +525,16 @@ impl App {
         if added.is_empty() { tf!("Ripristino fatto: qui c'era già tutto{tail}"; tail = tail) } else { tf!("Ripristinato dalla cartella: {}{tail}", added.join("; "); tail = tail) }
     }
 
-    /// Tema e qualità audio di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
+    /// Impostazioni di un backup; true se è cambiato qualcosa. Valori sconosciuti ignorati.
     fn cloud_apply_prefs(&mut self, p: &Prefs) -> bool {
         let mut changed = false;
+        if let Some(hidden) = &p.hidden_home_sections {
+            if *hidden != self.settings.hidden_home_sections {
+                self.settings.hidden_home_sections.clone_from(hidden);
+                self.home_loads();
+                changed = true;
+            }
+        }
         if self.settings.restore_theme(&p.theme) {
             changed = true;
             self.apply_theme_now();

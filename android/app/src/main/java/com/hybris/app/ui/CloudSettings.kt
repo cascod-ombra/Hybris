@@ -61,7 +61,7 @@ internal fun cloudHow(): String = listOf(
     tr("Per averlo anche su un altro dispositivo, fai sincronizzare quella cartella con Google Drive, OneDrive, Dropbox o simili, scegli la stessa cartella lì e tocca Ripristina."),
 ).mapIndexed { i, t -> "${i + 1}. $t" }.joinToString("\n")
 
-internal val CLOUD_WHAT: String get() = tr("Salva in una cartella a tua scelta le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti e le impostazioni principali (colore e qualità audio). Niente audio né testi. Un file per dispositivo, più una copia al giorno tenuta per 30 giorni. Nessun account e nessun server di Hybris: se la cartella è sincronizzata dall'app del tuo cloud, il resto lo fa lei.")
+internal val CLOUD_WHAT: String get() = tr("Salva in una cartella a tua scelta le playlist (con l'ordine dei brani), i preferiti, la cronologia degli ascolti e le impostazioni principali (tema, qualità audio e sezioni della Home). Niente audio né testi. Un file per dispositivo, più una copia al giorno tenuta per 30 giorni. Nessun account e nessun server di Hybris: se la cartella è sincronizzata dall'app del tuo cloud, il resto lo fa lei.")
 
 private fun stamp(ms: Long): String = if (ms <= 0) tr("mai") else SimpleDateFormat(tr("dd/MM/yyyy 'alle' HH:mm"), I18n.locale).format(Date(ms))
 
