@@ -182,26 +182,15 @@ class MusicPlaybackService : MediaLibraryService() {
             }
         }
 
-        // Crossfade: un player usa e getta suona la coda del brano che finisce (vedi Crossfader).
+        // Crossfade: lo fa la catena del suono dentro il flusso del player (vedi TailCrossfade).
         crossfader = Crossfader(
             scope = serviceScope,
             main = { player },
-            mainFx = fx,
-            newFader = { id ->
-                val faderFx = AudioFxProcessor().apply {
-                    setSettings(fxSettings)
-                    setTrackLoudness(Loudness.get(id))
-                }
-                ExoPlayer.Builder(this, RenderersFactory { h, _, l, _, _ -> arrayOf(FxAudioRenderer(this, h, l, faderFx)) })
-                    .setMediaSourceFactory(DefaultMediaSourceFactory(app.audioCacheProvider.createSmartDataSourceFactory(gatedForPlayback = false)))
-                    .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
-                    .build().also { it.setPlaybackSpeed(player.playbackParameters.speed) } to faderFx
-            },
+            fx = fx,
             // Mentre si trasmette niente crossfade: suonerebbe dal telefono.
-            fadeMs = { if (castBridge?.active == true) 0 else crossfadeMs },
-            trace = com.hybris.app.BuildConfig.DEBUG,
-            log = { PlaybackDiagnostics.log(it) }
+            fadeMs = { if (castBridge?.active == true) 0 else crossfadeMs }
         )
+        fx.onEvent = { PlaybackDiagnostics.log(it) }
 
         // Suono cambiato nelle impostazioni: vale subito, anche sul brano in corso.
         serviceScope.launch {
@@ -515,10 +504,7 @@ class MusicPlaybackService : MediaLibraryService() {
             // Stesso brano con un altro flusso (cambio qualità): l'ascolto continua, non si conta di nuovo.
             if (swappingQuality) return
             recoveryJob?.cancel()
-            // Il passaggio del crossfade è un seek nostro: per le statistiche il brano è finito da solo.
-            val own = ::crossfader.isInitialized && crossfader.ownTransition
-            if (!own && reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK && ::crossfader.isInitialized) crossfader.onUserAction()
-            tracker.onTransition(mediaItem, if (own) Player.MEDIA_ITEM_TRANSITION_REASON_AUTO else reason, player.isPlaying)
+            tracker.onTransition(mediaItem, reason, player.isPlaying)
             fetchLoudnessIfMissing(mediaItem)
             savePosition()
             if (player.isPlaying) schedulePrefetch()
@@ -547,7 +533,6 @@ class MusicPlaybackService : MediaLibraryService() {
         ) {
             // Dopo un seek il tempo che manca alla fine cambia: si riprogramma il pre-fetch.
             if (reason == Player.DISCONTINUITY_REASON_SEEK && player.isPlaying) schedulePrefetch()
-            if (reason == Player.DISCONTINUITY_REASON_SEEK && ::crossfader.isInitialized && !crossfader.ownTransition) crossfader.onUserAction()
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = savePosition()
@@ -610,8 +595,8 @@ class MusicPlaybackService : MediaLibraryService() {
                 val duration = player.duration
                 if (duration == C.TIME_UNSET || duration <= 0) { delay(2_000); continue }
                 val remaining = (duration - player.currentPosition) / player.playbackParameters.speed.coerceAtLeast(0.1f)
-                // Con il crossfade il successivo serve prima: fader da allineare (12 s) + dissolvenza.
-                val wait = remaining.toLong() - maxOf(PREFETCH_WINDOW_MS, crossfadeMs + 16_000L)
+                // Con il crossfade il successivo serve prima: il finale si decodifica in anticipo.
+                val wait = remaining.toLong() - maxOf(PREFETCH_WINDOW_MS, Crossfader.openBeforeMs(crossfadeMs.toLong()))
                 if (wait > 0) { delay(wait.coerceAtMost(30_000L)); continue }
                 break
             }
@@ -957,6 +942,11 @@ class MusicPlaybackService : MediaLibraryService() {
     /** Registra nel diario perché la musica si ferma o si inceppa. */
     private val diagnosticsListener = object : AnalyticsListener {
         private var bufferingSince = 0L
+
+        // Buco nell'audio: l'uscita è rimasta senza dati.
+        override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+            PlaybackDiagnostics.log("audio interrotto: $elapsedSinceLastFeedMs ms senza dati (riserva $bufferSizeMs ms)")
+        }
 
         override fun onPlayWhenReadyChanged(eventTime: AnalyticsListener.EventTime, playWhenReady: Boolean, reason: Int) {
             if (playWhenReady || reason != Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
