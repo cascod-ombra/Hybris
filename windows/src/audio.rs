@@ -47,8 +47,11 @@ const MAX_RECOVERY_ATTEMPTS: u32 = 4;
 const MAX_CONSECUTIVE_ERRORS: u32 = 3;
 /// Cambi di brano più vicini di così: la risoluzione aspetta un attimo (clic ripetuti su Avanti).
 const QUICK_SWITCH: Duration = Duration::from_millis(500);
-/// Il crossfade parte con questo anticipo in più: il brano successivo impiega un attimo ad aprirsi.
-const CROSSFADE_LEAD_MS: u64 = 1_000;
+/// Anticipo iniziale del crossfade: il brano successivo impiega un attimo ad aprirsi. Poi si impara
+/// quanto ci mette davvero (dsp::learn_lead).
+const CROSSFADE_LEAD_MS: u64 = crate::dsp::LEAD_MIN_MS;
+/// Il brano successivo si prepara con questo margine in più prima dell'inizio del crossfade.
+const CROSSFADE_PREP_MS: u64 = 3_000;
 /// Quanto prima del solito si ascolta il finale per anticipare il passaggio.
 const QUIET_WINDOW_MS: u64 = 15_000;
 /// La coda deve restare quieta (o muta) così a lungo: un attimo di pausa non basta.
@@ -998,6 +1001,10 @@ struct Control {
     retry: Option<(Instant, u64, bool)>,
     /// Brano successivo già aperto nel cancello per questa sessione.
     prefetched: Option<String>,
+    /// Anticipo del crossfade, imparato dal tempo che il brano nuovo ha impiegato a suonare.
+    cf_lead_ms: u64,
+    /// Crossfade appena partito: quando, quanto restava al vecchio e la dissolvenza voluta.
+    cf_started: Option<(Instant, u64, u32)>,
     repeat: Repeat,
     smart: bool,
     source: String,
@@ -1016,6 +1023,8 @@ fn control(ex: Arc<Extractor>, sh: Arc<Shared>, quality: AudioQuality, rx: Recei
         quality,
         session: None,
         fading: None,
+        cf_lead_ms: CROSSFADE_LEAD_MS,
+        cf_started: None,
         generation: 0,
         last_start: None,
         errors: 0,
@@ -1086,6 +1095,7 @@ impl Control {
     }
 
     fn stop_fading(&mut self) {
+        self.cf_started = None;
         if let Some(s) = self.fading.take() {
             s.stop.store(true, Ordering::Relaxed);
         }
@@ -1093,7 +1103,7 @@ impl Control {
 
     /// Crossfade: negli ultimi secondi del brano parte il successivo, in dissolvenza, mentre questo
     /// continua a suonare. Lo si abbassa quando il nuovo comincia davvero a suonare (tick).
-    fn crossfade_next(&mut self, fade_ms: u32) {
+    fn crossfade_next(&mut self, fade_ms: u32, old_left_ms: u64) {
         let Some(old) = self.session.take() else { return };
         if self.queue.advance().is_none() && !(self.repeat == Repeat::All && self.queue.wrap_to_start().is_some()) {
             self.session = Some(old);
@@ -1110,6 +1120,7 @@ impl Control {
         self.sh.out_drop_db.store(0, Ordering::Relaxed);
         old.fade_out_ms.store(fade_ms, Ordering::Relaxed);
         self.fading = Some(old);
+        self.cf_started = Some((Instant::now(), old_left_ms, fade_ms));
     }
 
     /// Un cambio di brano voluto da chi ascolta: gli errori di prima non contano più.
@@ -1417,6 +1428,20 @@ impl Control {
                 self.stop_fading();
             } else if f.fade_out_at.load(Ordering::Relaxed) == u64::MAX && self.session.as_ref().is_some_and(|s| s.played.load(Ordering::Relaxed) > 0) {
                 f.fade_out_at.store(f.played.load(Ordering::Relaxed), Ordering::Relaxed);
+                // Il nuovo suona solo adesso: se al vecchio resta poco la dissolvenza si accorcia
+                // (entrata e uscita insieme) e l'anticipo dei prossimi crossfade cresce.
+                if let Some((t0, left0, fade)) = self.cf_started.take() {
+                    let el = t0.elapsed().as_millis() as u64;
+                    self.cf_lead_ms = crate::dsp::learn_lead(el);
+                    let len = crate::dsp::fit_fade(fade, left0.saturating_sub(el));
+                    diag::log(format!("Crossfade: il brano nuovo suona dopo {el} ms, dissolvenza {len} ms (voluta {fade}), anticipo {} ms", self.cf_lead_ms));
+                    if len < fade {
+                        f.fade_out_ms.store(len, Ordering::Relaxed);
+                        if let Some(n) = &self.session {
+                            n.fade_in_ms.store(len, Ordering::Relaxed);
+                        }
+                    }
+                }
             }
         }
         let Some(s) = self.session.clone() else { return };
@@ -1428,8 +1453,9 @@ impl Control {
         let fade = self.sh.crossfade_ms.load(Ordering::Relaxed);
         // Negli ultimi secondi si ascolta il finale: se sfuma o tace, il passaggio parte lì e non a
         // un tempo fisso dalla fine del file (come Mixxx e i plugin di crossfade).
+        let lead = self.cf_lead_ms;
         let left = st.duration_ms.saturating_sub(pos);
-        let window = left <= fade as u64 + CROSSFADE_LEAD_MS + QUIET_WINDOW_MS && left > CROSSFADE_LEAD_MS + 500;
+        let window = left <= fade as u64 + lead + QUIET_WINDOW_MS && left > lead + 500;
         let silent = window && s.silent_ms.load(Ordering::Relaxed) >= SILENT_HOLD_MS;
         let quiet = window && (silent || s.quiet_ms.load(Ordering::Relaxed) >= QUIET_HOLD_MS);
         // Con la velocità cambiata niente crossfade: i tempi della dissolvenza sono quelli reali.
@@ -1440,15 +1466,15 @@ impl Control {
             && self.repeat != Repeat::One
             && !s.paused.load(Ordering::Relaxed)
             && crate::dsp::crossfade_fits(st.duration_ms, fade as u64)
-            && (pos + fade as u64 + CROSSFADE_LEAD_MS >= st.duration_ms || quiet)
+            && (pos + fade as u64 + lead >= st.duration_ms || quiet)
             && (self.queue.peek_next().is_some() || self.repeat == Repeat::All)
         {
             // Sul silenzio non serve una lunga dissolvenza: il brano nuovo entra in 1,5 s.
             let len = if silent { fade.min(SILENT_FADE_MS) } else { fade };
-            if quiet && pos + fade as u64 + CROSSFADE_LEAD_MS < st.duration_ms {
+            if quiet && pos + fade as u64 + lead < st.duration_ms {
                 diag::log(format!("Finale {} a {} s dalla fine: crossfade anticipato", if silent { "muto" } else { "in dissolvenza" }, left / 1000));
             }
-            self.crossfade_next(len);
+            self.crossfade_next(len, left);
             return;
         }
         // Suona da 5 s: i tentativi sul brano ripartono da zero.
@@ -1458,7 +1484,9 @@ impl Control {
         }
         // Negli ultimi 15 s si apre il cancello del successivo e se ne risolve l'URL.
         let Some(next) = self.queue.peek_next().cloned() else { return };
-        if !prefetch_due(pos, st.duration_ms) || self.prefetched.as_deref() == Some(next.id.as_str()) {
+        // Con il crossfade il successivo serve prima: si apre in tempo per l'anticipo e la dissolvenza.
+        let early = if fade > 0 { (fade as u64 + lead + CROSSFADE_PREP_MS).saturating_sub(crate::gate::PREFETCH_WINDOW_MS) } else { 0 };
+        if !prefetch_due(pos + early, st.duration_ms) || self.prefetched.as_deref() == Some(next.id.as_str()) {
             return;
         }
         self.gate.lock().unwrap().open_next(&next.id);

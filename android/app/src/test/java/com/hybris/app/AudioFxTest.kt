@@ -284,4 +284,15 @@ class AudioFxTest {
         assertEquals(0.9f, AudioFx.forcedRise(0.9f, 0.1f), 0f)
         assertEquals(1f, AudioFx.fadeIn(AudioFx.forcedRise(0.1f, 1f)), 1e-6f)
     }
+
+    @Test
+    fun resumeLeadLearnsFromTheMeasuredOffset() {
+        // Fader risultato davanti di 100 ms: si era partiti troppo presto, l'anticipo cala.
+        assertEquals(20L, AudioFx.learnResumeLead(120, 100))
+        // Dietro di 70 ms: l'anticipo cresce.
+        assertEquals(150L, AudioFx.learnResumeLead(80, -70))
+        // Sempre tra 0 e 1,5 s.
+        assertEquals(0L, AudioFx.learnResumeLead(50, 400))
+        assertEquals(1_500L, AudioFx.learnResumeLead(1_400, -900))
+    }
 }

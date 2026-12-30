@@ -199,6 +199,7 @@ class MusicPlaybackService : MediaLibraryService() {
             },
             // Mentre si trasmette niente crossfade: suonerebbe dal telefono.
             fadeMs = { if (castBridge?.active == true) 0 else crossfadeMs },
+            trace = com.hybris.app.BuildConfig.DEBUG,
             log = { PlaybackDiagnostics.log(it) }
         )
 
@@ -609,7 +610,8 @@ class MusicPlaybackService : MediaLibraryService() {
                 val duration = player.duration
                 if (duration == C.TIME_UNSET || duration <= 0) { delay(2_000); continue }
                 val remaining = (duration - player.currentPosition) / player.playbackParameters.speed.coerceAtLeast(0.1f)
-                val wait = remaining.toLong() - PREFETCH_WINDOW_MS
+                // Con il crossfade il successivo serve prima: fader da allineare (12 s) + dissolvenza.
+                val wait = remaining.toLong() - maxOf(PREFETCH_WINDOW_MS, crossfadeMs + 16_000L)
                 if (wait > 0) { delay(wait.coerceAtMost(30_000L)); continue }
                 break
             }

@@ -172,6 +172,13 @@ object AudioFx {
     /** Il crossfade parte solo se il brano è lungo almeno tre volte la dissolvenza. */
     fun crossfadeFits(durationMs: Long, fadeMs: Long): Boolean = fadeMs > 0 && durationMs >= fadeMs * 3
 
+    /**
+     * Quanto prima del punto di ripartenza far partire il fader fermo: [leadMs] era l'anticipo usato,
+     * [offsetMs] di quanto il fader è risultato davanti (+) o dietro (-) al principale. Davanti = si
+     * era partiti troppo presto, l'anticipo cala; dietro = cresce. Resta tra 0 e 1,5 s.
+     */
+    fun learnResumeLead(leadMs: Long, offsetMs: Long): Long = (leadMs - offsetMs).coerceIn(0L, 1_500L)
+
     /** Filtro a campana (RBJ), forma diretta trasposta II in double. */
     private class Peak(f: Float, gainDb: Float, rate: Int, channels: Int) {
         var b0 = 0.0; var b1 = 0.0; var b2 = 0.0; var a1 = 0.0; var a2 = 0.0
@@ -389,6 +396,13 @@ class AudioFxProcessor : BaseAudioProcessor() {
         private set
     @Volatile private var pendingSeed: Pair<Double, Long>? = null
 
+    /** Potenza (RMS al quadrato, 0..1) dell'ultimo blocco arrivato al decoder, prima del volume del player. */
+    @Volatile var lastPower = 0.0
+        private set
+    /** Ora (nanosecondi) dell'ultimo blocco: se è vecchio, quel player non sta producendo audio. */
+    @Volatile var lastBlockNs = 0L
+        private set
+
     /** Il fader suona lo stesso brano del player principale: parte dalla sua storia. */
     fun seedMeter(meanPower: Double, frames: Long) {
         pendingSeed = meanPower to frames
@@ -465,6 +479,10 @@ class AudioFxProcessor : BaseAudioProcessor() {
                 m.seed(it.first, it.second)
             }
             m.feed(floats, n)
+            var e = 0.0
+            for (i in 0 until n) e += floats[i].toDouble() * floats[i]
+            lastPower = e / n
+            lastBlockNs = System.nanoTime()
             quietMs = m.quietMs
             silentMs = m.silentMs
             dropDb = m.dropDb

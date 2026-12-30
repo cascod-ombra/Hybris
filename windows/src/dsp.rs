@@ -301,6 +301,23 @@ pub fn crossfade_fits(duration_ms: u64, fade_ms: u64) -> bool {
     fade_ms > 0 && duration_ms >= fade_ms * 3
 }
 
+/// Il brano successivo può aprirsi in ritardo: la dissolvenza parte quando suona davvero, e se al
+/// vecchio resta meno di `fade_ms` si accorcia a quello che resta (meno un margine), così il
+/// vecchio non viene tagliato a metà. Mai sotto 300 ms. Uguale su Android (len in Crossfader).
+pub const FADE_END_MARGIN_MS: u64 = 150;
+pub const FADE_MIN_MS: u64 = 300;
+pub fn fit_fade(fade_ms: u32, left_ms: u64) -> u32 {
+    let room = left_ms.saturating_sub(FADE_END_MARGIN_MS).max(FADE_MIN_MS);
+    (fade_ms as u64).min(room) as u32
+}
+
+/// Anticipo del crossfade imparato: quanto ha impiegato il brano nuovo a suonare, più mezzo secondo.
+pub const LEAD_MIN_MS: u64 = 1_000;
+pub const LEAD_MAX_MS: u64 = 4_000;
+pub fn learn_lead(startup_ms: u64) -> u64 {
+    (startup_ms + 500).clamp(LEAD_MIN_MS, LEAD_MAX_MS)
+}
+
 /// Bass swap del crossfade, come fanno i DJ: mai due linee di basso insieme. Il brano che esce
 /// porta i bassi fino al 40 % della dissolvenza, quello che entra li prende entro il 60 %. La
 /// potenza dei bassi resta costante: ogni lato ha la sua quota divisa per il proprio volume (al
@@ -662,6 +679,17 @@ mod tests {
         assert!(!crossfade_fits(15_000, 6_000));
         assert!(!crossfade_fits(180_000, 0));
         assert!(!crossfade_fits(0, 6_000));
+    }
+
+    #[test]
+    fn late_start_shortens_the_fade_and_lead_is_learned() {
+        assert_eq!(fit_fade(8_000, 20_000), 8_000);
+        assert_eq!(fit_fade(8_000, 5_150), 5_000);
+        assert_eq!(fit_fade(8_000, 100), 300, "mai sotto il minimo");
+        assert_eq!(fit_fade(200, 100), 200, "la dissolvenza breve resta com'è");
+        assert_eq!(learn_lead(0), 1_000);
+        assert_eq!(learn_lead(2_000), 2_500);
+        assert_eq!(learn_lead(60_000), 4_000);
     }
 
     /// Bassi davvero suonati da un lato: volume del crossfade per guadagno dello shelving.
