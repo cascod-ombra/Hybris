@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
@@ -12,12 +13,14 @@ import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
 
 /** La catena standard di Media3 con la nostra davanti; il silenzio iniziale saltato conta nella posizione. */
 @OptIn(UnstableApi::class)
@@ -41,12 +44,14 @@ class FxAudioRenderer(
     private val ids = LinkedHashMap<Long, String?>()
     /** Renderer appena acceso: il primo flusso non segue nessun brano. */
     private var fresh = true
+    /** Inizio (tempo del renderer) del brano già annunciato alla catena. */
+    private var appliedOffset = Long.MIN_VALUE
 
     /** Brano che esce adesso dalla catena (null = nessuno o sconosciuto). */
     @Volatile var currentId: String? = null
         private set
 
-    override fun onStreamChanged(formats: Array<out androidx.media3.common.Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
+    override fun onStreamChanged(formats: Array<out Format>, startPositionUs: Long, offsetUs: Long, mediaPeriodId: MediaSource.MediaPeriodId) {
         super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
         val id = runCatching {
             val tl = timeline
@@ -56,22 +61,45 @@ class FxAudioRenderer(
         ids[offsetUs] = id
         while (ids.size > 8) ids.remove(ids.keys.first())
         // Primo flusso (o dopo un salto): esce subito, senza onProcessedStreamChange.
-        if (outputStreamOffsetUs == offsetUs) apply(id, currentId != null && !fresh)
+        if (outputStreamOffsetUs == offsetUs) switchTo(offsetUs, !fresh)
         fresh = false
     }
 
     override fun onProcessedStreamChange() {
         super.onProcessedStreamChange()
-        if (ids.containsKey(outputStreamOffsetUs)) apply(ids[outputStreamOffsetUs], true)
+        if (ids.containsKey(outputStreamOffsetUs)) switchTo(outputStreamOffsetUs, true)
+    }
+
+    /**
+     * Se il brano dopo ha un altro codec, Media3 segnala il cambio solo dopo il suo primo blocco:
+     * troppo tardi per la dissolvenza. Qui lo si riconosce dal tempo del blocco che sta per uscire.
+     */
+    override fun processOutputBuffer(
+        positionUs: Long, elapsedRealtimeUs: Long, codec: MediaCodecAdapter?, buffer: ByteBuffer?, bufferIndex: Int,
+        bufferFlags: Int, sampleCount: Int, bufferPresentationTimeUs: Long, isDecodeOnlyBuffer: Boolean,
+        isLastBuffer: Boolean, format: Format
+    ): Boolean {
+        for (offset in ids.keys) if (offset in (appliedOffset + 1)..bufferPresentationTimeUs) {
+            switchTo(offset, true)
+            break
+        }
+        return super.processOutputBuffer(
+            positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex, bufferFlags, sampleCount,
+            bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format
+        )
     }
 
     override fun onPositionReset(positionUs: Long, joining: Boolean) {
         fx.discard()
         super.onPositionReset(positionUs, joining)
+        appliedOffset = Long.MIN_VALUE
+        if (ids.containsKey(outputStreamOffsetUs)) switchTo(outputStreamOffsetUs, false)
     }
 
     override fun onDisabled() {
         fresh = true
+        ids.clear()
+        appliedOffset = Long.MIN_VALUE
         fx.discard()
         super.onDisabled()
     }
@@ -91,7 +119,10 @@ class FxAudioRenderer(
         if (state == STATE_STARTED && hasReadStreamToEnd() && !isCurrentStreamFinal) fx.rescueTail { sink.playToEndOfStream() }
     }
 
-    private fun apply(id: String?, follows: Boolean) {
+    private fun switchTo(offset: Long, follows: Boolean) {
+        if (offset == appliedOffset) return
+        appliedOffset = offset
+        val id = ids[offset]
         currentId = id
         fx.setTrackLoudness(Loudness.get(id))
         fx.onTrack(id, follows)

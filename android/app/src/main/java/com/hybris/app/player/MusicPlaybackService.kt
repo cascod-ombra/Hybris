@@ -201,6 +201,7 @@ class MusicPlaybackService : MediaLibraryService() {
                     fxSettings = AudioFx.Settings(s.first, s.second, s.third)
                     fx.setSettings(fxSettings)
                     crossfadeMs = cf * 1000
+                    fx.oneRate = cf > 0
                 }
         }
 

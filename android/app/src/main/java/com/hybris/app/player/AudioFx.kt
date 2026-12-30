@@ -225,6 +225,10 @@ class AudioFxProcessor : BaseAudioProcessor() {
     private var active = AudioProcessor.AudioFormat.NOT_SET
     private var pending = AudioProcessor.AudioFormat.NOT_SET
     private var rebuild = false
+    private var pendingRate = 0
+    private var resampler: Resampler? = null
+    /** Con il crossfade acceso tutti i brani escono alla stessa frequenza (dal brano successivo). */
+    @Volatile var oneRate = false
 
     // Dal thread principale: dissolvenza voluta (0 = niente crossfade) e brano di cui accumulare il finale.
     @Volatile private var fadeMs = 0L
@@ -315,18 +319,14 @@ class AudioFxProcessor : BaseAudioProcessor() {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
         // Vale dal prossimo flush: fino ad allora può uscire ancora audio nel formato di prima.
-        pending = inputAudioFormat
+        pendingRate = inputAudioFormat.sampleRate
+        pending = if (oneRate) AudioProcessor.AudioFormat(OUT_RATE, inputAudioFormat.channelCount, inputAudioFormat.encoding) else inputAudioFormat
         rebuild = true
-        return inputAudioFormat
+        return pending
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
-        val c = chain ?: return
-        val x = cross ?: return
-        if (seen != version) {
-            seen = version
-            c.configure(settings, loudness)
-        }
+        if (chain == null) return
         val bytes = inputBuffer.remaining()
         if (bytes == 0) return
         lastInputMs = nowMs()
@@ -336,31 +336,52 @@ class AudioFxProcessor : BaseAudioProcessor() {
         val inb = inputBuffer.order(ByteOrder.nativeOrder())
         if (pcm16) for (i in 0 until n) floats[i] = inb.getShort() / 32768f
         else for (i in 0 until n) floats[i] = inb.getFloat()
-        val from = trimLead(n)
-        c.process(floats, n, from)
-        if (fadeMs > 0) x.listen(floats, from, n)
-        if (x.mixing && x.mix(floats, from, n)) onEvent?.invoke("cf finito: punto più basso ${x.lowest}")
+        val r = resampler
+        if (r == null) {
+            digest(floats, n, false)
+        } else {
+            val m = r.process(floats, n) // prima di leggere out: può riallocarlo
+            digest(r.out, m, false)
+        }
+    }
+
+    /** Campioni alla frequenza d'uscita: effetti, dissolvenza in corso, finale da mettere da parte. */
+    private fun digest(buf: FloatArray, n: Int, last: Boolean) {
+        val c = chain ?: return
+        val x = cross ?: return
+        if (seen != version) {
+            seen = version
+            c.configure(settings, loudness)
+        }
+        val from = trimLead(buf, n)
+        c.process(buf, n, from)
+        if (fadeMs > 0) x.listen(buf, from, n)
+        if (x.mixing && x.mix(buf, from, n)) onEvent?.invoke("cf finito: punto più basso ${x.lowest}")
         val stash = stashId != null && stashId == trackId
+        if (last) {
+            x.push(buf, from, n) // esce con getOutput
+            return
+        }
         if (x.size == 0 && !stash) {
-            write(floats, from, n)
+            write(buf, from, n)
             return
         }
         val frames = (n - from) / active.channelCount
-        x.push(floats, from, n)
+        x.push(buf, from, n)
         // Finché la coda si riempie esce un terzo di ciò che entra: il decoder lavora al triplo.
         val fill = stash && x.size < x.framesOf(fadeMs + TailCrossfade.EXTRA_MS)
         x.pop(if (fill) (frames / STASH_RATE).coerceAtLeast(1) else frames, ::write)
     }
 
     /** Silenzio iniziale del brano che entra col crossfade: si salta (al massimo 2 s). */
-    private fun trimLead(n: Int): Int {
+    private fun trimLead(buf: FloatArray, n: Int): Int {
         if (trimLeft <= 0) return 0
         val ch = active.channelCount
         val frames = n / ch
         var f = 0
         while (f < frames && f < trimLeft) {
             var loud = false
-            for (c in 0 until ch) if (abs(floats[f * ch + c]) > LEAD_LEVEL) loud = true
+            for (c in 0 until ch) if (abs(buf[f * ch + c]) > LEAD_LEVEL) loud = true
             if (loud) break
             f++
         }
@@ -383,6 +404,10 @@ class AudioFxProcessor : BaseAudioProcessor() {
         if (draining) return
         draining = true
         keep = 0
+        resampler?.let { r ->
+            val m = r.finish()
+            digest(r.out, m, true)
+        }
         // Solo se dopo viene un altro brano nello stesso formato; se no si suona tutto.
         if (nextStream && x.size > 0 && !x.mixing && pending == active) {
             val had = x.size
@@ -418,11 +443,13 @@ class AudioFxProcessor : BaseAudioProcessor() {
         }
         draining = false
         keep = 0
+        resampler?.reset()
         if (rebuild) {
             rebuild = false
             chain = AudioFx.Chain(pending.sampleRate, pending.channelCount)
             if (pending != active) cross = TailCrossfade(pending.sampleRate, pending.channelCount)
             active = pending
+            resampler = if (pendingRate == active.sampleRate) null else Resampler(pendingRate, active.sampleRate, active.channelCount)
             seen = 0L
         }
     }
@@ -431,6 +458,7 @@ class AudioFxProcessor : BaseAudioProcessor() {
         discard()
         chain = null
         cross = null
+        resampler = null
         active = AudioProcessor.AudioFormat.NOT_SET
         pending = AudioProcessor.AudioFormat.NOT_SET
         rebuild = false
@@ -439,6 +467,8 @@ class AudioFxProcessor : BaseAudioProcessor() {
     companion object {
         /** Di quanto il decoder va più veloce del suono mentre si accumula il finale. */
         const val STASH_RATE = 3
+        /** La frequenza a cui lavora il mixer di quasi tutti i telefoni (e l'Opus di YouTube). */
+        const val OUT_RATE = 48_000
         /** Senza audio dal decoder per tanto: l'AudioTrack ha ancora qualche decimo di riserva. */
         private const val STARVE_MS = 120L
         /** Sotto -50 dBFS il brano che entra è ancora silenzio. */

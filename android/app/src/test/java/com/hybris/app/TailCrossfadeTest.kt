@@ -75,6 +75,45 @@ class TailCrossfadeTest {
         pipe.flush()
     }
 
+    @Test
+    fun aacAt44kAndOpusAt48kFadeInTheSameStream() {
+        fun tone(f: Float, r: Int, secs: Int) = FloatArray(r * secs * 2) { i -> 0.4f * sin(2 * PI * f * (i / 2) / r).toFloat() }
+        val aac = AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_FLOAT)
+        fx.oneRate = true
+        start("a", aac)
+        assertEquals(rate, pipe.outputAudioFormat.sampleRate)
+        fx.setCrossfade(2_000, "a")
+        feed(tone(300f, 44_100, 12))
+        next("b")
+        assertEquals("il finale resta da parte", 10 * rate * 2.0, n.toDouble(), 4.0)
+        // Prima della dissolvenza il suono è lo stesso, alla nuova frequenza.
+        for (i in 200 until 10 * rate - 200) assertEquals("$i", 0.4 * sin(2 * PI * 300 * i / rate), out[i * 2].toDouble(), 2e-3)
+        feed(tone(500f, rate, 6))
+        fx.onTrack("c", true); pipe.configure(aac); fx.setCrossfade(0, null); drain(); pipe.flush()
+        assertEquals(16 * rate * 2.0, n.toDouble(), 8.0)
+    }
+
+    @Test
+    fun resamplerKeepsLengthAndToneHoweverTheBlocksAreCut() {
+        val a = FloatArray(44_100 * 2) { i -> 0.5f * sin(2 * PI * 15_000 * (i / 2) / 44_100).toFloat() }
+        fun run(step: Int): FloatArray {
+            val r = com.hybris.app.player.Resampler(44_100, 48_000, 2)
+            var o = FloatArray(0)
+            for (i in a.indices step step) {
+                val k = minOf(step, a.size - i)
+                val m = r.process(a.copyOfRange(i, i + k), k)
+                o += r.out.copyOf(m)
+            }
+            val m = r.finish()
+            return o + r.out.copyOf(m)
+        }
+        val whole = run(a.size)
+        assertEquals(48_000.0, whole.size / 2.0, 1.0)
+        assertArrayEquals(whole, run(2_048), 0f)
+        assertArrayEquals(whole, run(62), 0f)
+        for (i in 100 until 47_900) assertEquals("$i", 0.5 * sin(2 * PI * 15_000 * i / 48_000), whole[i * 2].toDouble(), 2e-3)
+    }
+
     private fun got() = out.copyOf(n)
 
     @Test
