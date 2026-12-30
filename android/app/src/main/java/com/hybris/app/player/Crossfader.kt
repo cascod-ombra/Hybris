@@ -236,7 +236,13 @@ class Crossfader(
                     // Il fader è pronto da subito (anche 12 s prima della fine), ma il passaggio va fatto
                     // solo quando serve: mancano la dissolvenza più l'attesa del brano nuovo. Su un finale
                     // quieto o muto invece subito (è il motivo per cui è partito presto).
-                    val due = early || left <= fade + SWITCH_LEAD_MS
+                    // Lo scambio fra le due copie del brano che esce si sente se sono sfasate: si aspetta il
+                    // momento in cui lo sfasamento è minimo (di norma entro 12 ms), scartando i picchi.
+                    val ad = kotlin.math.abs(d)
+                    val due = early ||
+                        (left <= fade + SWITCH_EARLY_MS && ad <= SWITCH_TOL_MS) ||
+                        (left <= fade + SWITCH_LEAD_MS && ad <= ALIGN_TOL_MS) ||
+                        left <= fade + MIN_TAIL_MS + 100
                     if (stable >= STABLE_TICKS && due && p.totalBufferedDuration >= left + NEXT_READY_MS) break
                 }
             }
@@ -250,9 +256,15 @@ class Crossfader(
         p.addAnalyticsListener(ml)
         // Scambio breve (25 ms, mezzo volume a testa) e il principale passa al successivo.
         ffx.seedMeter(mainFx.meanPower, mainFx.meterFrames)
-        f.volume = 0.5f
-        p.volume = 0.5f
-        delay(HANDOFF_MS)
+        // Le due copie sono lo stesso brano, quasi allineate: si sommano in ampiezza (non in potenza) e
+        // lo scambio dura 100 ms, senza scatti anche con qualche ms di sfasamento.
+        val steps = (HANDOFF_MS / 10).toInt()
+        for (i in 1..steps) {
+            val x = i / steps.toFloat()
+            f.volume = x
+            p.volume = 1f - x
+            delay(10)
+        }
         f.volume = 1f
         p.volume = 0f
         ownTransition = true
@@ -375,7 +387,10 @@ class Crossfader(
         const val NEXT_READY_MS = 2_000L
         /** Il principale impiega circa mezzo secondo a suonare il brano nuovo: il passaggio parte con questo anticipo in più. */
         const val SWITCH_LEAD_MS = 900L
-        const val HANDOFF_MS = 25L
+        /** Da qui in poi lo scambio parte appena lo sfasamento dei due lettori scende sotto SWITCH_TOL_MS. */
+        const val SWITCH_EARLY_MS = 2_500L
+        const val SWITCH_TOL_MS = 12L
+        const val HANDOFF_MS = 100L
         /** Quanto prima del solito si ascolta il finale per anticipare il passaggio. */
         const val QUIET_WINDOW_MS = 15_000L
         /** La coda deve restare quieta (o muta) così a lungo: un attimo di pausa non basta. */
