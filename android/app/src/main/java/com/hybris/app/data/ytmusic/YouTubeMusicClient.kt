@@ -137,7 +137,9 @@ data class AlbumPage(
     val thumbUrl: String?,
     val tracks: List<Track>,
     /** Artisti dell'album con il loro canale, nell'ordine della riga sotto il titolo. */
-    val artists: List<ArtistItem> = emptyList()
+    val artists: List<ArtistItem> = emptyList(),
+    val countdownEnd: Long? = null,
+    val greyed: Set<String> = emptySet()
 )
 
 data class PlaylistPage(
@@ -362,6 +364,7 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
             .firstNotNullOfOrNull { browseRef(it.obj("navigationEndpoint"))?.browseId }
         val thumb = bestThumb(header.obj("thumbnail"), preferWidth = 544)
 
+        val greyed = mutableSetOf<String>()
         val tracks = tab.path("secondaryContents", "sectionListRenderer")
             ?.arr("contents").objects()
             .flatMap { sec ->
@@ -369,7 +372,10 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
                     ?.arr("contents").objects()
             }
             .mapNotNull { it.obj("musicResponsiveListItemRenderer") }
-            .mapNotNull { (parseListItem(it, defaultArtist = artist, defaultThumb = thumb) as? Parsed.Song)?.track }
+            .mapNotNull { row ->
+                val song = parseListItem(row, defaultArtist = artist, defaultThumb = thumb) as? Parsed.Song
+                song?.track?.also { if (isGreyed(row)) greyed += it.id }
+            }
             .distinctBy { it.id }
 
         AlbumPage(
@@ -381,6 +387,8 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
             info = runsText(header.obj("secondSubtitle")),
             thumbUrl = thumb,
             tracks = tracks,
+            countdownEnd = countdownEnd(header),
+            greyed = greyed,
             artists = strapline?.arr("runs").objects().mapNotNull { run ->
                 val ref = browseRef(run.obj("navigationEndpoint")) ?: return@mapNotNull null
                 val name = run.str("text").trim()
@@ -940,8 +948,15 @@ class YouTubeMusicClient(private val innerTube: InnerTubeClient) {
         private val durationRegex = Regex("^(\\d{1,2}:)?\\d{1,2}:\\d{2}$")
         private val sizeRegex = Regex("=w\\d+-h\\d+[^/]*$")
 
-        private fun isSingleLabel(subtitle: String): Boolean {
-            val first = subtitle.substringBefore(" • ").trim()
+        internal fun countdownEnd(header: JsonObject): Long? =
+            header.path("countdownTimer", "countdownTimerViewModel").str("countdownEndTimestampMs")
+                .toLongOrNull()?.takeIf { it in 1_000_000_000_000L..4_102_444_799_999L }
+
+        internal fun isGreyed(row: JsonObject): Boolean =
+            row.str("musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"
+
+        internal fun isSingleLabel(subtitle: String): Boolean {
+            val first = subtitle.substringBefore(" • ").trim().removeSuffix(" in uscita")
             return first.equals("Singolo", true) || first.equals("EP", true) || first.equals("Single", true)
         }
 

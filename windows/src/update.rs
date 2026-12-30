@@ -3,7 +3,7 @@
 //! con il `digest` che GitHub dà per ogni file e sostituisce l'eseguibile, poi riavvia Hybris.
 //!
 //! Contratto delle release (vale anche per Android):
-//! - tag `windows-<maggiore>.<minore>-alpha` (es. windows-0.06-alpha), pubblicata come pre-release;
+//! - tag `windows-<maggiore>.<minore>` (es. windows-0.21; fino alla 0.20 anche con `-alpha`);
 //! - fra i file, l'EXE nudo `Hybris-<ver>.exe` (lo zip di sempre può restare accanto);
 //! - nel testo, facoltativa, la riga nascosta `<!-- hybris-update: importante -->`: la versione
 //!   si propone appena si apre l'app. Senza, compare solo "Installa nuova versione" in Impostazioni.

@@ -274,11 +274,19 @@ impl App {
         }
         self.redraw_links(dialog);
         let id = al.id.clone();
-        spawn(&self.net, move |n| n.yt().album(&id).map_err(|e| e.to_string()), move |app, r| {
+        let known = self.rel.known(&id);
+        spawn(&self.net, move |n| {
+            let yt = n.yt();
+            let mut p = crate::upcoming::reread(yt.album(&id).map_err(|e| e.to_string())?, &yt);
+            p.prefill(known, crate::timeutil::now_ms());
+            let _ = p.resolve_date(&n.http);
+            Ok::<_, String>(p)
+        }, move |app, r| {
             if let Some((_, saving)) = app.link_album(dialog) {
                 *saving = false;
             }
             match r {
+                Ok(p) if p.restricted() => app.toast(tr("Questo brano non è ancora uscito")),
                 Ok(p) if !p.tracks.is_empty() => {
                     let name = if p.title.is_empty() { al.title.clone() } else { p.title.clone() };
                     app.save_collection(&name, "youtube", &album_url(&al.id), &p.tracks);

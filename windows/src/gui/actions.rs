@@ -23,7 +23,8 @@ use crate::importer;
 use crate::library::{count_label, skipped_title};
 use crate::queue::Track;
 use crate::ranking;
-use crate::releases::{self, Release};
+use crate::releases::Release;
+use crate::upcoming::Upcoming;
 use crate::sort::{SortKey, TrackExtra};
 use crate::stats::{self, Period, Summary};
 use crate::tags::{self, TagFilter};
@@ -551,10 +552,14 @@ impl App {
             Target::YtList { id, .. } => self.yt_lists.get(id).map(|p| (p.tracks.clone(), p.title.clone())),
             _ => None,
         };
+        let known = match &target {
+            Target::Album { id, .. } => self.rel.known(id),
+            _ => None,
+        };
         let wanted = target.clone();
         spawn(
             &self.net,
-            move |n| cached.map_or_else(|| top_queue(n, &wanted), Ok),
+            move |n| cached.map_or_else(|| top_queue(n, &wanted, known), Ok),
             move |app, r| match top_outcome(&target, asked, app.play_ticket(), r) {
                 TopOutcome::Stale => diag::log("UI: play del risultato principale superato, non parte"),
                 TopOutcome::Play(tracks, source) => app.play_tracks(&tracks, 0, &source, false, false),
@@ -777,6 +782,7 @@ impl App {
     fn key(&mut self, k: &str, kind: &str, sub: i32, block: usize) {
         let j = sub.max(0) as usize;
         match (k, kind) {
+            ("unreleased", _) => self.toast(tr("Questo brano non è ancora uscito")),
             ("retry", _) => self.retry_top(),
             ("home-filter", "pill") => {
                 // Segmentato come su Android: si sceglie, ritoccarlo non cambia niente.
@@ -1583,27 +1589,6 @@ impl App {
         self.render();
     }
 
-    /// Uscite di un artista (all'apertura della pagina o quando lo si segue), se vecchie di 6 ore.
-    pub fn check_artist_releases(&mut self, id: String) {
-        let checked = self.rel.checked_at(&id);
-        if now_ms() - checked < releases::STALE_MS {
-            return;
-        }
-        let stored = self.rel.stored(&id);
-        let first = checked == 0;
-        spawn(
-            &self.net,
-            move |n| {
-                let r = releases::refresh_artist(&n.yt(), &id, None, &stored, first);
-                (id, r)
-            },
-            |app, (id, r)| match r {
-                Ok((_, list)) => app.rel.put(&id, list, now_ms()),
-                Err(e) => diag::log(format!("Uscite di {id} non aggiornate: {e}")),
-            },
-        );
-    }
-
     fn collection_act(&mut self, kind: &str) {
         let Some((top, _)) = self.stack.last() else { return };
         match top {
@@ -1619,9 +1604,9 @@ impl App {
             Page::Album { id, load: Load::Ready(p), .. } => {
                 let (id, p) = (id.clone(), p.clone());
                 match kind {
-                    "play" => self.list_play(&p.tracks, &p.title),
-                    "shuffle" => self.list_shuffle(&p.tracks, &p.title),
-                    "save" => self.save_collection(&p.title, "youtube", &album_url(&id), &p.tracks),
+                    "play" => self.list_play(&p.playable(), &p.title),
+                    "shuffle" if !p.restricted() => self.list_shuffle(&p.tracks, &p.title),
+                    "save" if !p.restricted() => self.save_collection(&p.title, "youtube", &album_url(&id), &p.tracks),
                     "owner" => {
                         let artist = p.artist_id.clone().map(|i| (i, p.artist.clone())).or_else(|| p.artists.first().map(|a| (a.id.clone(), a.name.clone())));
                         if let Some((id, name)) = artist {
@@ -1982,13 +1967,6 @@ impl App {
                     }
                 },
             );
-        }
-        if !self.releases_checking {
-            self.releases_checking = true;
-            let ids: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
-            for id in ids {
-                self.check_artist_releases(id);
-            }
         }
     }
 
@@ -2926,7 +2904,7 @@ fn artist_queue(all: Result<Vec<Track>, String>, top: Vec<Track>) -> Result<Vec<
 }
 
 /// I brani dietro il risultato principale (chiamate di rete: mai dal thread della finestra).
-fn top_queue(n: &super::Net, target: &Target) -> Result<(Vec<Track>, String), String> {
+fn top_queue(n: &super::Net, target: &Target, known: Option<Upcoming>) -> Result<(Vec<Track>, String), String> {
     let yt = n.yt();
     match target {
         Target::Artist { id, .. } => {
@@ -2937,7 +2915,12 @@ fn top_queue(n: &super::Net, target: &Target) -> Result<(Vec<Track>, String), St
             );
             Ok((artist_queue(all, page.top_songs)?, page.name))
         }
-        Target::Album { id, .. } => yt.album(id).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
+        Target::Album { id, .. } => {
+            let mut p = crate::upcoming::reread(yt.album(id).map_err(|e| e.to_string())?, &yt);
+            p.prefill(known, now_ms());
+            let _ = p.resolve_date(&n.http);
+            Ok((p.playable(), p.title))
+        }
         Target::YtList { id, .. } => yt.playlist(id, None, 500, |_, _| {}).map(|p| (p.tracks, p.title)).map_err(|e| e.to_string()),
         _ => Err(String::new()),
     }

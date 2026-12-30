@@ -177,6 +177,7 @@ impl App {
 
     /// Lettura periodica dello stato del player.
     pub fn tick(&mut self) {
+        self.arrival_tick(crate::timeutil::now_ms());
         self.sleep_tick();
         self.personal_tick();
         // Videoclip appena sostituiti dal brano: copertina e durata del brano in coda e in libreria.

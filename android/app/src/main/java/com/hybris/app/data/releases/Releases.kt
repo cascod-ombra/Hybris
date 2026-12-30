@@ -1,6 +1,8 @@
 package com.hybris.app.data.releases
 
+import com.hybris.app.data.local.ReleaseDateEntity
 import com.hybris.app.model.Track
+import java.time.ZoneId
 
 enum class ReleaseKind { ALBUM, SINGLE, FEATURE }
 
@@ -34,10 +36,24 @@ data class Release(
      * Giorno di uscita (epoch ms): data di pubblicazione su YouTube del brano (per un album,
      * del suo primo brano). Null finché non è stata letta.
      */
-    val releasedAt: Long? = null
-)
+    val releasedAt: Long? = null,
+    val upcoming: Upcoming? = null,
+    val verified: Boolean = true
+) {
+    fun dated(date: ReleaseDateEntity?): Release = copy(
+        releasedAt = date?.takeIf { it.upcomingExact == null }?.releasedAt,
+        upcoming = date?.upcomingExact?.let { Upcoming(date.releasedAt, it) },
+        verified = date?.verified == true
+    )
+
+    fun at(now: Long, zone: ZoneId): Release =
+        if (upcoming != null && !upcoming.active(now, zone)) copy(releasedAt = upcoming.at, upcoming = null)
+        else this
+}
 
 object Releases {
+    /** Pagine album controllate al massimo per artista alla volta. */
+    const val MAX_CANDIDATES = 6
     const val NEW_WINDOW_MS = 60L * 24 * 60 * 60 * 1000
     const val HOME_LIMIT = 20
     const val ARTIST_LIMIT = 10
@@ -76,17 +92,48 @@ object Releases {
             .thenBy { it.kind.ordinal }
             .thenBy { it.position }
 
+    /** Le vecchie date potevano riferirsi al singolo di lancio: si controllano una volta. */
+    fun albumCandidates(all: List<Release>, now: Long, year: Int): List<Release> =
+        all.filter { r ->
+            r.kind != ReleaseKind.FEATURE && (r.upcoming != null || r.subtitle.contains("in uscita", true) ||
+                ((r.year == null || r.year >= year) && (!r.verified || r.releasedAt == null || r.releasedAt > now)))
+        }.distinctBy { it.id }.sortedWith(
+            compareByDescending<Release> { it.subtitle.contains("in uscita", true) || it.upcoming != null }
+                .thenByDescending { it.year ?: year }.thenBy { it.position }
+        ).take(MAX_CANDIDATES)
+
+    fun coming(all: List<Release>): List<Release> = all.filter { it.upcoming != null }
+        .sortedBy { it.upcoming!!.at }.distinctBy { it.id }.take(HOME_LIMIT)
+
+    /**
+     * Toglie quello che non è ancora uscito, anche se un suo brano ha già una data. Senza una data
+     * ricontrollata basta la scheda: "in uscita" o un anno futuro non sono un'uscita.
+     */
+    private fun published(all: List<Release>, currentYear: Int): List<Release> {
+        val pending = all.filter { it.upcoming != null }.map { it.id }.toSet()
+        return all.filterNot { r ->
+            r.id in pending || r.albumId in pending ||
+                (r.kind != ReleaseKind.FEATURE && (r.releasedAt == null || !r.verified) &&
+                    (r.subtitle.contains("in uscita", true) || (r.year ?: 0) > currentYear))
+        }
+    }
+
     /** Uscite che possono finire in Home (prima dell'ordine e del limite). */
     fun homeCandidates(all: List<Release>, now: Long, currentYear: Int): List<Release> =
-        dedupe(all.filter { isNewlySeen(it, now, currentYear) || (it.baseline && it.year == currentYear) })
+        dedupe(published(all, currentYear).filter { isNewlySeen(it, now, currentYear) || (it.baseline && it.year == currentYear) })
 
     /** Uscite che possono finire nella pagina artista (prima dell'ordine e del limite). */
     fun artistCandidates(all: List<Release>, now: Long, currentYear: Int): List<Release> =
-        dedupe(all.filter { isNewlySeen(it, now, currentYear) || (it.year != null && it.year >= currentYear - 1) })
+        dedupe(published(all, currentYear).filter { isNewlySeen(it, now, currentYear) || (it.year != null && it.year >= currentYear - 1) })
 
-    /** Uscita vista dopo il primo controllo, da non più di 60 giorni, e non vecchia di anni. */
+    /**
+     * Uscita da non più di 60 giorni (vale anche per un album visto molto prima, quando era in
+     * arrivo) o vista dopo il primo controllo da non più di 60 giorni, e non vecchia di anni.
+     */
     private fun isNewlySeen(r: Release, now: Long, currentYear: Int) =
-        !r.baseline && now - r.firstSeenAt <= NEW_WINDOW_MS && (r.year == null || r.year >= currentYear - 1)
+        (r.year == null || r.year >= currentYear - 1) &&
+            ((r.releasedAt != null && now - r.releasedAt in 0..NEW_WINDOW_MS) ||
+                (!r.baseline && now - r.firstSeenAt <= NEW_WINDOW_MS))
 
     /**
      * "Nuove uscite" in Home: le novità viste di recente e quelle di quest'anno già presenti
@@ -102,7 +149,7 @@ object Releases {
     fun forArtist(all: List<Release>, now: Long, currentYear: Int): List<Release> {
         val list = artistCandidates(all, now, currentYear).sortedWith(byRelease(now, currentYear)).take(ARTIST_LIMIT)
         if (list.isNotEmpty()) return list
-        return all.filter { it.kind != ReleaseKind.FEATURE && it.year != null }
+        return published(all, currentYear).filter { it.kind != ReleaseKind.FEATURE && it.year != null }
             .sortedWith(compareByDescending<Release> { it.releasedAt ?: yearStart(it.year!!) }.thenBy { it.position })
             .take(1)
     }

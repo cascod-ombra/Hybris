@@ -4,10 +4,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
 use serde::{Deserialize, Serialize};
 
 use crate::queue::Track;
+use crate::upcoming::Upcoming;
 use crate::timeutil::{Date, now_ms};
 use crate::ytmusic::{AlbumItem, AlbumPage, ArtistPage, CreditedSong, YtMusic, artist_name_parts, featured_names, normalize_name};
 use crate::i18n::tr;
@@ -51,11 +53,53 @@ pub struct Release {
     pub track_titles: HashSet<String>,
     #[serde(default)]
     pub released_at: Option<i64>,
+    #[serde(default)]
+    pub upcoming: Option<Upcoming>,
+    // Le vecchie date potevano appartenere al singolo di lancio.
+    #[serde(default)]
+    pub inspected: bool,
+    /// Istante certo di un'uscita avvenuta: serve se YouTube tiene ancora brani grigi.
+    #[serde(default)]
+    pub exact_at: Option<i64>,
 }
 
 impl Release {
     fn key(&self) -> String {
         format!("{:?}:{}", self.kind, self.id)
+    }
+
+    fn announced(&self) -> bool {
+        self.kind != Kind::Feature && self.subtitle.to_lowercase().contains("in uscita")
+    }
+
+    /// Può stare fra le uscite: non è in uscita, né annunciata e non ancora controllata.
+    fn published(&self, year: i32) -> bool {
+        self.kind == Kind::Feature || (self.upcoming.is_none() && (self.inspected || (!self.announced() && self.year.is_none_or(|y| y <= year))))
+    }
+
+    /// Uscita il giorno di `at`: è una novità da quel giorno, anche se la si conosceva da mesi.
+    fn release(&mut self, date: Upcoming) {
+        if date.exact {
+            self.exact_at = Some(date.at);
+        }
+        self.upcoming = None;
+        self.first_seen_at = date.at;
+        self.baseline = false;
+        self.released_on(date.at);
+    }
+
+    /// Giorno di uscita definitivo: la pagina non si rilegge più.
+    fn released_on(&mut self, at: i64) {
+        self.released_at = Some(at);
+        self.year = Some(crate::timeutil::local_date(at).y);
+        self.inspected = true;
+    }
+
+    /// Conto alla rovescia scaduto, o giorno passato: è uscita anche se non si è ancora riletta.
+    fn settle(&mut self, now: i64) {
+        if let Some(u) = self.upcoming.filter(|u| !u.active(now, crate::timeutil::local_date)) {
+            self.release(u);
+        }
     }
 
     /// Brano da suonare (solo featuring).
@@ -74,6 +118,10 @@ impl Release {
     pub fn kind_label(&self) -> String {
         match self.kind {
             Kind::Album => tr("Album").into(),
+            // "Singolo in uscita": il sottotitolo di YouTube non è il tipo.
+            Kind::Single if self.upcoming.is_some() || self.announced() => {
+                if self.subtitle.to_lowercase().starts_with("ep") { "EP".into() } else { tr("Singolo").into() }
+            }
             Kind::Single => self.subtitle.split(" • ").next().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(tr("Singolo")).to_string(),
             Kind::Feature => String::new(),
         }
@@ -153,12 +201,22 @@ pub fn dedupe(list: Vec<Release>) -> Vec<Release> {
         .collect()
 }
 
+/// Uscite in arrivo, dalla più vicina; un disco di due artisti seguiti compare una volta.
+pub fn coming(all: &[Release], now: i64) -> Vec<&Release> {
+    let mut list: Vec<_> = all.iter().filter(|r| r.upcoming.is_some_and(|u| u.active(now, crate::timeutil::local_date))).collect();
+    list.sort_by_key(|r| r.upcoming.map(|u| u.at));
+    let mut seen = HashSet::new();
+    list.retain(|r| seen.insert(&r.id));
+    list.truncate(HOME_LIMIT);
+    list
+}
+
 pub fn home_candidates(all: &[Release], now: i64, year: i32) -> Vec<Release> {
-    dedupe(all.iter().filter(|r| is_newly_seen(r, now, year) || (r.baseline && r.year == Some(year))).cloned().collect())
+    dedupe(all.iter().filter(|r| r.published(year) && (is_newly_seen(r, now, year) || (r.baseline && r.year == Some(year)))).cloned().collect())
 }
 
 pub fn artist_candidates(all: &[Release], now: i64, year: i32) -> Vec<Release> {
-    dedupe(all.iter().filter(|r| is_newly_seen(r, now, year) || r.year.is_some_and(|y| y >= year - 1)).cloned().collect())
+    dedupe(all.iter().filter(|r| r.published(year) && (is_newly_seen(r, now, year) || r.year.is_some_and(|y| y >= year - 1))).cloned().collect())
 }
 
 pub fn for_home(all: &[Release], now: i64, year: i32) -> Vec<Release> {
@@ -175,7 +233,7 @@ pub fn for_artist(all: &[Release], now: i64, year: i32) -> Vec<Release> {
     if !v.is_empty() {
         return v;
     }
-    let mut rest: Vec<Release> = all.iter().filter(|r| r.kind != Kind::Feature && r.year.is_some()).cloned().collect();
+    let mut rest: Vec<Release> = all.iter().filter(|r| r.kind != Kind::Feature && r.published(year) && r.year.is_some()).cloned().collect();
     rest.sort_by(|a, b| {
         let ka = a.released_at.unwrap_or_else(|| year_start(a.year.unwrap_or(0)));
         let kb = b.released_at.unwrap_or_else(|| year_start(b.year.unwrap_or(0)));
@@ -199,6 +257,9 @@ pub fn merge(stored: &[Release], fetched: Vec<Release>, now: i64, first_check: b
                         f.track_titles = p.track_titles.clone();
                     }
                     f.released_at = f.released_at.or(p.released_at);
+                    f.upcoming = p.upcoming;
+                    f.inspected = p.inspected;
+                    f.exact_at = p.exact_at;
                 }
                 None => {
                     f.first_seen_at = now;
@@ -230,6 +291,9 @@ fn of_items(page: &ArtistPage, items: &[AlbumItem], kind: Kind, now: i64) -> Vec
             album_id: None,
             track_titles: HashSet::new(),
             released_at: None,
+            upcoming: None,
+            inspected: false,
+            exact_at: None,
         })
         .collect()
 }
@@ -244,6 +308,8 @@ struct ArtistState {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Data {
     #[serde(default)]
+    version: u8,
+    #[serde(default)]
     artists: HashMap<String, ArtistState>,
 }
 
@@ -255,7 +321,23 @@ pub struct ReleaseStore {
 impl ReleaseStore {
     pub fn open(dir: &Path) -> ReleaseStore {
         let path = dir.join("releases.json");
-        let data = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        let mut data: Data = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+        if data.version == 0 {
+            for state in data.artists.values_mut() {
+                // Ricontrollo senza perdere la prima osservazione né trattarlo come un nuovo artista.
+                state.checked_at = -1;
+                for r in &mut state.releases {
+                    r.inspected = r.kind == Kind::Feature || r.year.is_some_and(|y| y < crate::timeutil::today().y);
+                }
+            }
+            data.version = 1;
+        }
+        // Gli istanti certi salvati valgono anche quando YouTube omette il conto alla rovescia.
+        for r in data.artists.values().flat_map(|s| &s.releases) {
+            if let Some(at) = r.upcoming.filter(|u| u.exact).map(|u| u.at).or(r.exact_at) {
+                crate::upcoming::remember(&r.id, at);
+            }
+        }
         ReleaseStore { path, data }
     }
 
@@ -270,7 +352,10 @@ impl ReleaseStore {
     }
 
     pub fn stored(&self, artist_id: &str) -> Vec<Release> {
-        self.data.artists.get(artist_id).map(|a| a.releases.clone()).unwrap_or_default()
+        let mut list = self.data.artists.get(artist_id).map(|a| a.releases.clone()).unwrap_or_default();
+        let now = now_ms();
+        list.iter_mut().for_each(|r| r.settle(now));
+        list
     }
 
     /// Uscite di tutti gli artisti in `followed`.
@@ -287,10 +372,116 @@ impl ReleaseStore {
         self.save();
     }
 
+    /// Pagina di un album appena letta (con la data già chiesta): aggiorna subito la voce salvata.
+    pub fn observed(&mut self, page: &AlbumPage) {
+        let mut changed = false;
+        for state in self.data.artists.values_mut() {
+            for r in state.releases.iter_mut().filter(|r| r.id == page.id && r.kind != Kind::Feature) {
+                if r.upcoming.is_some() || page.upcoming.is_some() || page.released.is_some() {
+                    let before = r.clone();
+                    apply_album(r, Some(page), page.loaded_at);
+                    changed |= before != *r;
+                }
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
+    /// Data salvata di un album: la sua pagina la mostra subito, prima della risposta di Apple.
+    pub fn known(&self, id: &str) -> Option<Upcoming> {
+        self.data.artists.values().flat_map(|s| &s.releases).find_map(|r| r.upcoming.filter(|_| r.id == id))
+    }
+
     pub fn put(&mut self, artist_id: &str, releases: Vec<Release>, checked_at: i64) {
         self.data.artists.insert(artist_id.into(), ArtistState { checked_at, releases });
         self.save();
     }
+}
+
+/// Pagine album lette per ogni artista e controllo in cerca di uscite in arrivo.
+const ALBUM_LIMIT: usize = 6;
+
+/// Candidati: annunciati, già in arrivo, o di quest'anno (o senza anno) mai controllati.
+fn album_checks(own: &[Release], year: i32) -> Vec<String> {
+    let mut list: Vec<_> = own
+        .iter()
+        .filter(|r| r.announced() || r.upcoming.is_some() || (r.year.is_none_or(|y| y >= year) && !r.inspected))
+        .collect();
+    // Prima gli annunciati, poi i più nuovi (le file della pagina artista partono dall'ultimo).
+    list.sort_by_key(|r| (!r.announced(), std::cmp::Reverse(r.year.unwrap_or(year)), r.position));
+    let mut ids = Vec::new();
+    for r in list {
+        if !ids.contains(&r.id) {
+            ids.push(r.id.clone());
+        }
+        if ids.len() == ALBUM_LIMIT {
+            break;
+        }
+    }
+    ids
+}
+
+/// Aggiorna un'uscita con la sua pagina album. Una pagina mancante, vuota o con la data ancora da
+/// chiedere non cambia niente: un errore di rete non ritira una data già nota.
+fn apply_album(r: &mut Release, page: Option<&AlbumPage>, now: i64) {
+    r.settle(now);
+    let Some(page) = page.filter(|p| !p.tracks.is_empty() || p.upcoming.is_some()) else { return };
+    r.track_titles = page.tracks.iter().map(|t| normalize_title(&t.title)).collect();
+    // Apple non ha risposto: i titoli valgono, sulla data non si decide.
+    if page.pending_date {
+        return;
+    }
+    if let Some(date) = page.upcoming {
+        // Istante passato con i brani ancora grigi: per le uscite è già fuori.
+        if date.exact && date.at <= now {
+            r.release(date);
+        } else {
+            // La data può essersi spostata. Quella salvata dal singolo di lancio si butta.
+            r.upcoming = Some(date);
+            r.released_at = None;
+            r.inspected = false;
+        }
+        return;
+    }
+    // Apple: è uscito, e quel giorno è definitivo (i brani grigi sono blocchi).
+    if let Some(at) = page.released {
+        if r.upcoming.is_some() {
+            r.release(Upcoming { at, exact: false });
+        } else {
+            r.released_on(at);
+        }
+        return;
+    }
+    match r.upcoming {
+        // Niente più brani grigi: è uscito, alla data nota o in anticipo.
+        Some(old) if page.grey.is_empty() => r.release(Upcoming { at: old.at.min(now), ..old }),
+        // Il giorno dell'uscita con i brani ancora grigi: resta "Esce oggi".
+        Some(old) if old.at <= now => {}
+        // Ritirata.
+        Some(_) => {
+            r.upcoming = None;
+            r.released_at = None;
+            r.inspected = false;
+        }
+        // Mai data per in arrivo. Con brani grigi e senza un giorno certo non è definitiva: si
+        // ricontrolla. La data già salvata resta, salvo su un disco annunciato o di un anno a venire.
+        None => {
+            let out = r.inspected && r.released_at.is_some();
+            r.inspected = out || !page.maybe_unreleased();
+            let next_year = year_of(&page.type_and_year).is_some_and(|y| y > crate::timeutil::local_date(now).y);
+            if !r.inspected && (r.announced() || next_year) {
+                r.released_at = None;
+            }
+        }
+    }
+}
+
+/// La data del primo brano vale per il disco solo se è uscito: in uno forse ancora da uscire è
+/// quella del singolo di lancio.
+fn first_track_dates(page: &AlbumPage, inspected: bool) -> bool {
+    page.upcoming.is_none() && (!page.maybe_unreleased() || inspected)
 }
 
 /// Legge le uscite di un artista (pagina + "tutti i brani" per i featuring) e le unisce a quelle
@@ -304,6 +495,7 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
     };
     let mut own = of_items(&page, &page.albums, Kind::Album, now);
     own.extend(of_items(&page, &page.singles, Kind::Single, now));
+    let own = merge(stored, own, now, first_check);
     let own_ids: HashSet<String> = own.iter().map(|r| r.id.clone()).collect();
     let credits = page.all_songs.as_ref().and_then(|rf| yt.artist_credits(rf).ok()).unwrap_or_default();
     let credited_ids: HashSet<String> = credits.iter().map(|c| c.track.id.clone()).collect();
@@ -327,6 +519,9 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
             album_id: c.album_id,
             track_titles: HashSet::new(),
             released_at: None,
+            upcoming: None,
+            inspected: false,
+            exact_at: None,
         })
         .collect();
     // Feat scritti solo nel titolo ("(con Kid Yugi e Marracash)"): YouTube Music non li accredita
@@ -354,22 +549,29 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
         .take(4)
         .map(|r| r.id.clone())
         .collect();
-    let mut album_ids: Vec<String> = need_year;
-    for a in need_tracks {
+    // Prima i dischi forse in arrivo, poi i dettagli di sempre.
+    let mut album_ids = album_checks(&own, year);
+    // Le riletture stanno nello stesso limite delle pagine in cerca di uscite in arrivo.
+    let spare = ALBUM_LIMIT.saturating_sub(album_ids.len());
+    let rereads = AtomicUsize::new(0);
+    let dated: HashSet<&str> = stored.iter().filter(|r| r.upcoming.is_some()).map(|r| r.id.as_str()).collect();
+    for a in need_year.into_iter().chain(need_tracks) {
         if !album_ids.contains(&a) {
             album_ids.push(a);
         }
     }
-    let albums: HashMap<String, AlbumPage> = fetch_parallel(&album_ids, 3, |aid| yt.album(aid).ok());
-    let mut fetched: Vec<Release> = own
-        .into_iter()
-        .map(|mut r| {
-            if let Some(a) = albums.get(&r.id) {
-                r.track_titles = a.tracks.iter().map(|t| normalize_title(&t.title)).collect();
+    let albums: HashMap<String, AlbumPage> = fetch_parallel(&album_ids, 3, |aid| {
+        let mut a = yt.album(aid).ok()?;
+        if own_ids.contains(aid) {
+            if a.pending_date && !dated.contains(aid.as_str()) && rereads.fetch_add(1, SeqCst) < spare {
+                a = crate::upcoming::reread(a, yt);
             }
-            r
-        })
-        .collect();
+            // Senza risposta da Apple la data resta da chiedere (restano quelle salvate).
+            a.pending_date = a.resolve_date(&yt.it.http).is_err();
+        }
+        Some(a)
+    });
+    let mut fetched = own;
     fetched.extend(
         features
             .into_iter()
@@ -390,6 +592,9 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
         stored.iter().filter(|r| r.kind == Kind::Feature && !fetched_keys.contains(&r.key()) && r.year.unwrap_or(0) >= year - 1).cloned().collect();
     fetched.extend(carried);
     let mut merged = merge(stored, fetched, now, first_check);
+    for r in merged.iter_mut().filter(|r| r.kind != Kind::Feature) {
+        apply_album(r, albums.get(&r.id), now);
+    }
     // Giorno di uscita di quello che può comparire in Home o nella pagina artista.
     let mut shown = home_candidates(&merged, now, year);
     shown.extend(artist_candidates(&merged, now, year));
@@ -401,15 +606,25 @@ pub fn refresh_artist(yt: &YtMusic, id: &str, known: Option<&ArtistPage>, stored
         }
     }
     missing.truncate(MAX_DATE_LOOKUPS);
+    let out: HashSet<&str> = merged.iter().filter(|r| r.inspected).map(|r| r.id.as_str()).collect();
     let dates: HashMap<String, i64> = fetch_parallel(&missing, 3, |(rid, kind)| {
-        let vid = if *kind == Kind::Feature { Some(rid.clone()) } else { albums.get(rid).cloned().or_else(|| yt.album(rid).ok()).and_then(|a| a.tracks.first().map(|t| t.id.clone())) };
+        let vid = if *kind == Kind::Feature {
+            Some(rid.clone())
+        } else {
+            albums
+                .get(rid)
+                .cloned()
+                .or_else(|| yt.album(rid).ok())
+                .filter(|a| first_track_dates(a, out.contains(rid.as_str())))
+                .and_then(|a| a.tracks.first().map(|t| t.id.clone()))
+        };
         vid.and_then(|v| yt.publish_date(&v).ok().flatten())
     })
     .into_iter()
     .map(|((rid, _), d)| (rid, d))
     .collect();
     for r in merged.iter_mut() {
-        if r.released_at.is_none() {
+        if r.upcoming.is_none() && r.released_at.is_none() {
             r.released_at = dates.get(&r.id).copied();
         }
     }
@@ -479,6 +694,9 @@ fn title_features(yt: &YtMusic, page: &ArtistPage, credited_ids: &HashSet<String
                 album_id: Some(album_id),
                 track_titles: HashSet::new(),
                 released_at: None,
+                upcoming: None,
+                inspected: false,
+                exact_at: None,
             })
         })
         .collect()
@@ -525,6 +743,9 @@ mod tests {
             album_id: None,
             track_titles: HashSet::new(),
             released_at: None,
+            upcoming: None,
+            inspected: false,
+            exact_at: None,
         }
     }
 
@@ -559,6 +780,205 @@ mod tests {
         // Pagina artista senza niente di recente: l'ultima uscita in assoluto.
         let only_old = vec![rel("a", Kind::Album, Some(2019), 0, true), rel("b", Kind::Album, Some(2021), 0, true)];
         assert_eq!(for_artist(&only_old, now, 2026)[0].id, "b");
+    }
+
+    const DAY: i64 = 86_400_000;
+
+    /// Mezzogiorno UTC: la data locale è quella in qualunque fuso.
+    fn noon(y: i32, m: u32, d: u32) -> i64 {
+        Date::new(y, m, d).days() * DAY + DAY / 2
+    }
+
+    fn page(subtitle: &str, loaded_at: i64, grey: bool, upcoming: Option<Upcoming>) -> AlbumPage {
+        let track = |id: &str| Track { id: id.into(), title: id.into(), ..Default::default() };
+        let mut p = AlbumPage { id: "a".into(), type_and_year: subtitle.into(), tracks: vec![track("uno"), track("due")], upcoming, loaded_at, ..Default::default() };
+        if grey {
+            p.grey.insert("due".into());
+        }
+        p
+    }
+
+    fn announced(seen: i64) -> Release {
+        let mut r = rel("a", Kind::Album, None, seen, false);
+        r.subtitle = "Album in uscita".into();
+        r
+    }
+
+    #[test]
+    fn upcoming_never_counts_as_new_even_with_a_single_date() {
+        let now = noon(2026, 12, 30);
+        // Come salvato dalla versione prima: la data è quella del singolo di lancio.
+        let mut r = rel("a", Kind::Album, Some(2026), now, false);
+        r.released_at = Some(now - DAY);
+        assert_eq!(for_home(&[r.clone()], now, 2026).len(), 1);
+        apply_album(&mut r, Some(&page("Album • 2027", now, true, Some(Upcoming { at: now + 9 * DAY, exact: false }))), now);
+        assert_eq!(r.released_at, None, "la data sbagliata si butta");
+        assert!(for_home(&[r.clone()], now, 2026).is_empty() && for_artist(&[r.clone()], now, 2026).is_empty());
+        // Annunciata e non ancora controllata: fuori anche senza data.
+        let unchecked = announced(now);
+        assert!(for_home(&[unchecked.clone()], now, 2026).is_empty() && for_artist(&[unchecked], now, 2026).is_empty());
+    }
+
+    #[test]
+    fn released_after_months_is_new_from_its_release_day() {
+        let seen = noon(2026, 9, 1);
+        let out = noon(2027, 1, 8);
+        for exact in [true, false] {
+            let mut r = announced(seen);
+            apply_album(&mut r, Some(&page("Album in uscita • 2027", seen, true, Some(Upcoming { at: out, exact }))), seen);
+            // Il giorno dopo: uscita anche senza aver riletto la pagina.
+            r.settle(out + DAY);
+            assert_eq!((r.released_at, r.first_seen_at, r.year, r.baseline), (Some(out), out, Some(2027), false));
+            assert!(r.upcoming.is_none());
+            assert_eq!(for_home(&[r], out + DAY, 2027).len(), 1);
+        }
+    }
+
+    #[test]
+    fn exact_release_counts_even_if_youtube_still_shows_grey_songs() {
+        let now = noon(2027, 1, 8);
+        let mut r = announced(0);
+        r.upcoming = Some(Upcoming { at: now - 1000, exact: true });
+        for _ in 0..2 {
+            apply_album(&mut r, Some(&page("Album • 2027", now, true, None)), now);
+            assert_eq!((r.upcoming, r.released_at), (None, Some(now - 1000)));
+        }
+    }
+
+    #[test]
+    fn day_only_stays_today_until_the_songs_unlock() {
+        let today = noon(2027, 1, 8);
+        let midnight = crate::timeutil::local_midnight_ms(Date::new(2027, 1, 8));
+        let known = Some(Upcoming { at: midnight, exact: false });
+        let mut r = announced(0);
+        r.upcoming = known;
+        apply_album(&mut r, Some(&page("Album • 2027", today, true, None)), today);
+        assert_eq!(r.upcoming, known, "ancora grigi: resta \"oggi\"");
+        apply_album(&mut r, Some(&page("Album • 2027", today, false, None)), today);
+        assert_eq!((r.upcoming, r.released_at), (None, Some(midnight)));
+    }
+
+    #[test]
+    fn failures_keep_the_date_moves_update_it_and_withdrawals_drop_it() {
+        let now = noon(2026, 12, 30);
+        let date = |d| Some(Upcoming { at: now + d * DAY, exact: false });
+        let mut r = announced(now);
+        r.upcoming = date(9);
+        apply_album(&mut r, None, now);
+        let mut pending = page("Album • 2027", now, true, None);
+        pending.pending_date = true;
+        apply_album(&mut r, Some(&pending), now);
+        let mut empty = page("Album • 2027", now, false, None);
+        empty.tracks.clear();
+        apply_album(&mut r, Some(&empty), now);
+        assert_eq!(r.upcoming, date(9), "rete o formato rotti");
+        apply_album(&mut r, Some(&page("Album • 2027", now, true, date(16))), now);
+        assert_eq!(r.upcoming, date(16), "spostata");
+        apply_album(&mut r, Some(&page("Album • 2027", now, true, None)), now);
+        assert_eq!((r.upcoming, r.released_at, r.inspected), (None, None, false), "ritirata");
+    }
+
+    #[test]
+    fn region_locked_old_album_stays_as_before() {
+        let now = noon(2026, 12, 30);
+        let mut r = rel("a", Kind::Album, Some(2019), now, false);
+        r.released_at = Some(noon(2019, 5, 3));
+        let locked = page("Album • 2019", now, true, None);
+        assert!(!locked.maybe_unreleased() && !locked.restricted());
+        apply_album(&mut r, Some(&locked), now);
+        assert_eq!((r.released_at, r.inspected), (Some(noon(2019, 5, 3)), true));
+    }
+
+    #[test]
+    fn past_apple_date_is_final_and_a_good_date_is_never_dropped() {
+        let now = noon(2026, 12, 30);
+        let (single, real) = (noon(2026, 4, 3), noon(2026, 5, 8));
+        let mut r = rel("a", Kind::Album, Some(2026), now, false);
+        r.released_at = Some(single);
+        // Uscito quest'anno, con qualche brano bloccato: Apple dà il giorno vero.
+        let mut locked = page("Album • 2026", now, true, None);
+        locked.released = Some(real);
+        apply_album(&mut r, Some(&locked), now);
+        assert_eq!((r.released_at, r.inspected, r.upcoming), (Some(real), true, None));
+        assert!(album_checks(std::slice::from_ref(&r), 2026).is_empty(), "non si rilegge più");
+        // Senza corrispondenza su Apple la data salvata resta, ma si ricontrolla.
+        let mut r = rel("a", Kind::Album, Some(2026), now, false);
+        r.released_at = Some(real);
+        apply_album(&mut r, Some(&page("Album • 2026", now, true, None)), now);
+        assert_eq!((r.released_at, r.inspected), (Some(real), false));
+        // Il singolo di lancio di un disco che Apple dà nel futuro si corregge lo stesso.
+        let next = Some(Upcoming { at: now + 9 * DAY, exact: false });
+        apply_album(&mut r, Some(&page("Album • 2027", now, true, next)), now);
+        assert_eq!((r.released_at, r.upcoming), (None, next));
+    }
+
+    #[test]
+    fn grey_album_without_apple_match_stays_open_and_takes_no_single_date() {
+        let now = noon(2026, 12, 30);
+        let mut r = rel("a", Kind::Album, Some(2026), now, false);
+        r.subtitle = "Album • 2026".into();
+        let locked = page("Album • 2026", now, true, None);
+        apply_album(&mut r, Some(&locked), now);
+        assert_eq!((r.released_at, r.inspected), (None, false));
+        assert!(!first_track_dates(&locked, r.inspected), "niente data del singolo di lancio");
+        assert_eq!(album_checks(std::slice::from_ref(&r), 2026), ["a"], "si ricontrolla");
+        // Aperto senza brani grigi: è uscito.
+        let open = page("Album • 2026", now, false, None);
+        apply_album(&mut r, Some(&open), now);
+        assert!(r.inspected && first_track_dates(&open, r.inspected));
+        // Senza risposta di Apple si aggiornano solo i titoli dei brani.
+        let mut r = rel("a", Kind::Album, Some(2026), now, false);
+        let mut unanswered = page("Album • 2026", now, true, None);
+        unanswered.pending_date = true;
+        apply_album(&mut r, Some(&unanswered), now);
+        assert_eq!((r.track_titles.len(), r.released_at, r.inspected), (2, None, false));
+    }
+
+    #[test]
+    fn coming_is_sorted_unique_and_capped() {
+        let now = noon(2026, 12, 30);
+        let mut list: Vec<Release> = (0..25)
+            .rev()
+            .map(|i| {
+                let mut r = rel(&format!("r{i}"), Kind::Album, None, now, false);
+                r.upcoming = Some(Upcoming { at: now + (i + 1) * DAY, exact: true });
+                r
+            })
+            .collect();
+        list.push(list[24].clone());
+        list.push(rel("out", Kind::Album, Some(2026), now, false));
+        let got: Vec<&str> = coming(&list, now).iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(got.len(), HOME_LIMIT);
+        assert_eq!(&got[..2], ["r0", "r1"]);
+    }
+
+    #[test]
+    fn album_lookups_are_limited_and_skip_checked_releases() {
+        let mut own: Vec<Release> = (0..9).map(|i| { let mut r = rel(&format!("r{i}"), Kind::Single, Some(2026), 0, false); r.position = i; r }).collect();
+        own[0].inspected = true;
+        own[0].subtitle = "Singolo • 2026".into();
+        own[8].subtitle = "Singolo in uscita".into();
+        own[7].year = Some(2020);
+        assert_eq!(own[8].kind_label(), "Singolo");
+        let got = album_checks(&own, 2026);
+        assert_eq!(got, ["r8", "r1", "r2", "r3", "r4", "r5"]);
+    }
+
+    #[test]
+    fn old_store_is_migrated_without_losing_releases() {
+        let dir = std::env::temp_dir().join(format!("hybris-rel-{}", fastrand::u64(..)));
+        std::fs::create_dir(&dir).unwrap();
+        let entry = |id: &str, year: &str| {
+            format!(r#"{{"artistId":"UC","artistName":"A","id":"{id}","kind":"Album","title":"T","subtitle":"Album","year":{year},"firstSeenAt":5,"baseline":true,"position":0,"releasedAt":7}}"#)
+        };
+        let json = format!(r#"{{"artists":{{"UC":{{"checkedAt":99,"releases":[{},{},{}]}}}}}}"#, entry("old", "2019"), entry("new", "2999"), entry("none", "null"));
+        std::fs::write(dir.join("releases.json"), json).unwrap();
+        let store = ReleaseStore::open(&dir);
+        let list = store.stored("UC");
+        assert_eq!(list.iter().map(|r| (r.inspected, r.first_seen_at, r.released_at)).collect::<Vec<_>>(), [(true, 5, Some(7)), (false, 5, Some(7)), (false, 5, Some(7))]);
+        // Da ricontrollare subito, ma non come artista appena seguito.
+        assert_eq!(store.checked_at("UC"), -1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn found(id: &str, title: &str, credited: &str, ids: &[&str]) -> CreditedSong {

@@ -165,6 +165,7 @@ export global Icons {
 // Copia minima di NowPlaying per i blocchi (blocks.slint non può importare player.slint:
 // player.slint importa già blocks.slint). La imposta Rust insieme a NowPlaying.
 export global ListNow {
+    in-out property <string> countdown;
     in-out property <bool> has-current;
     in-out property <string> source;
     in-out property <bool> playing;

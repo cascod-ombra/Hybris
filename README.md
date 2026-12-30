@@ -48,7 +48,7 @@ cargo test
 
 `build.rs` embeds the EXE icon (`assets/hybris.ico`) without external tools.
 
-Versions: Android `1.xx(beta)` in `android/app/build.gradle.kts`, Windows `0.xx(alpha)` in `windows/src/main.rs` (`APP_VERSION`).
+Versions: Android `1.xx` in `android/app/build.gradle.kts`, Windows `0.xx` in `windows/src/main.rs` (`APP_VERSION`).
 
 ## Licence
 

@@ -340,6 +340,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
        androidx.compose.runtime.CompositionLocalProvider(
            com.hybris.app.ui.components.LocalBarInset provides barInset,
            LocalGlassSource provides hazeState,
+           LocalBrowseVisible provides !(showFullPlayer && player.currentTrack != null),
            LocalDetailInset provides padding.calculateTopPadding()
        ) {
         Box(
@@ -689,7 +690,7 @@ private fun HomeScreen(
     onOpenHistory: () -> Unit
 ) {
     val followedIds by viewModel.followedIds.collectAsStateWithLifecycle()
-    val releases by viewModel.newReleases.collectAsStateWithLifecycle()
+    val allReleases by viewModel.newReleases.collectAsStateWithLifecycle()
     // Controllo delle uscite quando si apre la Home: parte solo per gli artisti non controllati da 6 ore.
     LaunchedEffect(followedIds.size) { if (followedIds.isNotEmpty()) viewModel.refreshReleases() }
     val recent by viewModel.recent.collectAsStateWithLifecycle()
@@ -697,6 +698,7 @@ private fun HomeScreen(
     var filter by rememberSaveable { mutableStateOf(HomeFilter.ALL) }
     val showPlaylists = filter != HomeFilter.TRACKS
     val showTracks = filter != HomeFilter.PLAYLISTS
+    val rows = if (showTracks && followedIds.isNotEmpty()) releaseRows(allReleases, home = true) else null
     // Scorciatoie in alto (griglia a due colonne): le prime 8 playlist.
     val shortcuts = playlists.take(8)
     val others = playlists.drop(8)
@@ -735,7 +737,9 @@ private fun HomeScreen(
                 }
             }
         }
-        if (followedIds.isNotEmpty() && showTracks) {
+        if (rows != null) {
+            upcomingRow(rows, withArtist = true, open = onOpenAlbum)
+            val releases = rows.latest
             item { SectionTitle(tr("Nuove uscite per te")) }
             item {
                 if (releases.isEmpty()) {
@@ -972,10 +976,25 @@ internal fun CoverCard(
     subtitle: String,
     highlighted: Boolean = false,
     size: androidx.compose.ui.unit.Dp? = 136.dp,
+    badge: String? = null,
     onClick: () -> Unit
 ) {
     Column((if (size != null) Modifier.width(size) else Modifier.fillMaxWidth()).clickable(onClick = onClick)) {
-        CoverImage(imageUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 12.dp)
+        if (badge == null) {
+            CoverImage(imageUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 12.dp)
+        } else {
+            val glass = remember { HazeState() }
+            Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
+                CoverImage(imageUrl, Modifier.fillMaxSize().haze(glass), cornerRadius = 12.dp)
+                Text(
+                    badge, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .appleGlass(glass, RoundedCornerShape(14.dp), elevation = 0.dp, blur = 12.dp)
+                        .padding(horizontal = 9.dp, vertical = 4.dp)
+                )
+            }
+        }
         CoverCaption(title, subtitle, highlighted)
     }
 }

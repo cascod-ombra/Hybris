@@ -60,7 +60,18 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.hybris.app.data.releases.Release
+import com.hybris.app.data.releases.Upcoming
+import com.hybris.app.data.releases.exactRelease
+import com.hybris.app.data.releases.justOut
+import com.hybris.app.data.releases.RELOAD_WAITS
+import com.hybris.app.data.releases.needsApple
+import com.hybris.app.data.releases.nextCheck
+import com.hybris.app.data.releases.playable
 import com.hybris.app.data.ytmusic.AlbumItem
+import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlin.coroutines.cancellation.CancellationException
 import com.hybris.app.data.ytmusic.ArtistItem
 import com.hybris.app.data.ytmusic.ArtistPage
 import com.hybris.app.data.ytmusic.BrowseRef
@@ -220,9 +231,12 @@ private fun ArtistContent(
     val following = page.id in followedIds
     // Si ricalcola anche quando inizi a seguire e quando finisce il controllo: arrivano i featuring.
     val storedCount = viewModel.releaseCounts.collectAsStateWithLifecycle().value[page.id] ?: 0
-    val latest by produceState(emptyList<com.hybris.app.data.releases.Release>(), page.id, following, storedCount) {
-        value = runCatching { viewModel.artistReleases(page) }.getOrDefault(emptyList())
+    val releases by produceState(emptyList<Release>(), page.id, following, storedCount) {
+        runCatching { viewModel.artistReleases(page) { value = it } }
+            .onFailure { if (it is CancellationException) throw it }
     }
+    val rows = releaseRows(releases, home = false)
+    val latest = rows.latest
 
     DetailList(page.imageUrl, sharp = true, header = { glass ->
         Column(
@@ -298,6 +312,7 @@ private fun ArtistContent(
             }
         }
 
+        upcomingRow(rows, withArtist = false, open = nav::album)
         if (latest.isNotEmpty()) {
             item { SectionTitle(tr("Ultime uscite")) }
             item {
@@ -387,7 +402,7 @@ internal fun ReleaseCard(
 ) {
     val kindLabel = when (r.kind) {
         com.hybris.app.data.releases.ReleaseKind.ALBUM -> tr("Album")
-        com.hybris.app.data.releases.ReleaseKind.SINGLE -> r.subtitle.substringBefore(" • ").ifBlank { tr("Singolo") }
+        com.hybris.app.data.releases.ReleaseKind.SINGLE -> r.subtitle.substringBefore(" • ").removeSuffix(" in uscita").ifBlank { tr("Singolo") }
         // Un featuring non ha etichetta: sotto il titolo vanno solo gli artisti.
         com.hybris.app.data.releases.ReleaseKind.FEATURE -> ""
     }
@@ -442,8 +457,61 @@ private fun AlbumScreen(
     actions: TrackActions
 ) {
     val scope = rememberCoroutineScope()
-    LoadingOr(detail.id, { viewModel.loadAlbum(detail.id) }, viewModel, nav.back) { album ->
-        val tracks by remember(album.id) { viewModel.decorate(album.tracks) }.collectAsStateWithLifecycle(album.tracks)
+    LoadingOr(detail.id, { viewModel.loadAlbum(detail.id) }, viewModel, nav.back) { initial ->
+        var album by remember(initial) { mutableStateOf(initial) }
+        var upcoming by remember(initial) { mutableStateOf(initial.exactRelease(System.currentTimeMillis())) }
+        // Finché non si sa se è in arrivo (o è appena uscito) i brani grigi restano fermi.
+        var checking by remember(initial) {
+            mutableStateOf(initial.needsApple(System.currentTimeMillis(), ZoneId.systemDefault()))
+        }
+        var resolved by remember(initial) { mutableStateOf(false) }
+        var wake by remember(initial) { mutableStateOf<Long?>(null) }
+        var attempts by remember(initial) { mutableIntStateOf(0) }
+        // Orario appena passato ma YouTube tiene ancora i brani grigi: restano fermi.
+        var justOut by remember(initial) { mutableStateOf(false) }
+        // Gira solo a pagina visibile. Il timer al secondo vive nella capsula.
+        VisibleEffect(initial) {
+            fun apply(date: Upcoming?) {
+                justOut = date?.justOut(System.currentTimeMillis()) == true
+                upcoming = date.takeUnless { justOut }
+            }
+            fun schedule() {
+                wake = upcoming?.nextCheck(System.currentTimeMillis(), ZoneId.systemDefault())
+            }
+            if (!resolved) {
+                // La data arriva dopo: la pagina è già a schermo. Un errore lascia quella del conto alla rovescia.
+                runCatching { viewModel.resolveAlbum(album) }
+                    .onSuccess { apply(it) }
+                    .onFailure { if (it is CancellationException) throw it }
+                resolved = true
+                checking = justOut
+                if (justOut) wake = System.currentTimeMillis() else schedule()
+            }
+            while (true) {
+                delay((wake ?: break) - System.currentTimeMillis())
+                checking = true
+                if (upcoming?.exact == true) {
+                    upcoming = null
+                    justOut = true
+                }
+                while (attempts < RELOAD_WAITS.size) {
+                    delay(RELOAD_WAITS[attempts])
+                    attempts++
+                    val fresh = viewModel.loadAlbum(detail.id, refresh = true).getOrNull() ?: continue
+                    album = fresh
+                    runCatching { viewModel.resolveAlbum(fresh) }
+                        .onSuccess { apply(it) }
+                        .onFailure { if (it is CancellationException) throw it }
+                    if (fresh.greyed.isEmpty() || (upcoming?.at ?: 0L) > System.currentTimeMillis()) break
+                }
+                attempts = 0
+                checking = justOut
+                schedule()
+            }
+        }
+        val tracks by androidx.compose.runtime.key(album.tracks) {
+            remember(album.tracks) { viewModel.decorate(album.tracks) }.collectAsStateWithLifecycle(album.tracks)
+        }
         CollectionContent(
             coverUrl = album.thumbUrl,
             title = album.title,
@@ -461,6 +529,9 @@ private fun AlbumScreen(
                 }
             },
             typeAndYear = album.typeAndYear,
+            upcoming = upcoming,
+            checking = checking,
+            greyed = album.greyed,
             meta = album.info,
             tracks = tracks,
             numbered = true,
@@ -520,9 +591,15 @@ private fun CollectionContent(
     downloading: Set<String>,
     actions: TrackActions,
     typeAndYear: String = "",
+    upcoming: Upcoming? = null,
+    checking: Boolean = false,
+    greyed: Set<String> = emptySet(),
     ownerArtists: List<Pair<String, String>> = emptyList(),
     onOwnerArtist: ((name: String, id: String?) -> Unit)? = null
 ) {
+    val restricted = upcoming != null || checking
+    val blocked = if (restricted) greyed else emptySet()
+    val playable = remember(tracks, blocked) { tracks.playable(blocked) }
     DetailList(coverUrl, header = { glass ->
         DetailHeader(title, coverUrl, glass, nav.back) {
             if (onOwnerArtist != null && ownerArtists.size > 1) {
@@ -538,8 +615,17 @@ private fun CollectionContent(
             HeaderLine(HybrisIcons.Disc, typeAndYear)
             HeaderLine(HybrisIcons.Note, meta)
         }
+        if (upcoming != null) ReleaseCapsule(upcoming, glass)
     }) {
-        item {
+        if (restricted) {
+            if (playable.isNotEmpty()) item {
+                PlaybackActions(
+                    viewModel, sourceLabel, releasedCount = playable.size,
+                    onPlay = { viewModel.playTracks(playable, 0, sourceLabel, filtered = true) },
+                    onShuffle = {}
+                )
+            }
+        } else item {
             val libraryLists by viewModel.playlists.collectAsStateWithLifecycle()
             val saved = libraryLists.any { it.playlist.name == title }
             PlaybackActions(
@@ -558,14 +644,21 @@ private fun CollectionContent(
             item { EmptyState(tr("Nessun brano"), tr("Questa raccolta non contiene brani riproducibili.")) }
         }
         itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { index, track ->
+            val unavailable = track.id in blocked
             TrackRow(
                 track = track,
-                isCurrent = track.id == currentId,
-                isDownloading = track.id in downloading,
+                isCurrent = !unavailable && track.id == currentId,
+                isDownloading = !unavailable && track.id in downloading,
                 actions = actions,
                 number = if (numbered) index + 1 else null,
-                showCover = !numbered
-            ) { viewModel.playTracks(tracks, index, sourceLabel) }
+                showCover = !numbered,
+                upcoming = unavailable,
+                subtitle = if (unavailable) "${track.artist} • ${tr("in arrivo")}" else null
+            ) {
+                if (unavailable) viewModel.notify(tr("Questo brano non è ancora uscito"))
+                else viewModel.playTracks(playable, if (restricted) playable.indexOf(track) else index,
+                    sourceLabel, filtered = restricted)
+            }
         }
     }
 }

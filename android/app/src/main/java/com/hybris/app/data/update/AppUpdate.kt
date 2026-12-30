@@ -13,7 +13,7 @@ import kotlinx.serialization.json.longOrNull
  * del repository pubblico (senza token) e si sceglie la versione Android più nuova di quella in uso.
  *
  * Contratto delle release:
- * - tag `android-<maggiore>.<minore>-beta` (es. android-1.26-beta);
+ * - tag `android-<maggiore>.<minore>` (es. android-1.40; fino alla 1.39 anche con `-beta`);
  * - fra i file l'APK, con il `digest` SHA-256 che GitHub calcola per ogni file;
  * - nel testo, facoltativa, la riga nascosta `<!-- hybris-update: importante -->`: la versione si
  *   propone appena si apre l'app. Senza, compare solo "Installa nuova versione" nelle Impostazioni.

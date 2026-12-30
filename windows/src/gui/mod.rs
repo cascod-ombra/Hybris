@@ -3,6 +3,7 @@
 //! dell'interfaccia (`APP`); la rete gira su thread separati e torna qui con `spawn`.
 
 mod accent;
+mod arrival;
 mod backdrop;
 pub(crate) mod sleep;
 mod actions;
@@ -248,7 +249,7 @@ pub(crate) struct App {
     pub mixes: mixes::Mixes,
     /// Playlist in arrivo: mai due richieste per la stessa.
     pub yt_loading: std::collections::HashSet<String>,
-    pub releases_checking: bool,
+    arrival: arrival::Arrival,
     pub now: nowplaying::NowState,
     pub connect: connect::ConnectView,
     /// Chromecast: dispositivo che suona la coda del PC (cast.rs).
@@ -674,6 +675,8 @@ impl App {
     pub fn render(&mut self) {
         self.np().set_speed_label(if self.settings.speed == 1.0 { SharedString::new() } else { crate::speed::label(self.settings.speed).into() });
         let mut built = self.build();
+        self.arrival.cards_at = built.cards_at;
+        self.arrival_clock(crate::timeutil::now_ms());
         built.bottom_inset(self.now.queue.current.is_some() || (diag::shots() && self.np().get_has_current()));
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
@@ -734,29 +737,9 @@ impl App {
                     }
                 });
                 let id = a.id.clone();
-                self.check_artist_releases(id);
+                self.check_artist_page(id);
             }
-            Page::Album { id, .. } => {
-                let id = id.clone();
-                let id2 = id.clone();
-                spawn(&net, move |n| n.yt().album(&id).map_err(|e| e.to_string()), move |app, r| {
-                    for (p, _) in app.stack.iter_mut() {
-                        if let Page::Album { id, load, title } = p {
-                            if *id == id2 {
-                                *load = match r.clone() {
-                                    Ok(pg) => {
-                                        *title = pg.title.clone();
-                                        Load::Ready(pg)
-                                    }
-                                    Err(e) => Load::Failed(friendly(&e)),
-                                };
-                            }
-                        }
-                    }
-                    let shown = matches!(app.stack.last(), Some((Page::Album { id, .. }, _)) if *id == id2);
-                    app.page_loaded(shown);
-                });
-            }
+            Page::Album { id, .. } => self.load_album(id.clone(), false),
             Page::YtList { id, .. } => {
                 let id = id.clone();
                 if let Some(pg) = self.yt_lists.get(&id).cloned() {
@@ -1001,7 +984,7 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
         browse: browse::BrowseCovers::load(),
         mixes: mixes::Mixes::load(),
         yt_loading: Default::default(),
-        releases_checking: false,
+        arrival: arrival::Arrival::default(),
         now: nowplaying::NowState::new(),
         connect: if diag::shots() { Default::default() } else { connect::ConnectView::new() },
         cast: Default::default(),
@@ -1120,11 +1103,13 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
     steps.extend(settings_ui::SHOTS.iter().map(|&name| (name, 2)));
     steps.extend([("menu", 3), ("dialogo", 3), ("elimina", 3), ("collegamenti", 8), ("storia", 3), ("storia-2", 3), ("storia-fine", 3), ("avviso", 2)]);
     steps.extend(player_shots::STEPS.iter().map(|&name| (name, 2)));
+    // Uscite in arrivo (dati finti): solo se chieste con HYBRIS_SHOTS_ONLY.
+    steps.extend([("arrivo-album", 2), ("arrivo-giorno", 2), ("arrivo-ore", 2), ("arrivo-home", 2), ("arrivo-artista", 2)]);
     steps.push(("fine", 1));
     // HYBRIS_SHOTS_ONLY=suono,aspetto: solo quelle schermate (più la Home iniziale e la fine).
     let steps: Vec<(&'static str, u64)> = match std::env::var("HYBRIS_SHOTS_ONLY") {
         Ok(only) => steps.into_iter().filter(|s| s.0 == "home" || s.0 == "fine" || only.split(',').any(|o| o.trim() == s.0)).collect(),
-        Err(_) => steps.into_iter().filter(|s| !matches!(s.0, "ordina" | "ordina-inverso" | "casuale-spento" | "casuale-attivo") && !["lista-", "statistiche", "cerca-artista", "artista", "album", "cerca-podcast", "podcast"].iter().any(|p| s.0.starts_with(p) && !matches!(s.0, "lista-sel" | "lista-attiva" | "lista-pausa"))).collect(),
+        Err(_) => steps.into_iter().filter(|s| !matches!(s.0, "ordina" | "ordina-inverso" | "casuale-spento" | "casuale-attivo") && !["lista-", "statistiche", "cerca-artista", "artista", "album", "cerca-podcast", "podcast", "arrivo"].iter().any(|p| s.0.starts_with(p) && !matches!(s.0, "lista-sel" | "lista-attiva" | "lista-pausa"))).collect(),
     };
     // Con HYBRIS_SHOTS_WIDE la finestra è larga come un monitor: si vede il pannello In riproduzione.
     if std::env::var_os("HYBRIS_SHOTS_WIDE").is_some() {
@@ -1497,6 +1482,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
                     ui.invoke_queue_opened(true);
                 }
                 Some("coda-giu") => ui.set_queue_y(-1500.0),
+                Some(step) if step.starts_with("arrivo-") => with_app(move |app| app.arrival_shot(step)),
                 _ => {}
             }
             // Il renderer in memoria non ha un compositor che esegua il primo layout.
@@ -1763,6 +1749,18 @@ mod tests {
         assert_eq!(app.settings.speed, 1.5);
         assert!(!ui.global::<DialogState>().get_open());
         assert_eq!(app.player.starts(), 0);
+        // Album in uscita: conto alla rovescia, un solo pulsante, brani grigi spenti. Il passare del
+        // tempo cambia solo il testo.
+        app.arrival_shot("arrivo-album");
+        let blocks = app.build().blocks;
+        assert!(blocks.iter().any(|b| b.kind == BlockKind::Countdown));
+        assert_eq!(blocks.iter().filter(|b| b.kind == BlockKind::Track && b.mode == 5).count(), 3);
+        assert_eq!(blocks.iter().filter(|b| b.kind == BlockKind::Buttons).map(|b| b.cards.len()).collect::<Vec<_>>(), [1]);
+        let clock = ui.global::<ListNow>();
+        let before = clock.get_countdown();
+        assert!(before.starts_with("9 g 04:12:3"), "{before}");
+        app.arrival_clock(crate::timeutil::now_ms() + 60_000);
+        assert!(clock.get_countdown().starts_with("9 g 04:11:3"));
         app.rel.put("artist", vec![], 123);
         app.save_settings();
         crate::playlistcover::set(&uid, std::path::Path::new("cover.jpg")).unwrap();

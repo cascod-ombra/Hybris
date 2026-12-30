@@ -134,14 +134,25 @@ internal fun PlaybackActions(
     onExport: (() -> Unit)? = null,
     playDescription: String? = null,
     shuffleEnabled: Boolean = true,
-    save: ListAction? = null
+    save: ListAction? = null,
+    releasedCount: Int? = null
 ) {
     val state = rememberListPlayback(viewModel, sourceLabel)
     val shuffled = state.shuffled && !smartActive
     val play = ListAction(
         if (state.playing) HybrisIcons.Pause else HybrisIcons.Play,
-        if (state.playing) tr("Pausa") else tr("Riproduci")
+        when {
+            state.playing -> tr("Pausa")
+            releasedCount == null -> tr("Riproduci")
+            releasedCount == 1 -> tr("Ascolta il brano uscito")
+            else -> tr("Ascolta i {0} brani usciti", releasedCount)
+        }
     ) { if (state.mine) viewModel.togglePlayPause() else onPlay() }
+    // Album in arrivo: solo i brani già usciti, senza casuale né salvataggio.
+    if (releasedCount != null) {
+        ListActions(play)
+        return
+    }
     val shuffleLabel = when {
         playDescription == null -> tr("Casuale")
         shuffled -> tr("Casuale attivo")

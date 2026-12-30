@@ -291,9 +291,10 @@ abstract class MusicDao {
     entities = [
         TrackEntity::class, PlaylistEntity::class, PlaylistTrackCrossRef::class,
         StreamUrlEntity::class, PlayEventEntity::class, TrackTagEntity::class, LyricsEntity::class,
-        FollowedArtistEntity::class, ReleaseEntity::class, ReleaseDateEntity::class, TrackMetaEntity::class
+        FollowedArtistEntity::class, ReleaseEntity::class, ReleaseDateEntity::class, TrackMetaEntity::class,
+        AppleLookupEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -317,7 +318,7 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "hybris.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).build().also { instance = it }
             }
     }
 }

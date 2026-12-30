@@ -81,15 +81,19 @@ pub const TRENDS_GLOBAL: &[Trend] = &[
 
 /// Tendenze del paese della lingua in uso: titolo della sezione (testo italiano, da tradurre) e playlist.
 pub fn trends_country() -> (&'static str, &'static [Trend]) {
-    let code = match COUNTRY.load(std::sync::atomic::Ordering::Relaxed) {
-        i if i < COUNTRIES.len() => COUNTRIES[i].0,
-        _ => country_of_language(crate::i18n::current()),
-    };
+    let code = trends_code();
     match code {
         "US" => ("Tendenze negli Stati Uniti", TRENDS_US),
         "FR" => ("Tendenze in Francia", TRENDS_FR),
         "ES" => ("Tendenze in Spagna", TRENDS_ES),
         _ => ("Tendenze in Italia", TRENDS_IT),
+    }
+}
+
+pub fn trends_code() -> &'static str {
+    match COUNTRY.load(std::sync::atomic::Ordering::Relaxed) {
+        i if i < COUNTRIES.len() => COUNTRIES[i].0,
+        _ => country_of_language(crate::i18n::current()),
     }
 }
 
@@ -346,6 +350,7 @@ pub struct Built {
     pub backdrop: Option<(String, bool)>,
     /// Barra in cima: 0 come prima, 1 pagina di dettaglio (tasti tondi), 2 titolo di pagina grande.
     pub bar: i32,
+    pub cards_at: Option<i64>,
 }
 
 /// `bar` delle pagine di dettaglio (playlist, album, artista, podcast).
@@ -576,6 +581,24 @@ fn shuffle_card(on: bool) -> C {
     let mut c = button(if on { tr("Casuale attivo") } else { tr("Riproduzione casuale") }, Ic::Shuffle, 1);
     c.selected = on;
     c
+}
+
+fn upcoming_cards(out: &mut Built, all: &[Release], now: i64, home: bool) {
+    let list = releases::coming(all, now);
+    if list.is_empty() { return; }
+    // A mezzanotte (o quando esce la prima) le etichette sono da rifare.
+    let midnight = timeutil::local_midnight_ms(timeutil::local_date(now).plus_days(1));
+    out.cards_at = Some(list.iter().filter_map(|r| r.upcoming.filter(|u| u.exact).map(|u| u.at)).fold(midnight, i64::min));
+    out.section(tr("In arrivo"));
+    let cards = list.iter().map(|r| C {
+        title: r.title.clone(),
+        subtitle: if home { r.artist_name.clone() } else { r.kind_label() },
+        cover: r.thumb.clone(),
+        note: r.upcoming.map(|u| u.pill(now, timeutil::local_date)).unwrap_or_default(),
+        ..Default::default()
+    }).collect();
+    let acts = list.iter().map(|r| Act::Open(Target::Album { id: r.id.clone(), title: r.title.clone() })).collect();
+    out.push(B { kind: K::Cards, value: CARD, cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
 }
 
 fn release_card(r: &Release, with_artist: bool) -> C {
@@ -910,9 +933,11 @@ impl App {
         }
         let followed: Vec<String> = self.lib.followed().iter().map(|f| f.id.clone()).collect();
         if !followed.is_empty() && show_tracks {
+            let now = timeutil::now_ms();
+            let all = self.rel.followed_releases(&followed);
+            upcoming_cards(&mut out, &all, now, true);
             out.section(tr("Nuove uscite per te"));
-            let today = timeutil::today();
-            let list = releases::for_home(&self.rel.followed_releases(&followed), timeutil::now_ms(), today.y);
+            let list = releases::for_home(&all, now, timeutil::local_date(now).y);
             if list.is_empty() {
                 out.text("", tr("Nessuna uscita recente dagli artisti che segui."));
             } else {
@@ -1428,8 +1453,10 @@ impl App {
                 out.push(B { kind: K::Bar, mode: 3, cards: vec![C { title: label.into(), ..Default::default() }], ..Default::default() }, Act::Key("artist-more"));
             }
         }
-        let today = timeutil::today();
-        let latest = releases::for_artist(&self.rel.stored(&page.id), timeutil::now_ms(), today.y);
+        let now = timeutil::now_ms();
+        let all = self.rel.stored(&page.id);
+        upcoming_cards(&mut out, &all, now, false);
+        let latest = releases::for_artist(&all, now, timeutil::local_date(now).y);
         if !latest.is_empty() {
             out.section(tr("Ultime uscite"));
             let src: Rc<str> = page.name.as_str().into();
@@ -1512,6 +1539,10 @@ impl App {
         header_line(&mut lines, Ic::Note, page.info.clone(), false);
         out.backdrop = Some((page.thumb.clone(), false));
         out.push(B { kind: K::Collection, title: page.title.clone(), cover: page.thumb.clone(), cards: lines, ..Default::default() }, Act::Key("collection"));
+        if page.restricted() {
+            self.upcoming_album(&mut out, page);
+            return out;
+        }
         if page.tracks.is_empty() {
             empty_collection(&mut out, self.saved_uid(&album_url(id)));
             return out;
@@ -1527,6 +1558,55 @@ impl App {
             b.flag2 = true;
         }
         out
+    }
+
+    /// Album in uscita: riga del conto alla rovescia, solo i brani usciti da ascoltare, gli altri
+    /// spenti. Niente casuale né salvataggio: sarebbe una lista a metà.
+    fn upcoming_album(&self, out: &mut Built, page: &crate::ytmusic::AlbumPage) {
+        let now = timeutil::now_ms();
+        let zone = timeutil::local_date;
+        if let Some(u) = page.upcoming.filter(|u| u.active(now, zone)) {
+            out.cards_at = Some(if u.exact { u.at } else { timeutil::local_midnight_ms(zone(now).plus_days(1)) });
+            // La frase intorno al valore, nell'ordine della lingua.
+            let (prefix, suffix) = if u.with_prefix(now, zone) { tr("Esce tra {0}").split_once("{0}").unwrap_or_default() } else { ("", "") };
+            out.add(B {
+                kind: K::Countdown,
+                flag: u.exact,
+                title: prefix.into(),
+                subtitle: suffix.into(),
+                meta: u.date(zone),
+                extra: format!("{}, {}", u.sentence(now, zone), u.date(zone)),
+                ..Default::default()
+            });
+        }
+        // In attesa di Apple senza una data nota i brani restano fermi, ma non si dice "in uscita".
+        let announced = page.upcoming.is_some();
+        let list = Rc::new(page.playable());
+        if !list.is_empty() {
+            let mut play = play_card(self.list_is_current(&page.title) && self.now.list_playing);
+            if announced && play.icon == Ic::Play {
+                play.title = if list.len() == 1 { tr("Ascolta il brano uscito").into() } else { tf!("Ascolta i {0} brani usciti", list.len()) };
+            }
+            out.strip(vec![play], Act::Key("coll-strip"));
+        }
+        let first = out.blocks.len();
+        self.tracks_into(out, &list, &page.title, Origin::Plain, false, true);
+        // Solo le righe visive tornano al loro posto. Le azioni condividono la lista filtrata.
+        let mut rows = out.blocks.split_off(first).into_iter().zip(out.acts.split_off(first));
+        for (i, t) in page.tracks.iter().enumerate() {
+            let (mut b, act) = if page.grey.contains(&t.id) {
+                let subtitle = if announced { format!("{} • {}", t.artists, tr("in arrivo")) } else { t.artists.clone() };
+                let act = if announced { Act::Key("unreleased") } else { Act::None };
+                (B { kind: K::Track, title: t.title.clone(), subtitle, mode: 5, ..Default::default() }, act)
+            } else {
+                let Some(row) = rows.next() else { continue };
+                row
+            };
+            b.number = i as i32 + 1;
+            // Le righe di un album non hanno copertina: è quella in cima.
+            b.flag2 = true;
+            out.push(b, act);
+        }
     }
 
     fn build_ytlist(&self, id: &str, title: &str, load: &Load<crate::ytmusic::PlaylistPage>) -> Built {

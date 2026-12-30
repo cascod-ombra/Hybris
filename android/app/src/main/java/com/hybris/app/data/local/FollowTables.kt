@@ -1,5 +1,6 @@
 package com.hybris.app.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Insert
@@ -27,9 +28,27 @@ data class FollowedArtistEntity(
 /**
  * Giorno di uscita di un album/singolo (browseId) o di un brano (videoId), letto una volta da
  * YouTube e tenuto: non cambia. Vale per tutti gli artisti, seguiti o no.
+ *
+ * [upcomingExact] non null = non ancora uscito: [releasedAt] è l'istante esatto (true) o la
+ * mezzanotte del giorno annunciato (false). [verified] false = data salvata prima della v12,
+ * che per un album poteva essere quella del singolo di lancio: si ricontrolla.
  */
 @Entity(tableName = "release_dates")
-data class ReleaseDateEntity(@PrimaryKey val id: String, val releasedAt: Long)
+data class ReleaseDateEntity(
+    @PrimaryKey val id: String,
+    val releasedAt: Long,
+    val upcomingExact: Boolean? = null,
+    @ColumnInfo(defaultValue = "0") val verified: Boolean = true
+)
+
+/** Anche un tentativo senza risultato vale sei ore, riavvio compreso. */
+@Entity(tableName = "apple_lookups")
+data class AppleLookupEntity(
+    @PrimaryKey val id: String,
+    val checkedAt: Long,
+    val day: String?,
+    val failed: Boolean
+)
 
 /** Uscite viste per un artista seguito (album, singoli/EP, featuring). */
 @Entity(tableName = "artist_releases", primaryKeys = ["artistId", "kind", "itemId"])
@@ -145,10 +164,25 @@ abstract class FollowDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     abstract suspend fun upsertReleaseDates(items: List<ReleaseDateEntity>)
 
+    @Query("SELECT * FROM apple_lookups WHERE id = :id")
+    abstract suspend fun appleLookup(id: String): AppleLookupEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun saveAppleLookup(item: AppleLookupEntity)
+
+    @Query("DELETE FROM release_dates WHERE id = :id")
+    abstract suspend fun forgetDate(id: String)
+
+    /** Fra le uscite appena tolte da un artista, quelle in arrivo che nessun altro ha in elenco. */
+    @Query("DELETE FROM release_dates WHERE upcomingExact IS NOT NULL AND id IN (:ids) AND id NOT IN (SELECT itemId FROM artist_releases)")
+    abstract suspend fun forgetWithdrawn(ids: List<String>)
+
     @Transaction
     open suspend fun unfollow(id: String) {
+        val removed = releasesOf(id).map { it.itemId }
         deleteFollow(id)
         deleteReleases(id)
+        removed.chunked(500).forEach { forgetWithdrawn(it) }
     }
 
     /** Sostituisce le uscite salvate di un artista con quelle aggiornate. */
@@ -156,8 +190,11 @@ abstract class FollowDao {
     open suspend fun replaceReleases(artistId: String, items: List<ReleaseEntity>, checkedAt: Long, name: String, thumb: String?) {
         // Se nel frattempo hai smesso di seguirlo, non si riscrive niente.
         if (followedById(artistId) == null) return
+        // Solo quelle che aveva: la data di un album aperto da un artista non seguito resta.
+        val removed = releasesOf(artistId).map { it.itemId } - items.map { it.itemId }.toSet()
         deleteReleases(artistId)
         upsertReleases(items)
+        removed.chunked(500).forEach { forgetWithdrawn(it) }
         markChecked(artistId, checkedAt, name, thumb)
     }
 }
@@ -183,6 +220,17 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
                 "`position` INTEGER NOT NULL, `albumId` TEXT, `trackTitles` TEXT NOT NULL, `trackArtist` TEXT, " +
                 "`durationSec` INTEGER NOT NULL, `lowThumb` TEXT, `highThumb` TEXT, " +
                 "PRIMARY KEY(`artistId`, `kind`, `itemId`))"
+        )
+    }
+}
+
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE `release_dates` ADD COLUMN `upcomingExact` INTEGER")
+        db.execSQL("ALTER TABLE `release_dates` ADD COLUMN `verified` INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `apple_lookups` (`id` TEXT NOT NULL, `checkedAt` INTEGER NOT NULL, " +
+                "`day` TEXT, `failed` INTEGER NOT NULL, PRIMARY KEY(`id`))"
         )
     }
 }

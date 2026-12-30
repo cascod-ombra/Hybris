@@ -173,6 +173,12 @@ pub struct AlbumPage {
     pub thumb: String,
     pub tracks: Vec<Track>,
     pub artists: Vec<ArtistItem>,
+    pub grey: std::collections::HashSet<String>,
+    pub upcoming: Option<crate::upcoming::Upcoming>,
+    pub pending_date: bool,
+    /// Apple: già uscito quel giorno (i brani grigi sono blocchi).
+    pub released: Option<i64>,
+    pub loaded_at: i64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -706,7 +712,9 @@ impl YtMusic<'_> {
 
     pub fn album(&self, browse_id: &str) -> R<AlbumPage> {
         let v = self.it.music("browse", json!({"browseId": browse_id}))?;
-        parse_album(&v, browse_id)
+        let mut page = parse_album(&v, browse_id, crate::timeutil::now_ms())?;
+        crate::upcoming::recall(&mut page);
+        Ok(page)
     }
 
     /// Solo la copertina di una playlist (riquadri di "Sfoglia tutto"): una richiesta, senza i brani.
@@ -1172,7 +1180,7 @@ fn parse_artist(v: &Value, browse_id: &str) -> R<ArtistPage> {
     Ok(p)
 }
 
-fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
+fn parse_album(v: &Value, browse_id: &str, now: i64) -> R<AlbumPage> {
     let tab = v.pointer("/contents/twoColumnBrowseResultsRenderer").ok_or(YtError::Missing(tr("Album non disponibile")))?;
     let header = tab
         .pointer("/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicResponsiveHeaderRenderer")
@@ -1184,11 +1192,18 @@ fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
     }
     let artist_id = runs(strap).iter().find_map(|r| browse_ref(r.get("navigationEndpoint")).map(|b| b.browse_id));
     let thumb = best_thumb(header.get("thumbnail"), 544);
+    let mut grey = std::collections::HashSet::new();
     let tracks: Vec<Track> = arr(tab.pointer("/secondaryContents/sectionListRenderer/contents"))
         .iter()
         .flat_map(|s| arr(s.get("musicShelfRenderer").or_else(|| s.get("musicPlaylistShelfRenderer")).and_then(|x| x.get("contents"))).iter())
         .filter_map(|x| x.get("musicResponsiveListItemRenderer"))
-        .filter_map(|r| if let Some(Parsed::Song(t, _)) = parse_list_item(r, Some(&artist), &thumb) { Some(t) } else { None })
+        .filter_map(|r| {
+            let Parsed::Song(t, _) = parse_list_item(r, Some(&artist), &thumb)? else { return None };
+            if str_of(r, "musicItemRendererDisplayPolicy") == "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT" {
+                grey.insert(t.id.clone());
+            }
+            Some(t)
+        })
         .collect();
     let artists = dedup_by(
         runs(strap)
@@ -1201,7 +1216,7 @@ fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
             .collect(),
         |a| a.id.clone(),
     );
-    Ok(AlbumPage {
+    let mut page = AlbumPage {
         id: browse_id.into(),
         title: runs_text(header.get("title")),
         type_and_year: runs_text(header.get("subtitle")),
@@ -1211,12 +1226,50 @@ fn parse_album(v: &Value, browse_id: &str) -> R<AlbumPage> {
         thumb,
         tracks: dedup_by(tracks, |t| t.id.clone()),
         artists,
-    })
+        grey,
+        upcoming: crate::upcoming::countdown(header, now),
+        pending_date: false,
+        released: None,
+        loaded_at: now,
+    };
+    page.pending_date = page.upcoming.is_none() && page.maybe_unreleased();
+    Ok(page)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn album_page_reads_countdown_and_grey_songs() {
+        let album = |subtitle: &str, countdown: Option<&str>, grey: bool| {
+            let mut song = song_item("due", "Due", vec![]);
+            if grey {
+                song["musicResponsiveListItemRenderer"]["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+            }
+            let mut header = json!({"title": {"runs": [{"text": "T"}]}, "subtitle": {"runs": [{"text": subtitle}]}});
+            if let Some(ms) = countdown {
+                header["countdownTimer"] = json!({"countdownTimerViewModel": {"countdownEndTimestampMs": ms}});
+            }
+            let v = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+                "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": header}]}}}}],
+                "secondaryContents": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": [song_item("uno", "Uno", vec![]), song]}}]}}
+            }}});
+            // 30 dicembre 2026.
+            parse_album(&v, "MPRE1", 1_798_632_000_000).unwrap()
+        };
+        let exact = album("Album in uscita • 2027", Some("1799400000000"), true);
+        assert_eq!(exact.upcoming, Some(crate::upcoming::Upcoming { at: 1_799_400_000_000, exact: true }));
+        assert!(!exact.pending_date && exact.restricted());
+        assert_eq!(exact.playable().len(), 1);
+        // Senza conto alla rovescia, brani grigi: si chiede ad Apple.
+        assert!(album("Album • 2027", None, true).pending_date);
+        assert!(album("Album in uscita", Some("boh"), true).pending_date);
+        // Vecchio album con blocchi geografici, o nessun brano grigio: pagina di sempre.
+        for p in [album("Album • 2019", None, true), album("Album • 2027", None, false)] {
+            assert!(!p.restricted() && p.playable().len() == 2);
+        }
+    }
 
     fn artist_run(name: &str, id: &str) -> Value {
         json!({"text": name, "navigationEndpoint": {"browseEndpoint": {"browseId": id, "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": PAGE_ARTIST}}}}})

@@ -22,6 +22,10 @@ import com.hybris.app.data.local.TrackEntity
 import com.hybris.app.data.personal.toTrack
 import com.hybris.app.data.local.toEntity
 import com.hybris.app.data.prefs.UserSettings
+import com.hybris.app.data.releases.Release
+import com.hybris.app.data.releases.Upcoming
+import com.hybris.app.data.releases.needsApple
+import com.hybris.app.data.releases.playable
 import com.hybris.app.data.ytmusic.AlbumItem
 import com.hybris.app.data.ytmusic.AlbumPage
 import com.hybris.app.data.ytmusic.ArtistItem
@@ -77,6 +81,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import com.hybris.app.data.innertube.InnerTubeBotCheckException
 import java.io.File
@@ -911,7 +917,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveAlbum(album: com.hybris.app.data.ytmusic.AlbumItem) {
         viewModelScope.launch {
             loadAlbum(album.id)
-                .onSuccess { saveToLibrary(it.title, it.tracks) }
+                .onSuccess { page ->
+                    if (resolveAlbum(page) == null) saveToLibrary(page.title, page.tracks)
+                    else message(tr("In arrivo"))
+                }
                 .onFailure { message(tr("Album non disponibile: {0}", friendlyError(it))) }
         }
     }
@@ -1985,11 +1994,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .map { list -> list.map { it.id }.toSet() }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
-    /** "Nuove uscite" in Home: album interi, singoli e featuring recenti degli artisti seguiti. */
-    val newReleases: StateFlow<List<com.hybris.app.data.releases.Release>> = app.releases.releases
-        .map { all ->
-            com.hybris.app.data.releases.Releases.forHome(all, System.currentTimeMillis(), java.util.Calendar.getInstance().get(java.util.Calendar.YEAR))
-        }
+    /**
+     * Uscite degli artisti seguiti, tutte: la Home ne ricava "In arrivo" e "Nuove uscite", che
+     * cambiano anche col passare della mezzanotte.
+     */
+    val newReleases: StateFlow<List<Release>> = app.releases.releases
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Uscite salvate per artista: la pagina artista si aggiorna quando finisce un controllo. */
@@ -2016,10 +2025,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * "Ultime uscite" della pagina artista: album e singoli recenti della pagina; i singoli già
-     * dentro un album recente si nascondono. Per gli artisti seguiti si aggiungono i featuring.
+     * Le uscite della pagina artista: album e singoli della pagina e, per gli artisti seguiti, i
+     * featuring. La pagina ne ricava "In arrivo" e "Ultime uscite" (i singoli già dentro un album
+     * recente si nascondono). [show] riceve prima quello che si sa subito e poi, se c'era qualcosa da
+     * controllare, l'elenco completo: una risposta lenta di Apple non trattiene il resto.
      */
-    suspend fun artistReleases(page: ArtistPage): List<com.hybris.app.data.releases.Release> = withContext(Dispatchers.IO) {
+    suspend fun artistReleases(page: ArtistPage, show: (List<Release>) -> Unit): Unit = withContext(Dispatchers.IO) {
         val R = com.hybris.app.data.releases.Releases
         val now = System.currentTimeMillis()
         val year = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
@@ -2030,27 +2041,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val recentAlbums = own.filter {
             it.kind == com.hybris.app.data.releases.ReleaseKind.ALBUM && (it.year ?: 0) >= year - 1 && it.trackTitles.isEmpty()
         }.take(3)
-        val withTracks = coroutineScope {
-            val tracks = recentAlbums.map { a -> async { a.id to loadAlbum(a.id).getOrNull()?.tracks } }.awaitAll().toMap()
-            own.map { r -> tracks[r.id]?.let { t -> r.copy(trackTitles = t.map { R.normalizeTitle(it.title) }.toSet()) } ?: r }
+        // Anche le pagine di quello che potrebbe non essere ancora uscito (al massimo sei).
+        val candidates = R.albumCandidates(app.releases.withDates(own), now, year).map { it.id }
+        // Al massimo tre pagine alla volta.
+        val slots = Semaphore(3)
+        val pages = coroutineScope {
+            (recentAlbums.map { it.id } + candidates).distinct()
+                .map { id -> async { id to slots.withPermit { loadAlbum(id).getOrNull() } } }.awaitAll().toMap()
+        }
+        val withTracks = own.map { r ->
+            pages[r.id]?.tracks?.takeIf { it.isNotEmpty() }
+                ?.let { t -> r.copy(trackTitles = t.map { R.normalizeTitle(it.title) }.toSet()) } ?: r
         }
         val features = stored.filter { it.kind == com.hybris.app.data.releases.ReleaseKind.FEATURE }
         // Giorno di uscita di quelle che possono comparire, per metterle in ordine.
-        val all = app.releases.withDates(withTracks + features)
-        val candidates = R.artistCandidates(all, now, year).sortedByDescending { R.releaseKey(it, now, year) }
-        val dated = app.releases.ensureDates(candidates, max = 12).associateBy { it.kind.name + ":" + it.id }
-        R.forArtist(all.map { dated[it.kind.name + ":" + it.id] ?: it }, now, year)
+        suspend fun dated(skip: Set<String>): List<Release> {
+            val all = app.releases.withDates(withTracks + features)
+            val shown = R.artistCandidates(all, now, year).filterNot { it.id in skip }
+                .sortedByDescending { R.releaseKey(it, now, year) }
+            val found = app.releases.ensureDates(shown, max = 12, albums = pages).associateBy { it.kind.name + ":" + it.id }
+            return all.map { found[it.kind.name + ":" + it.id] ?: it }
+        }
+        // Di quelli ancora da controllare si mostra solo ciò che ha già una data: potrebbero non essere usciti.
+        val unknown = candidates.toSet()
+        show(dated(unknown).filterNot { it.id in unknown && it.releasedAt == null && it.upcoming == null })
+        if (candidates.isEmpty()) return@withContext
+        coroutineScope {
+            candidates.map { id -> async { slots.withPermit { pages[id]?.let { resolveAlbum(it) } } } }.awaitAll()
+        }
+        show(dated(emptySet()))
+    }
+
+    suspend fun resolveAlbum(page: AlbumPage): Upcoming? = app.releases.resolveAlbum(page).also { u ->
+        // La pagina in memoria non deve sopravvivere all'orario di uscita.
+        if (u?.exact == true) albumExpiry[page.id]?.let { albumExpiry[page.id] = minOf(it, u.at) }
     }
 
     // ------------------------------------------------------------ Artisti, album, playlist
 
     private val artistCache = HashMap<String, ArtistPage>()
-    private val albumCache = HashMap<String, AlbumPage>()
+    // Letti e scritti anche da più caricamenti in parallelo.
+    private val albumCache = java.util.concurrent.ConcurrentHashMap<String, AlbumPage>()
+    private val albumExpiry = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val playlistCache = HashMap<String, PlaylistPage>()
 
     suspend fun loadArtist(id: String): Result<ArtistPage> = cached(artistCache, id) { app.youTubeMusic.artist(id) }
 
-    suspend fun loadAlbum(id: String): Result<AlbumPage> = cached(albumCache, id) { app.youTubeMusic.album(id) }
+    suspend fun loadAlbum(id: String, refresh: Boolean = false): Result<AlbumPage> {
+        if (refresh || (albumExpiry[id] ?: Long.MAX_VALUE) <= System.currentTimeMillis()) albumCache.remove(id)
+        return cached(albumCache, id) {
+            app.youTubeMusic.album(id).also { page ->
+                // Una pagina che può essere in arrivo cambia: vale per poco.
+                val until = com.hybris.app.data.releases.pageExpiry(
+                    page, System.currentTimeMillis(), java.time.ZoneId.systemDefault()
+                )
+                if (until == null) albumExpiry.remove(id) else albumExpiry[id] = until
+            }
+        }
+    }
 
     suspend fun loadPlaylist(id: String, params: String? = null): Result<PlaylistPage> =
         cached(playlistCache, id) { app.youTubeMusic.playlist(id, params) }
@@ -2133,7 +2181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun loadDiscography(ref: BrowseRef): Result<List<AlbumItem>> =
         runCatching { app.youTubeMusic.discography(ref) }.onFailure { if (it is CancellationException) throw it }
 
-    private suspend fun <T> cached(cache: HashMap<String, T>, key: String, load: suspend () -> T): Result<T> {
+    private suspend fun <T> cached(cache: MutableMap<String, T>, key: String, load: suspend () -> T): Result<T> {
         cache[key]?.let { return Result.success(it) }
         return runCatching { load() }
             .onSuccess { cache[key] = it }
@@ -2174,7 +2222,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .onSuccess { playArtist(it, shuffle = false) }
                     .onFailure { message(tr("Artista non disponibile: {0}", friendlyError(it))) }
                 is TopResult.Album -> loadAlbum(top.item.id)
-                    .onSuccess { playTracks(it.tracks, 0, it.title) }
+                    .onSuccess { page ->
+                        val upcoming = resolveAlbum(page) != null
+                        val tracks = if (upcoming) page.tracks.playable(page.greyed) else page.tracks
+                        if (upcoming && tracks.isEmpty()) message(tr("Questo brano non è ancora uscito"))
+                        else playTracks(tracks, 0, page.title, filtered = upcoming)
+                    }
                     .onFailure { message(tr("Album non disponibile: {0}", friendlyError(it))) }
                 is TopResult.Playlist -> loadPlaylist(top.item.id)
                     .onSuccess { playTracks(it.tracks, 0, it.title) }

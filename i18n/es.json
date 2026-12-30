@@ -1485,5 +1485,18 @@
   "Scarica tutto": "Descargar todo",
   "Wrapped {0}": "Wrapped {0}",
   "{0} MB": "{0} MB",
-  "In ascolto sulla porta {} · un telefono collegato": "Escuchando en el puerto {} · un teléfono conectado"
+  "In ascolto sulla porta {} · un telefono collegato": "Escuchando en el puerto {} · un teléfono conectado",
+  "In arrivo": "Próximamente",
+  "in arrivo": "próximamente",
+  "Esce tra {0}": "Sale en {0}",
+  "Esce domani": "Sale mañana",
+  "Esce oggi": "Sale hoy",
+  "{0} g {1}": "{0} d {1}",
+  "{0} giorni": "{0} días",
+  "Tra {0} giorni": "En {0} días",
+  "Domani": "Mañana",
+  "Oggi": "Hoy",
+  "Ascolta i {0} brani usciti": "Escuchar las {0} canciones ya disponibles",
+  "Ascolta il brano uscito": "Escuchar la canción ya disponible",
+  "Questo brano non è ancora uscito": "Esta canción aún no ha salido"
 }

@@ -2,7 +2,7 @@
 // item di una LazyColumn su Android). `BlockView` disegna un blocco secondo il suo tipo; le azioni
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
-import { Theme, Glyph, Icons, Bridge, Logo } from "theme.slint";
+import { Theme, Glyph, Icons, Bridge, Logo, ListNow } from "theme.slint";
 import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
@@ -11,7 +11,7 @@ export enum BlockKind {
     bars, pager, bar, pills, tagfilter, sort, footer, appcard, pinned, tiles, hero, eq,
     segmented, lib-head, lib-grid,
     setting-label, setting-note, setting-link, setting-value, setting-switch, setting-action, setting-info,
-    setting-radio, cache-slider
+    setting-radio, cache-slider, countdown
 }
 
 // Colori di un'anteprima di tema (Aspetto); `top` è l'alone dell'Adattivo sfumato.
@@ -94,7 +94,7 @@ component DragHandle inherits Rectangle {
     }
 }
 
-// Riga di un brano (TrackRow). mode: 0 normale, 1 selezione, 2 modifica playlist, 3 coda.
+// Riga di un brano (TrackRow). mode: 0 normale, 1 selezione, 2 modifica playlist, 3 coda, 5 in arrivo.
 component TrackRowView inherits Rectangle {
     in property <Block> b;
     callback act(string, int);
@@ -102,6 +102,7 @@ component TrackRowView inherits Rectangle {
     in property <bool> queue;
     property <length> row-h: root.b.tags != "" ? 72px : 64px;
     height: root.row-h;
+    opacity: root.b.mode == 5 ? 0.48 : 1;
     // File che qui non c'è: la riga resta, spenta (il tocco spiega dove aggiungerlo).
     background: handle-dy != 0 ? Theme.elevated : ta.has-hover ? Theme.hover : transparent;
     z: handle-dy != 0 ? 10 : 0;
@@ -708,7 +709,7 @@ component CoverCard inherits Rectangle {
     background: ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.c.title;
-    accessible-description: root.c.subtitle;
+    accessible-description: root.c.subtitle + (root.c.note != "" ? ", " + root.c.note : "");
     accessible-action-default => { root.clicked(); }
     Cover {
         x: 0;
@@ -720,6 +721,26 @@ component CoverCard inherits Rectangle {
         url: root.c.cover-url;
         size-hint: 192;
         person: root.c.round;
+    }
+    if root.c.note != "": Rectangle {
+        x: 8px;
+        y: root.size - self.height - 8px;
+        height: 28px;
+        width: min(root.size - 16px, label.preferred-width + 20px);
+        border-radius: 14px;
+        background: Theme.panel-veil;
+        border-width: 1px;
+        border-color: Theme.text.with-alpha(0.18);
+        label := Text {
+            x: 10px;
+            width: parent.width - 20px;
+            text: root.c.note;
+            color: Theme.text;
+            font-size: 12px;
+            font-weight: 600;
+            overflow: elide;
+            vertical-alignment: center;
+        }
     }
     VerticalLayout {
         x: 0;
@@ -2427,6 +2448,63 @@ export component BlockView inherits VerticalLayout {
         b: root.block;
         act(k, s) => { root.act(k, s); }
         menu(k, s, x, y) => { root.menu(k, s, x, y); }
+    }
+    if root.block.kind == BlockKind.countdown: HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        Rectangle {
+            height: 50px;
+            border-radius: 25px;
+            background: Theme.panel-veil;
+            border-width: 1px;
+            border-color: Theme.text.with-alpha(0.16);
+            accessible-role: text;
+            accessible-label: root.block.extra;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                Text {
+                    text: root.block.title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                // Il tempo che manca non si taglia mai: cedono la frase e la data.
+                VerticalLayout {
+                    // Segoe UI ha la linea di base più bassa di Inter: si allinea alla frase.
+                    padding-bottom: root.block.flag ? 3px : 0px;
+                    Text {
+                        text: ListNow.countdown;
+                        color: Theme.accent;
+                        // Inter ha le cifre di larghezza diversa: l'orologio usa quelle uguali di Segoe UI.
+                        font-family: root.block.flag ? "Segoe UI" : "Inter";
+                        font-size: 16px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        accessible-role: none;
+                    }
+                }
+                Text {
+                    text: root.block.subtitle;
+                    color: Theme.text;
+                    font-size: 15px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+                Rectangle { horizontal-stretch: 1; min-width: 8px; }
+                Text {
+                    text: root.block.meta;
+                    color: Theme.text-secondary;
+                    font-size: 14px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+        }
     }
     if root.block.kind == BlockKind.text: VerticalLayout {
         padding-left: 16px;

@@ -16,14 +16,15 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
-import java.util.Calendar
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Artisti seguiti e loro uscite. Il controllo legge la pagina dell'artista (album, singoli ed EP)
@@ -34,39 +35,82 @@ class ReleasesRepository(
     private val dao: FollowDao,
     private val music: YouTubeMusicClient,
     private val scope: CoroutineScope,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    appleEngine: io.ktor.client.engine.HttpClientEngine? = null,
+    // Rilettura di una pagina album, senza memoria.
+    private val reread: suspend (String) -> AlbumPage = { music.album(it) }
 ) {
     private val refreshLock = Mutex()
 
     val followed: Flow<List<FollowedArtistEntity>> = dao.followedFlow()
 
+    private val apple = AppleDates(dao, clock, appleEngine)
+
+    /** Album con brani grigi e senza data: per sei ore non si riaprono solo per cercarne una. */
+    private val undatable = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     val releases: Flow<List<Release>> = combine(dao.releasesFlow(), dao.releaseDatesFlow()) { list, dates ->
-        val at = dates.associate { it.id to it.releasedAt }
-        list.map { e -> e.toRelease().let { r -> r.copy(releasedAt = at[r.id]) } }
+        val byId = dates.associateBy { it.id }
+        list.map { e -> e.toRelease().let { r -> byId[r.id]?.let { r.dated(it) } ?: r } }
     }
 
     suspend fun storedReleases(artistId: String): List<Release> = withDates(dao.releasesOf(artistId).map { it.toRelease() })
 
-    /** Aggiunge il giorno di uscita già salvato. */
+    /** Aggiunge il giorno di uscita (o quello annunciato) già salvato. */
     suspend fun withDates(list: List<Release>): List<Release> {
         if (list.isEmpty()) return list
-        val at = list.map { it.id }.distinct().chunked(500).flatMap { dao.releaseDates(it) }.associate { it.id to it.releasedAt }
-        return list.map { r -> at[r.id]?.let { r.copy(releasedAt = it) } ?: r }
+        val dates = list.map { it.id }.distinct().chunked(500).flatMap { dao.releaseDates(it) }.associateBy { it.id }
+        return list.map { r -> dates[r.id]?.let { r.dated(it) } ?: r }
+    }
+
+    /**
+     * Stabilisce se l'album letto è in arrivo e salva la data (anche quella vera, quando esce).
+     * Apple si interroga solo per le pagine con brani grigi e senza conto alla rovescia.
+     */
+    suspend fun resolveAlbum(page: AlbumPage, mayReread: () -> Boolean = { true }): Upcoming? {
+        val zone = ZoneId.systemDefault()
+        val previous = dao.releaseDates(listOf(page.id)).firstOrNull()
+        // Con un orario già salvato, passato o no, Apple non serve.
+        val timed = previous?.upcomingExact == true
+        var read = page
+        // YouTube a volte omette il conto alla rovescia: prima di ripiegare su Apple si rilegge una volta.
+        if (!timed && page.countdownEnd == null && page.needsApple(clock(), zone) && mayReread()) {
+            runCatching { reread(page.id) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()?.takeIf { it.countdownEnd != null }?.let { read = it }
+        }
+        val ask = !timed && read.countdownEnd == null && read.needsApple(clock(), zone)
+        val lookup = if (ask) apple.lookup(read, zone) else null
+        val day = lookup?.day?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        val date = albumDate(page.id, previous, read, day, lookup?.failed == true, clock(), zone)
+        if (date != previous) {
+            if (date == null) dao.forgetDate(page.id) else dao.upsertReleaseDates(listOf(date))
+        }
+        // Un orario appena passato, coi brani ancora grigi, vale ancora come "non uscito".
+        val upcoming = date?.upcomingExact?.let { Upcoming(date.releasedAt, it) }
+            ?.takeIf { it.exact || it.active(clock(), zone) }
+        if (upcoming != null || read.needsApple(clock(), zone)) undatable[page.id] = clock()
+        return upcoming
     }
 
     /**
      * Legge da YouTube il giorno di uscita delle uscite in [items] che non lo hanno ancora
      * (al massimo [max], tre alla volta) e lo salva. Per un album o singolo serve il suo primo
      * brano: si usa [albums] se la pagina è già stata letta, altrimenti la si legge.
+     * Di un album in arrivo, o con brani grigi, il primo brano è il singolo: non si salva.
      * Restituisce [items] con le date.
      */
     suspend fun ensureDates(
         items: List<Release>,
         max: Int = MAX_DATE_LOOKUPS,
-        albums: Map<String, AlbumPage?> = emptyMap()
+        albums: Map<String, AlbumPage?> = emptyMap(),
+        mayReread: () -> Boolean = { true }
     ): List<Release> = withContext(Dispatchers.IO) {
         val known = withDates(items)
-        val missing = known.filter { it.releasedAt == null }.distinctBy { it.id }.take(max)
+        val now = clock()
+        val missing = known.filter {
+            it.releasedAt == null && it.upcoming == null && now - (undatable[it.id] ?: 0L) >= STALE_MS
+        }.distinctBy { it.id }.take(max)
         if (missing.isEmpty()) return@withContext known
         val permits = Semaphore(3)
         val found = coroutineScope {
@@ -74,8 +118,12 @@ class ReleasesRepository(
                 async {
                     permits.withPermit {
                         runCatching {
-                            val videoId = if (r.kind == ReleaseKind.FEATURE) r.id
-                            else (albums[r.id] ?: music.album(r.id)).tracks.firstOrNull()?.id
+                            val videoId = if (r.kind == ReleaseKind.FEATURE) r.id else {
+                                val page = albums[r.id] ?: music.album(r.id)
+                                val coming = resolveAlbum(page, mayReread) != null
+                                if (coming || page.needsApple(clock(), ZoneId.systemDefault())) null
+                                else page.tracks.firstOrNull()?.id
+                            }
                             videoId?.let { music.publishDate(it) }?.let { ReleaseDateEntity(r.id, it) }
                         }.onFailure { if (it is CancellationException) throw it }.getOrNull()
                     }
@@ -83,8 +131,8 @@ class ReleasesRepository(
             }.awaitAll().filterNotNull()
         }
         if (found.isNotEmpty()) dao.upsertReleaseDates(found)
-        val at = found.associate { it.id to it.releasedAt }
-        known.map { r -> if (r.releasedAt == null) at[r.id]?.let { r.copy(releasedAt = it) } ?: r else r }
+        // Riletto: resolveAlbum può aver scritto una data in arrivo.
+        withDates(known)
     }
 
     fun follow(page: ArtistPage) {
@@ -105,7 +153,7 @@ class ReleasesRepository(
      */
     suspend fun fillHomeDates(): Int = refreshLock.withLock {
         val now = clock()
-        val year = Calendar.getInstance().get(Calendar.YEAR)
+        val year = now.localDay(ZoneId.systemDefault()).year
         val all = withDates(dao.followedReleases().map { it.toRelease() })
         val missing = Releases.homeCandidates(all, now, year).filter { it.releasedAt == null }
         if (missing.isEmpty()) return 0
@@ -140,7 +188,7 @@ class ReleasesRepository(
         val firstCheck = follow.checkedAt == 0L
         val page = known ?: music.artist(id)
         val stored = dao.releasesOf(id).map { it.toRelease() }
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR)
+        val currentYear = now.localDay(ZoneId.systemDefault()).year
 
         val own = fromPage(page, now)
         val ownIds = own.map { it.id }.toSet()
@@ -179,18 +227,7 @@ class ReleasesRepository(
                 stored.none { s -> s.kind == ReleaseKind.ALBUM && s.id == it.id && s.trackTitles.isNotEmpty() }
         }.take(4)
         val albumIds = (needYear.mapNotNull { it.albumId } + needTracks.map { it.id }).distinct()
-        val albums = coroutineScope {
-            val permits = Semaphore(3)
-            albumIds.map { albumId ->
-                async {
-                    permits.withPermit {
-                        albumId to runCatching { music.album(albumId) }
-                            .onFailure { if (it is CancellationException) throw it }
-                            .getOrNull()
-                    }
-                }
-            }.awaitAll().toMap()
-        }
+        val albums = readAlbums(albumIds)
         val fetched = own.map { r ->
             val a = albums[r.id]
             if (a != null) r.copy(trackTitles = a.tracks.map { Releases.normalizeTitle(it.title) }.toSet()) else r
@@ -207,13 +244,39 @@ class ReleasesRepository(
         }
         val merged = Releases.merge(stored, fetched + carried, now, firstCheck)
         dao.replaceReleases(id, merged.map(ReleaseEntity::of), now, page.name, page.imageUrl)
-        // Giorno di uscita di quello che può comparire in Home o nella pagina artista.
-        val shown = (Releases.homeCandidates(merged, now, currentYear) + Releases.artistCandidates(merged, now, currentYear))
+        // Quello che potrebbe non essere ancora uscito: al massimo sei pagine album, le più nuove.
+        // Si fa dopo aver salvato le uscite, così le date in arrivo restano legate a una riga.
+        val dated = withDates(merged)
+        val candidates = Releases.albumCandidates(dated, now, currentYear)
+        val candidateIds = candidates.map { it.id }
+        val pages = albums + readAlbums(candidateIds.filter { albums[it] == null })
+        // Le riletture per il conto alla rovescia contano nello stesso limite delle pagine dei candidati.
+        val spare = AtomicInteger(Releases.MAX_CANDIDATES - candidateIds.count { albums[it] == null })
+        val mayReread = { spare.getAndDecrement() > 0 }
+        candidateIds.forEach { albumId -> pages[albumId]?.let { resolveAlbum(it, mayReread) } }
+        // Giorno di uscita di quello che può comparire in Home o nella pagina artista. Prima i
+        // candidati, anche i singoli nascosti nel loro album: con una data non si riaprono più.
+        val current = withDates(merged)
+        val shown = (Releases.homeCandidates(current, now, currentYear) + Releases.artistCandidates(current, now, currentYear))
             .distinctBy { it.kind.name + ":" + it.id }
             .sortedByDescending { Releases.releaseKey(it, now, currentYear) }
-        ensureDates(shown, albums = albums)
+        ensureDates(candidates.filter { pages[it.id] != null } + shown, albums = pages, mayReread = mayReread)
         val fresh = merged.count { !it.baseline && it.firstSeenAt == now }
         if (fresh > 0) PlaybackDiagnostics.log("Uscite nuove di ${page.name}: $fresh")
+    }
+
+    /** Pagine album lette tre alla volta; quelle non riuscite restano null. */
+    private suspend fun readAlbums(ids: List<String>): Map<String, AlbumPage?> = coroutineScope {
+        val permits = Semaphore(3)
+        ids.map { id ->
+            async {
+                permits.withPermit {
+                    id to runCatching { music.album(id) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                }
+            }
+        }.awaitAll().toMap()
     }
 
     /** Brani in cui [page] è citato solo nel titolo; [startAt] è la posizione da cui numerarli. */

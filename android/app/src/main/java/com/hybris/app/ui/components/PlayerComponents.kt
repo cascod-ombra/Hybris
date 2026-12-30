@@ -196,10 +196,11 @@ fun TrackRow(
     onRemove: (() -> Unit)? = null,
     /** In modalità modifica: maniglia a destra per trascinare il brano (il gesto lo ascolta la lista). */
     showHandle: Boolean = false,
+    upcoming: Boolean = false,
     onClick: () -> Unit
 ) {
     var menuOpen by remember { mutableStateOf(false) }
-    val plain = selected == null && onRemove == null
+    val plain = selected == null && onRemove == null && !upcoming
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     // File personale che c'è solo sull'altro dispositivo: in elenco ma grigio.
     val elsewhere = com.hybris.app.data.personal.PersonalFiles.isPersonal(track.id) && track.id !in LocalPersonalHere.current
@@ -233,7 +234,7 @@ fun TrackRow(
                 onLongClickLabel = if (plain) tr("Altre azioni") else null
             )
             .padding(start = if (onRemove != null) 4.dp else 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
-            .graphicsLayer { alpha = if (elsewhere) 0.4f else 1f },
+            .graphicsLayer { alpha = if (elsewhere || upcoming) 0.4f else 1f },
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (onRemove != null) {
@@ -263,7 +264,7 @@ fun TrackRow(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (track.isOffline) {
+                if (track.isOffline && !upcoming) {
                     Icon(
                         HybrisIcons.DownloadDone, contentDescription = tr("Offline"),
                         tint = Accent, modifier = Modifier.size(14.dp)
