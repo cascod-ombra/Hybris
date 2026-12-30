@@ -136,6 +136,12 @@ object AudioFx {
      * potenza dei bassi resta costante: ogni lato ha la sua quota divisa per il proprio volume
      * (al massimo +3 dB, al minimo il taglio). Uguale su Windows (dsp::bass_in / bass_out).
      */
+    /**
+     * Il bass swap è spento: senza battiti allineati toglie i bassi a chi esce prima che arrivino
+     * quelli di chi entra, e al passaggio la canzone sembra interrompersi mentre la nuova sale tardi
+     * (misurato e sentito sul telefono). Resta il codice, per un crossfade con i battiti allineati.
+     */
+    const val BASS_SWAP = false
     const val SWAP_CUT_DB = -24f
     const val SWAP_MAX_DB = 3f
     const val SHELF_HZ = 180f

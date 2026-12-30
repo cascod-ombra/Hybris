@@ -243,7 +243,8 @@ class Crossfader(
             delay(10)
         }
         if (f.playbackState != Player.STATE_READY) return abort("brano in uscita non pronto")
-        log("cf via: sfasamento ${f.currentPosition - p.currentPosition} ms, prossimo in buffer ${p.totalBufferedDuration - (p.duration - p.currentPosition)} ms oltre la fine, restano ${p.duration - p.currentPosition} ms")
+        val dbOf = { w: Double -> 10 * kotlin.math.log10(w.coerceAtLeast(1e-12)) }
+        log("cf via: livello principale ${"%.1f".format(dbOf(mainFx.lastPower))} dB, fader ${"%.1f".format(dbOf(ffx.lastPower))} dB; sfasamento ${f.currentPosition - p.currentPosition} ms, prossimo in buffer ${p.totalBufferedDuration - (p.duration - p.currentPosition)} ms oltre la fine, restano ${p.duration - p.currentPosition} ms")
         val fl = underrunLog("fader"); val ml = underrunLog("principale")
         f.addAnalyticsListener(fl)
         p.addAnalyticsListener(ml)
@@ -256,7 +257,7 @@ class Crossfader(
         p.volume = 0f
         ownTransition = true
         // Il brano che entra parte senza bassi e senza il suo silenzio iniziale.
-        mainFx.setBassDb(AudioFx.bassIn(0f))
+        if (AudioFx.BASS_SWAP) mainFx.setBassDb(AudioFx.bassIn(0f))
         mainFx.armLeadTrim()
         p.seekToNextMediaItem()
         log("Crossfade di $fade ms: $id → ${p.currentMediaItem?.mediaId}")
@@ -281,8 +282,10 @@ class Crossfader(
                 if (gone < 0 && ffx.dropDb >= AudioFx.GONE_DB) gone = System.nanoTime()
                 p.volume = AudioFx.fadeIn(if (gone < 0) t else AudioFx.forcedRise(t, (System.nanoTime() - gone) / 1e9f))
                 val s = if (gone < 0) t else AudioFx.forcedSwap(t, (System.nanoTime() - gone) / 1e9f)
-                mainFx.setBassDb(AudioFx.bassInAt(t, s))
-                ffx.setBassDb(AudioFx.bassOut(t))
+                if (AudioFx.BASS_SWAP) {
+                    mainFx.setBassDb(AudioFx.bassInAt(t, s))
+                    ffx.setBassDb(AudioFx.bassOut(t))
+                }
                 if (trace && ++tick % 5 == 0) sample(t, p, f, ffx)
                 if (t >= 1f) break
                 delay(20)
