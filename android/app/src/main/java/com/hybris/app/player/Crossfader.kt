@@ -143,7 +143,7 @@ class Crossfader(
                 // Sul silenzio non serve una lunga dissolvenza: il brano nuovo entra in 1,5 s.
                 val len = if (silent) minOf(fade, SILENT_FADE_MS) else fade
                 if (quiet) log("Finale ${if (silent) "muto" else "in dissolvenza"} a ${left / 1000} s dalla fine: crossfade anticipato")
-                if (!run(p, len)) skipId = id
+                if (!run(p, len, quiet)) skipId = id
             }
         }
     }
@@ -164,7 +164,7 @@ class Crossfader(
      * in 25 ms e il principale salta al successivo. Se una condizione non arriva in tempo, il
      * passaggio non parte e il brano corrente finisce normalmente.
      */
-    private suspend fun run(p: ExoPlayer, fade: Long): Boolean {
+    private suspend fun run(p: ExoPlayer, fade: Long, early: Boolean): Boolean {
         val item = p.currentMediaItem ?: return false
         val id = item.mediaId
         val (f, ffx) = newFader(id)
@@ -233,7 +233,11 @@ class Crossfader(
                     if (kotlin.math.abs(d) > ALIGN_TOL_MS * 3) return abort("fader sfasato di $d ms")
                     stable++
                     if (trace && ++ticks % 25 == 0) log("cf allineato: sfasato $d ms")
-                    if (stable >= STABLE_TICKS && p.totalBufferedDuration >= left + NEXT_READY_MS) break
+                    // Il fader è pronto da subito (anche 12 s prima della fine), ma il passaggio va fatto
+                    // solo quando serve: mancano la dissolvenza più l'attesa del brano nuovo. Su un finale
+                    // quieto o muto invece subito (è il motivo per cui è partito presto).
+                    val due = early || left <= fade + SWITCH_LEAD_MS
+                    if (stable >= STABLE_TICKS && due && p.totalBufferedDuration >= left + NEXT_READY_MS) break
                 }
             }
             delay(10)
@@ -366,6 +370,8 @@ class Crossfader(
         const val MIN_TAIL_MS = 400L
         /** Il successivo deve avere almeno tanto audio in buffer oltre la fine di questo. */
         const val NEXT_READY_MS = 2_000L
+        /** Il principale impiega circa mezzo secondo a suonare il brano nuovo: il passaggio parte con questo anticipo in più. */
+        const val SWITCH_LEAD_MS = 900L
         const val HANDOFF_MS = 25L
         /** Quanto prima del solito si ascolta il finale per anticipare il passaggio. */
         const val QUIET_WINDOW_MS = 15_000L
