@@ -90,6 +90,10 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.verticalScroll
 import com.hybris.app.ui.components.appleGlass
+import com.hybris.app.ui.components.lightGlass
+import com.hybris.app.ui.components.glassGlow
+import com.hybris.app.ui.components.LocalPageGlow
+import com.hybris.app.ui.components.rememberPageGlow
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -343,11 +347,31 @@ private fun MainScreenBody(viewModel: MainViewModel) {
            LocalBrowseVisible provides !(showFullPlayer && player.currentTrack != null),
            LocalDetailInset provides padding.calculateTopPadding()
        ) {
+        val selectedPlaylist = if (tab == Tab.LIBRARY) {
+            openPlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
+        } else null
+        val settingsPageName = if (tab == Tab.SETTINGS && detailStack.isEmpty()) {
+            androidx.compose.runtime.key(connectSettings) {
+                rememberSaveable {
+                    mutableStateOf(when {
+                        openConnect -> SettingsPage.CONNECT.name
+                        launchIntent?.getBooleanExtra(com.hybris.app.ui.theme.Appearance.EXTRA_OPEN_SETTINGS, false) == true -> SettingsPage.APPEARANCE.name
+                        else -> null
+                    })
+                }
+            }
+        } else null
+        val settingsPage = settingsPageName?.value?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+        val showGlow = HybrisThemeState.choice.glass && detailStack.isEmpty() && selectedPlaylist == null && settingsPage == null
+        val pageGlow = rememberPageGlow(if (showGlow) player.currentTrack?.let(viewModel::playerCoverFor) else null)
+        androidx.compose.runtime.CompositionLocalProvider(LocalPageGlow provides pageGlow) {
         Box(
             Modifier
                 .fillMaxSize()
                 .haze(hazeState)
                 .pageBackground()
+                // Le pagine di dettaglio hanno gia il colore della copertina: la luce farebbe uno stacco.
+                .glassGlow(pageGlow)
                 .padding(top = padding.calculateTopPadding())
         ) {
             val detail = detailStack.lastOrNull()
@@ -370,11 +394,10 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 ) }
                 Tab.SEARCH -> pages.SaveableStateProvider("search") { SearchScreen(viewModel, currentId, downloading, actions, nav) }
                 Tab.LIBRARY -> {
-                    val selected = openPlaylistId?.let { id -> playlists.firstOrNull { it.playlist.id == id } }
-                    if (openPlaylistId != null && selected != null) {
+                    if (selectedPlaylist != null) {
                         PlaylistDetailScreen(
                             viewModel = viewModel,
-                            summary = selected,
+                            summary = selectedPlaylist,
                             playlists = playlists,
                             currentId = currentId,
                             downloading = downloading,
@@ -399,12 +422,8 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                 Tab.SETTINGS -> androidx.compose.runtime.key(connectSettings) {
                     SettingsScreen(
                         viewModel, cover = cover,
-                        // Riaperta dopo il cambio d'icona: si torna nella pagina Aspetto.
-                        initialPage = when {
-                            openConnect -> SettingsPage.CONNECT
-                            launchIntent?.getBooleanExtra(com.hybris.app.ui.theme.Appearance.EXTRA_OPEN_SETTINGS, false) == true -> SettingsPage.APPEARANCE
-                            else -> null
-                        },
+                        page = settingsPage,
+                        onPageChange = { settingsPageName?.value = it?.name },
                         onOpened = {
                             openConnect = false
                             launchIntent?.removeExtra(com.hybris.app.ui.theme.Appearance.EXTRA_OPEN_SETTINGS)
@@ -412,6 +431,7 @@ private fun MainScreenBody(viewModel: MainViewModel) {
                     )
                 }
             }
+        }
         }
        }
         // Sfumatura sotto la barra: i contenuti si dissolvono nel fondo invece di restare tagliati
@@ -927,16 +947,19 @@ private fun HomeHeader(filter: HomeFilter, onFilter: (HomeFilter) -> Unit) {
     }
 }
 
-/** Pillola di filtro: piena col colore del tema quando attiva, grigia altrimenti. */
+/** Pillola di filtro: piena col colore del tema quando attiva, in vetro sulle pagine quando inattiva. */
 @Composable
-internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, enabled: Boolean = true, onClick: () -> Unit) {
-    val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else TextPrimary.copy(alpha = 0.08f), label = "pill")
+internal fun PillChip(
+    label: String, selected: Boolean, role: Role = Role.Tab, enabled: Boolean = true,
+    glass: Boolean = HybrisThemeState.choice.glass, onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    val idle = if (glass) Accent.copy(alpha = 0f) else TextPrimary.copy(alpha = 0.08f)
+    val bg by androidx.compose.animation.animateColorAsState(if (selected) Accent else idle, label = "pill")
     Box(
-        Modifier
-            .clip(RoundedCornerShape(50))
+        (if (glass && !selected) Modifier.lightGlass() else Modifier.clip(shape))
             .background(bg)
-            // Bordo sottile su quelle spente: si leggono come tasti su ogni sfondo.
-            .then(if (selected) Modifier else Modifier.border(1.dp, TextPrimary.copy(alpha = 0.14f), RoundedCornerShape(50)))
+            .then(if (glass || selected) Modifier else Modifier.border(1.dp, TextPrimary.copy(alpha = 0.14f), shape))
             .selectable(selected, enabled = enabled, role = role, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp)
     ) {
@@ -950,11 +973,11 @@ internal fun PillChip(label: String, selected: Boolean, role: Role = Role.Tab, e
 /** Card scorciatoia a due colonne: copertina a sinistra, titolo in grassetto. */
 @Composable
 private fun ShortcutCard(coverUrl: String?, title: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
     Row(
         modifier
             .height(56.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(CardSurface)
+            .then(if (HybrisThemeState.choice.glass) Modifier.lightGlass(shape) else Modifier.clip(shape).background(CardSurface))
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {

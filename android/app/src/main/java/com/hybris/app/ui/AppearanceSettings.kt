@@ -71,7 +71,7 @@ internal fun AppearanceSettingsSection(cover: Color?) {
 
     val groups = listOf(
         tr("Dalla copertina che suona") to listOf(HybrisThemeChoice.ADATTIVO_PIENO, HybrisThemeChoice.ADATTIVO),
-        tr("Scuri") to listOf(HybrisThemeChoice.SCURO, HybrisThemeChoice.INDIGO, HybrisThemeChoice.PRUGNA),
+        tr("Scuri") to listOf(HybrisThemeChoice.VETRO, HybrisThemeChoice.SCURO, HybrisThemeChoice.INDIGO, HybrisThemeChoice.PRUGNA),
         tr("Chiari") to listOf(HybrisThemeChoice.BIANCO, HybrisThemeChoice.ROSA, HybrisThemeChoice.VERDE)
     )
     groups.forEach { (title, themes) ->

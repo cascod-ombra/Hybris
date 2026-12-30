@@ -3,7 +3,7 @@
 // vanno a Rust con Bridge.act(lista, azione, indice del blocco, elemento interno).
 
 import { Theme, Glyph, Icons, Bridge, Logo, ListNow } from "theme.slint";
-import { Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
+import { LightGlass, Icon, Spinner, IconBtn, PlayPause, Cover, Chip, Pill, TextBtn, EmptyState, HybrisMark, ScrollText } from "components.slint";
 
 export enum BlockKind {
     space, logo, title, section, track, cards, grid, shortcuts, chips, browse, top, empty, loading,
@@ -656,7 +656,8 @@ component SegmentedSwitch inherits Rectangle {
     animate pos { duration: 180ms; easing: ease-out; }
     height: 44px;
     border-radius: 22px;
-    background: Theme.card;
+    background: Theme.glass ? transparent : Theme.card;
+    if Theme.glass: LightGlass { }
     Rectangle {
         x: 3px + root.pos * root.seg;
         y: 3px;
@@ -871,7 +872,8 @@ component Shortcuts inherits Rectangle {
         height: 56px;
         border-radius: 14px;
         clip: true;
-        background: sta.has-hover ? Theme.elevated : Theme.card;
+        background: Theme.glass ? (sta.has-hover ? Theme.hover : transparent) : sta.has-hover ? Theme.elevated : Theme.card;
+        if Theme.glass: LightGlass { border-radius: 14px; }
         accessible-role: button;
         accessible-label: c.title;
         accessible-action-default => { root.act("card", j); }
@@ -1051,6 +1053,7 @@ component PillRow inherits Rectangle {
                     text: c.title;
                     icon: c.icon;
                     style: 2;
+                    glass: Theme.glass;
                     pill-height: 36px;
                     enabled: c.state == 0;
                     clicked => { root.act("pill", j); }
@@ -1377,6 +1380,7 @@ component CollectionHeader inherits Rectangle {
             padding-bottom: 8px;
             alignment: center;
             Pill {
+                glass: Theme.glass;
                 text: @tr("ui" => "Aggiungi a questa playlist");
                 icon: Icons.add-circle;
                 style: 1;
@@ -1396,16 +1400,19 @@ component PlayStrip inherits Rectangle {
     height: 70px;
     for c[j] in root.cards: Rectangle {
         property <bool> wide: j == 0;
-        property <color> ink: self.wide ? (c.selected ? Theme.text : Theme.on-accent) : c.selected ? Theme.accent : Theme.text;
+        property <bool> filled: self.wide || c.selected;
+        property <color> ink: Theme.glass ? (self.filled ? Theme.on-accent : Theme.text)
+            : self.wide ? (c.selected ? Theme.text : Theme.on-accent) : c.selected ? Theme.accent : Theme.text;
         x: 16px + (j == 0 ? 0px : root.main-w + 10px + (j - 1) * 64px);
         y: 8px;
         width: self.wide ? root.main-w : 54px;
         height: 54px;
-        border-radius: 18px;
-        background: self.wide
-            ? (c.selected ? Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.09) : ta.has-hover ? Theme.accent-light : Theme.accent)
+        border-radius: Theme.glass ? self.height / 2 : 18px;
+        if Theme.glass && !self.filled: LightGlass { }
+        background: Theme.glass ? (self.filled ? Theme.accent : ta.has-hover ? Theme.hover : transparent)
+            : self.wide ? (c.selected ? Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.09) : ta.has-hover ? Theme.accent-light : Theme.accent)
             : c.selected ? Theme.accent.with-alpha(0.24) : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.09);
-        border-width: !self.wide && c.selected ? 1.5px : 0px;
+        border-width: !Theme.glass && !self.wide && c.selected ? 1.5px : 0px;
         border-color: Theme.accent;
         accessible-role: button;
         accessible-label: c.title;

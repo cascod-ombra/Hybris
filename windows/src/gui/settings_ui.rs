@@ -208,7 +208,7 @@ impl App {
                 let cover = self.accent.borrow().cover();
                 let groups: [(&str, &[&str]); 3] = [
                     (tr("Dalla copertina che suona"), &["adattivo_pieno", "adattivo"]),
-                    (tr("Scuri"), &["scuro", "indigo", "prugna"]),
+                    (tr("Scuri"), &["vetro", "scuro", "indigo", "prugna"]),
                     (tr("Chiari"), &["bianco", "rosa", "verde_chiaro"]),
                 ];
                 for (title, keys) in groups {
@@ -554,6 +554,9 @@ pub(super) fn check_settings(app: &mut App, settle: impl Fn()) {
     ui.set_page_y(-90.);
     settle();
     let before = app.spot();
+    let dark = app.page.data.iter().find(|b| b.kind == K::Themes && b.title == tr("Scuri")).unwrap();
+    assert_eq!(dark.cards.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
+        [tr("Vetro"), tr("Scuro"), tr("Indaco"), tr("Prugna")]);
     let theme = app.page.data.iter().position(|b| b.kind == K::Themes).unwrap();
     app.on_act("page", "card", theme, 1);
     settle();

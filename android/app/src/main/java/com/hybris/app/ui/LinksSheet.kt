@@ -124,6 +124,7 @@ fun TrackLinksList(
                             selected = following,
                             role = Role.Button,
                             enabled = page != null,
+                            glass = false,
                             onClick = { page?.let(viewModel::toggleFollow) }
                         )
                     }

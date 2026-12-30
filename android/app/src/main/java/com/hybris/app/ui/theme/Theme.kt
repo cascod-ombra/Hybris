@@ -36,16 +36,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hybris.app.i18n.tr
 
+private val scuroPalette = darkPalette(
+    Color(0xFF18181A), Color(0xFF262629), Color(0xFF3A3A3F), Color.White, Color(0xFFAEAEB5), Color.White
+)
+
 /**
- * Temi dell'app: tre scuri, tre chiari (gli stessi di Sumika) e i due Adattivi, che prendono i
+ * Temi dell'app: quattro scuri, tre chiari (gli stessi di Sumika) e i due Adattivi, che prendono i
  * colori dalla copertina in riproduzione. [key] è il valore salvato; "indigo" e "adattivo" sono le
  * chiavi di prima, comuni con Windows. Per l'icona del launcher c'è [AppIcon].
  */
 enum class HybrisThemeChoice(val key: String, private val labelIt: String, internal val fixed: HybrisPalette?) {
-    SCURO(
-        "scuro", "Scuro",
-        darkPalette(Color(0xFF18181A), Color(0xFF262629), Color(0xFF3A3A3F), Color.White, Color(0xFFAEAEB5), Color.White)
-    ),
+    VETRO("vetro", "Vetro", scuroPalette),
+    SCURO("scuro", "Scuro", scuroPalette),
     INDIGO(
         "indigo", "Indaco",
         darkPalette(Color(0xFF0B1220), Color(0xFF141F33), Color(0xFF23324E), Color(0xFFEEF3FC), Color(0xFFA0AEC8), Color(0xFF8FB8FF))
@@ -68,12 +70,12 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, inter
         lightPalette(Color(0xFFDDEBDD), Color(0xFFEFF7EE), Color(0xFFBFD6C1), Color(0xFF13271B), Color(0xFF445C4C), Color(0xFF1C613C))
     ),
     ADATTIVO_PIENO("adattivo_pieno", "Adattivo pieno", null),
-    /** Ha la chiave del vecchio Adattivo, il più simile: chi lo usava si ritrova qui. */
     ADATTIVO("adattivo", "Adattivo sfumato", null);
 
     // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
     val label: String get() = tr(labelIt)
 
+    val glass: Boolean get() = this == VETRO
     val adaptive: Boolean get() = fixed == null
     val light: Boolean get() = fixed?.light == true
 
@@ -86,8 +88,8 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, inter
 
         private fun find(key: String?): HybrisThemeChoice? = entries.firstOrNull { it.key == key } ?: OLD[key]
 
-        /** Chiave salvata → tema; Scuro se manca o non è valida. */
-        fun fromKey(key: String?): HybrisThemeChoice = find(key) ?: SCURO
+        /** Chiave salvata → tema; Vetro se manca o non è valida. */
+        fun fromKey(key: String?): HybrisThemeChoice = find(key) ?: VETRO
 
         /**
          * Tema da un file di backup (anche del PC o di una versione vecchia); null se non si conosce.
@@ -96,9 +98,6 @@ enum class HybrisThemeChoice(val key: String, private val labelIt: String, inter
          */
         fun fromRestoreKey(key: String?, current: HybrisThemeChoice = ADATTIVO): HybrisThemeChoice? =
             find(key)?.takeUnless { it == SCURO && key != SCURO.key && current != ADATTIVO }
-
-        /** Tema di chi non l'ha mai scelto: Adattivo sulle nuove installazioni, Scuro per chi aggiorna. */
-        fun defaultFor(newInstall: Boolean) = if (newInstall) ADATTIVO else SCURO
     }
 }
 
@@ -115,11 +114,11 @@ fun paletteOf(choice: HybrisThemeChoice, cover: Color? = null): HybrisPalette = 
 /** Tema scelto. È uno stato Compose: quando cambia l'app si ridisegna senza riavviare l'activity. */
 object HybrisThemeState {
     /** Tema usato quando l'app non segue il sistema. */
-    var picked by mutableStateOf(HybrisThemeChoice.SCURO)
+    var picked by mutableStateOf(HybrisThemeChoice.VETRO)
 
     /** Un tema chiaro di giorno e uno scuro di notte, come decide Android. */
     var followSystem by mutableStateOf(false)
-    var darkPick by mutableStateOf(HybrisThemeChoice.SCURO)
+    var darkPick by mutableStateOf(HybrisThemeChoice.VETRO)
     var lightPick by mutableStateOf(HybrisThemeChoice.BIANCO)
 
     /** Android è in modalità scura adesso. */

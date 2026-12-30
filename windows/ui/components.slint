@@ -45,6 +45,38 @@ export component Icon inherits Rectangle {
     }
 }
 
+// Il Path mantiene lo spessore frazionario e il gradiente anche nel renderer software.
+export component GlassRim inherits Path {
+    in property <length> radius;
+    property <float> w: (root.width - self.stroke-width) / 1px;
+    property <float> h: (root.height - self.stroke-width) / 1px;
+    property <float> r: (root.radius - self.stroke-width / 2) / 1px;
+    viewbox-width: self.w;
+    viewbox-height: self.h;
+    MoveTo { x: parent.r; y: 0; }
+    LineTo { x: parent.w - parent.r; y: 0; }
+    ArcTo { x: parent.w; y: parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+    LineTo { x: parent.w; y: parent.h - parent.r; }
+    ArcTo { x: parent.w - parent.r; y: parent.h; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+    LineTo { x: parent.r; y: parent.h; }
+    ArcTo { x: 0; y: parent.h - parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+    LineTo { x: 0; y: parent.r; }
+    ArcTo { x: parent.r; y: 0; radius-x: parent.r; radius-y: parent.r; sweep: true; }
+    Close { }
+}
+
+// Riflesso di lightGlass: il bianco si attenua appena sotto il bordo superiore.
+export component LightGlass inherits Rectangle {
+    border-radius: self.height / 2;
+    background: @linear-gradient(180deg, #FFFFFF.with-alpha(0.34) 0%, #FFFFFF.with-alpha(0.18) 16%, #FFFFFF.with-alpha(0.13) 100%);
+    GlassRim {
+        radius: root.border-radius;
+        stroke-width: 1.2px;
+        fill: transparent;
+        stroke: @linear-gradient(180deg, #FFFFFF.with-alpha(0.75) 0%, #FFFFFF.with-alpha(0.24) 45%, #FFFFFF.with-alpha(0.32) 100%);
+    }
+}
+
 // appleGlass senza sfocatura: velo quasi pieno, riflesso e bordo di Glass.edge.
 export component GlassBar inherits Rectangle {
     in property <bool> light: Theme.light;
@@ -59,27 +91,13 @@ export component GlassBar inherits Rectangle {
     }
     // Nel renderer software il bordo dei Rectangle viene troncato a pixel
     // interi. Un Path mantiene sia gli 0,8 dp sia il gradiente di Glass.edge.
-    Path {
+    GlassRim {
+        radius: root.border-radius;
         stroke-width: 0.8px;
         fill: transparent;
         stroke: root.light
             ? @linear-gradient(180deg, #FFFFFF.with-alpha(0.95), Theme.text.with-alpha(0.10), Theme.text.with-alpha(0.14))
             : @linear-gradient(180deg, #FFFFFF.with-alpha(0.34), #FFFFFF.with-alpha(0.10), #FFFFFF.with-alpha(0.06));
-        property <float> w: (root.width - self.stroke-width) / 1px;
-        property <float> h: (root.height - self.stroke-width) / 1px;
-        property <float> r: (root.border-radius - self.stroke-width / 2) / 1px;
-        viewbox-width: self.w;
-        viewbox-height: self.h;
-        MoveTo { x: parent.r; y: 0; }
-        LineTo { x: parent.w - parent.r; y: 0; }
-        ArcTo { x: parent.w; y: parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
-        LineTo { x: parent.w; y: parent.h - parent.r; }
-        ArcTo { x: parent.w - parent.r; y: parent.h; radius-x: parent.r; radius-y: parent.r; sweep: true; }
-        LineTo { x: parent.r; y: parent.h; }
-        ArcTo { x: 0; y: parent.h - parent.r; radius-x: parent.r; radius-y: parent.r; sweep: true; }
-        LineTo { x: 0; y: parent.r; }
-        ArcTo { x: parent.r; y: 0; radius-x: parent.r; radius-y: parent.r; sweep: true; }
-        Close { }
     }
     @children
 }
@@ -321,8 +339,10 @@ export component Chip inherits Rectangle {
     height: root.chip-height;
     min-width: lbl.preferred-width + (root.icon != Icons.none ? 50px : 28px);
     border-radius: root.height / 2;
-    background: root.selected ? root.tint : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.08);
-    border-width: root.selected ? 0px : 1px;
+    background: root.selected ? root.tint : Theme.glass ? (ta.has-hover ? Theme.hover : transparent)
+        : Theme.text.with-alpha(ta.has-hover ? 0.14 : 0.08);
+    border-width: root.selected || Theme.glass ? 0px : 1px;
+    if Theme.glass && !root.selected: LightGlass { }
     border-color: Theme.text.with-alpha(0.14);
     animate background { duration: Theme.fading ? 0ms : 180ms; }
     property <color> ink: !root.selected ? Theme.text : root.tint == Theme.exclude ? Theme.on-danger : Theme.on-accent;
@@ -396,6 +416,7 @@ export component Pill inherits Rectangle {
     in property <bool> active;
     in property <length> pill-height: 40px;
     in property <bool> on-story;
+    in property <bool> glass;
     property <color> label-ink: root.on-story ? (root.style == 0 ? #000000 : #FFFFFF)
         : root.style == 0 ? Theme.on-accent : root.active ? Theme.accent : Theme.text;
     callback clicked;
@@ -403,9 +424,11 @@ export component Pill inherits Rectangle {
     min-width: lbl.preferred-width + (root.icon != Icons.none ? 56px : 36px);
     border-radius: root.pill-height / 2;
     opacity: root.enabled ? 1 : 0.4;
-    background: root.on-story ? (root.style == 0 ? (ta.has-hover ? #E6E6E6 : #FFFFFF) : (ta.has-hover ? #FFFFFF33 : #FFFFFF1F))
+    if root.glass: LightGlass { }
+    background: root.glass ? (ta.has-hover ? Theme.hover : transparent)
+        : root.on-story ? (root.style == 0 ? (ta.has-hover ? #E6E6E6 : #FFFFFF) : (ta.has-hover ? #FFFFFF33 : #FFFFFF1F))
         : root.style == 0 ? (ta.has-hover ? Theme.accent-light : Theme.accent) : root.style == 3 ? Theme.text.with-alpha(ta.has-hover ? 0.18 : 0.12) : root.style == 2 ? (ta.has-hover ? Theme.elevated.mix(Theme.text, 0.9) : Theme.elevated) : (ta.has-hover ? Theme.hover : transparent);
-    border-width: root.style == 1 && !root.on-story ? 1px : 0px;
+    border-width: root.style == 1 && !root.on-story && !root.glass ? 1px : 0px;
     border-color: root.active ? Theme.accent : Theme.outline;
     animate border-color { duration: Theme.fading ? 0ms : 200ms; }
     accessible-role: button;
@@ -511,8 +534,10 @@ export component Field inherits Rectangle {
     // Ricerca (SearchField di Android): pillola piatta di CardSurface, senza bordo.
     in property <bool> search;
     height: root.search ? 48px : 56px;
-    border-radius: root.search ? 16px : root.radius;
-    background: Theme.card;
+    property <bool> glass: root.search && Theme.glass;
+    border-radius: root.glass ? self.height / 2 : root.search ? 16px : root.radius;
+    background: root.glass ? transparent : Theme.card;
+    if root.glass: LightGlass { }
     border-width: root.search ? 0px : input.has-focus ? 2px : 1px;
     border-color: root.error != "" ? Theme.exclude : input.has-focus ? Theme.text : Theme.text-secondary;
     TouchArea {

@@ -24,10 +24,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -38,6 +49,11 @@ import dev.chrisbanes.haze.hazeChild
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -161,6 +177,80 @@ private const val SPLASH_MS = 1040
  * Music, ma l'ultimo elemento resta raggiungibile.
  */
 val LocalBarInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
+/**
+ * Luce morbida dietro la parte alta delle pagine, col colore della copertina del brano in ascolto:
+ * senza colore dietro il vetro sembra grigio. Senza brano non c'è luce.
+ */
+internal class PageGlow(val color: State<Color>) {
+    val bounds = mutableStateOf<Rect?>(null)
+}
+
+internal val LocalPageGlow = compositionLocalOf<PageGlow?> { null }
+
+@Composable
+internal fun rememberPageGlow(coverUrl: String?): PageGlow? {
+    if (coverUrl.isNullOrBlank()) return null
+    val cover = rememberCoverAverage(coverUrl, settleMs = com.hybris.app.ui.MINI_PLAYER_SETTLE_MS)
+    val target = cover?.let {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(it.toArgb(), hsv)
+        // La media è spesso spenta: la si ravviva, ma una copertina grigia resta grigia.
+        if (hsv[1] > 0.12f) hsv[1] = hsv[1].coerceAtLeast(0.60f)
+        hsv[2] = hsv[2].coerceAtLeast(0.85f)
+        Color(android.graphics.Color.HSVToColor(hsv)).copy(alpha = 0.34f)
+    } ?: Color.Transparent
+    val color = animateColorAsState(target, tween(600), label = "glow")
+    return remember(color) { PageGlow(color) }
+}
+
+private fun DrawScope.drawPageGlow(color: Color, pageSize: Size, origin: Offset) {
+    if (pageSize.width <= 0f || color.alpha == 0f) return
+    fun glow(c: Color, x: Float, y: Float, r: Float) {
+        val center = origin + Offset(x, y)
+        drawCircle(Brush.radialGradient(listOf(c, Color.Transparent), center, r), r, center)
+    }
+    glow(color, pageSize.width * 0.1f, pageSize.height * 0.08f, pageSize.width * 0.9f)
+    glow(color.copy(alpha = color.alpha * 0.7f), pageSize.width * 0.95f, pageSize.height * 0.2f, pageSize.width * 0.75f)
+}
+
+internal fun Modifier.glassGlow(glow: PageGlow?): Modifier {
+    if (glow == null) return this
+    return onGloballyPositioned { glow.bounds.value = Rect(it.positionInRoot(), it.size.toSize()) }
+        .drawBehind { drawPageGlow(glow.color.value, size, Offset.Zero) }
+}
+
+/** Ridisegna la stessa luce sopra il fondo opaco di una barra sticky. */
+@Composable
+internal fun Modifier.glassGlowHere(): Modifier {
+    val glow = LocalPageGlow.current ?: return this
+    val position = remember { mutableStateOf(Offset.Zero) }
+    return onGloballyPositioned { position.value = it.positionInRoot() }
+        .drawBehind {
+            val page = glow.bounds.value ?: return@drawBehind
+            clipRect { drawPageGlow(glow.color.value, page.size, page.topLeft - position.value) }
+        }
+}
+
+/** Vetro per i controlli dentro la sorgente Haze. Il riflesso si attenua appena sotto il bordo. */
+@Composable
+internal fun Modifier.lightGlass(shape: Shape = CircleShape): Modifier {
+    val fill = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.34f),
+            0.16f to Color.White.copy(alpha = 0.18f),
+            1f to Color.White.copy(alpha = 0.13f)
+        )
+    }
+    val rim = remember {
+        Brush.verticalGradient(
+            0f to Color.White.copy(alpha = 0.75f),
+            0.45f to Color.White.copy(alpha = 0.24f),
+            1f to Color.White.copy(alpha = 0.32f)
+        )
+    }
+    return clip(shape).background(fill).border(1.2.dp, rim, shape)
+}
 
 /** Vetro delle barre in basso. [veil]: colore steso sulla sfocatura (di base quello delle card). */
 @Composable

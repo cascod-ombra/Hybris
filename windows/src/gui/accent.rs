@@ -147,6 +147,10 @@ pub fn fast_out_slow_in(x: f32) -> f32 {
 impl App {
     /// Colore della copertina in riproduzione cambiato (o tolto).
     pub fn ask_accent(&self, t: Target) {
+        // Il ritardo per tornare al Cremisi riguarda solo gli Adattivi.
+        if t.accent.is_none() {
+            self.ui.global::<super::Theme>().set_cover_glow(Default::default());
+        }
         let start = self.accent.borrow_mut().ask(t, Instant::now());
         if start && !self.accent.borrow().timer.running() {
             self.accent.borrow().timer.start(slint::TimerMode::Repeated, FRAME, || with_app(|app| app.accent_frame()));
@@ -158,6 +162,9 @@ impl App {
         let step = self.accent.borrow_mut().step(Instant::now(), key);
         rec_frame(&self.ui, self.accent.borrow().shown.accent, step.accent_changed);
         if let Some(t) = step.fired {
+            // Anche cambiando tema a brano avviato serve la media già stabilizzata.
+            let glow = t.accent.map(theme::glass_glow).map(super::color).unwrap_or_default();
+            self.ui.global::<super::Theme>().set_cover_glow(glow);
             let np = self.ui.global::<crate::gui::NowPlaying>();
             match t.tint {
                 Some(c) => super::set_player_tone(&np, c),

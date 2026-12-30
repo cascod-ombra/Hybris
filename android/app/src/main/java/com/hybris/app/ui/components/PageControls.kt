@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -50,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.hybris.app.i18n.tr
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
+import com.hybris.app.ui.theme.HybrisThemeState
 import com.hybris.app.ui.theme.OnAccent
 import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.TextSecondary
@@ -66,10 +68,12 @@ fun Modifier.shrinkToFit(): Modifier = layout { measurable, constraints ->
     layout(w, p.height) { p.placeWithLayer((w - p.width) / 2, 0) { scaleX = k; scaleY = k } }
 }
 
-/** Scelta fra poche voci: binario nel colore delle card e cursore pieno che scorre sotto quella scelta. */
+/** Scelta fra poche voci: cursore pieno che scorre sotto quella scelta. */
 @Composable
 fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier.height(44.dp).clip(RoundedCornerShape(50)).background(CardSurface).padding(3.dp)) {
+    val track = if (HybrisThemeState.choice.glass) Modifier.lightGlass()
+        else Modifier.clip(RoundedCornerShape(50)).background(CardSurface)
+    BoxWithConstraints(modifier.height(44.dp).then(track).padding(3.dp)) {
         val segment = maxWidth / options.size
         val thumb by animateDpAsState(segment * selected, spring(dampingRatio = 0.75f, stiffness = 500f), label = "segThumb")
         Box(Modifier.offset(x = thumb).width(segment).fillMaxHeight().clip(RoundedCornerShape(50)).background(Accent))
@@ -90,11 +94,13 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
     }
 }
 
-/** Campo di ricerca morbido nel colore delle card. [onSearch] parte dal tasto Cerca della tastiera. */
+/** Campo di ricerca a pillola. [onSearch] parte dal tasto Cerca della tastiera. */
 @Composable
 fun SearchField(value: String, onValueChange: (String) -> Unit, hint: String, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    val glass = HybrisThemeState.choice.glass
+    val surface = if (glass) Modifier.lightGlass() else Modifier.clip(RoundedCornerShape(16.dp)).background(CardSurface)
     Row(
-        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp)).background(CardSurface),
+        modifier.fillMaxWidth().heightIn(min = 48.dp).then(surface),
         verticalAlignment = Alignment.CenterVertically
     ) {
         BasicTextField(
@@ -110,7 +116,7 @@ fun SearchField(value: String, onValueChange: (String) -> Unit, hint: String, on
                 Icon(HybrisIcons.Search, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (value.isEmpty()) Text(hint, color = TextSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (value.isEmpty()) Text(hint, color = if (glass) lerp(TextSecondary, TextPrimary, 0.25f) else TextSecondary, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     field()
                 }
             }

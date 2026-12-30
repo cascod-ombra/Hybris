@@ -139,17 +139,51 @@ class ThemeTest {
         assertNull(HybrisThemeChoice.fromRestoreKey("cyan", HybrisThemeChoice.PRUGNA))
         assertEquals(HybrisThemeChoice.SCURO, HybrisThemeChoice.fromRestoreKey("scuro", HybrisThemeChoice.ROSA))
         assertEquals(HybrisThemeChoice.PRUGNA, HybrisThemeChoice.fromRestoreKey("lavanda", HybrisThemeChoice.ROSA))
-        // Chiave sconosciuta: all'avvio Scuro, da un backup si ignora.
-        assertEquals(HybrisThemeChoice.SCURO, HybrisThemeChoice.fromKey("boh"))
-        assertEquals(HybrisThemeChoice.SCURO, HybrisThemeChoice.fromKey(null))
+        // Chiave sconosciuta: all'avvio Vetro, da un backup si ignora.
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeChoice.fromKey("boh"))
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeChoice.fromKey(null))
         assertNull(HybrisThemeChoice.fromRestoreKey("boh"))
         assertNull(HybrisThemeChoice.fromRestoreKey(null))
     }
 
     @Test
-    fun adattivoOnlyForNewInstalls() {
-        assertEquals(HybrisThemeChoice.ADATTIVO, HybrisThemeChoice.defaultFor(newInstall = true))
-        assertEquals(HybrisThemeChoice.SCURO, HybrisThemeChoice.defaultFor(newInstall = false))
+    fun vetroIsTheDefaultAndOnlyGlassTheme() {
+        val fresh = Appearance.SavedThemes(null, null, migrated = false).migrateToVetro()
+        assertTrue(fresh.migrated)
+        assertEquals("vetro", fresh.picked)
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeChoice.fromKey("vetro"))
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeChoice.fromRestoreKey("vetro"))
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeState.picked)
+        assertEquals(HybrisThemeChoice.VETRO, HybrisThemeState.darkPick)
+        assertTrue(!HybrisThemeChoice.VETRO.light && !HybrisThemeChoice.VETRO.adaptive)
+        assertEquals(paletteOf(HybrisThemeChoice.SCURO), paletteOf(HybrisThemeChoice.VETRO))
+        assertEquals(listOf(HybrisThemeChoice.VETRO), HybrisThemeChoice.entries.filter { it.glass })
+    }
+
+    @Test
+    fun onlyFormerDefaultsMigrateOnceForBothPicks() {
+        val keys = HybrisThemeChoice.entries.map { it.key } + listOf("cyan", "lavanda", "boh")
+        for (picked in keys) for (dark in keys) {
+            val saved = Appearance.SavedThemes(picked, dark, migrated = false)
+            val first = saved.migrateToVetro()
+            assertTrue(first.migrated)
+            assertEquals(if (picked in listOf("scuro", "adattivo", "cyan", "boh")) "vetro" else picked, first.picked)
+            assertEquals(if (dark in listOf("scuro", "adattivo", "cyan", "boh")) "vetro" else dark, first.dark)
+            val chosenAgain = first.copy(picked = picked, dark = dark)
+            assertEquals(chosenAgain, chosenAgain.migrateToVetro())
+        }
+    }
+
+    @Test
+    fun restoringAnOldDefaultAfterMigrationKeepsItOnRestart() {
+        val first = Appearance.SavedThemes(null, null, migrated = false).migrateToVetro()
+        for (key in listOf("scuro", "adattivo")) {
+            val restored = HybrisThemeChoice.fromRestoreKey(key, HybrisThemeChoice.VETRO)!!
+            val restart = first.copy(picked = restored.key, dark = restored.key).migrateToVetro()
+            assertEquals(key, restart.picked)
+            assertEquals(key, restart.dark)
+        }
+        assertNull(HybrisThemeChoice.fromRestoreKey("cyan", HybrisThemeChoice.VETRO))
     }
 
     @Test
@@ -157,6 +191,14 @@ class ThemeTest {
         with(HybrisThemeState) {
             try {
                 pick(HybrisThemeChoice.ROSA)
+                followSystem = true
+                systemDark = true
+                assertEquals(HybrisThemeChoice.VETRO, choice)
+                assertTrue(choice.glass)
+                systemDark = false
+                assertEquals(HybrisThemeChoice.ROSA, choice)
+                assertTrue(!choice.glass)
+                followSystem = false
                 pick(HybrisThemeChoice.ADATTIVO_PIENO)
                 assertEquals(HybrisThemeChoice.ADATTIVO_PIENO, choice)
                 followSystem = true
@@ -171,9 +213,9 @@ class ThemeTest {
                 darkPages = 0
                 followSystem = false
                 systemDark = true
-                darkPick = HybrisThemeChoice.SCURO
+                darkPick = HybrisThemeChoice.VETRO
                 lightPick = HybrisThemeChoice.BIANCO
-                picked = HybrisThemeChoice.SCURO
+                picked = HybrisThemeChoice.VETRO
             }
         }
     }

@@ -416,6 +416,7 @@ pub(crate) fn apply_palette(ui: &AppWindow, p: &theme::Palette, overlay: bool, i
     let p = if overlay { &d } else { p };
     let alpha = |c: Rgb, a: f32| slint::Color::from_argb_u8((a * 255.0).round() as u8, c.0, c.1, c.2);
     t.set_light(p.light);
+    t.set_glass(p.glass);
     t.set_text(color(p.text_primary));
     t.set_exclude(color(p.danger));
     t.set_on_danger(color(p.on_danger));
@@ -2043,6 +2044,60 @@ mod tests {
         ui.invoke_focus_keys();
         key(Key::Escape.into());
         assert!(!ui.get_show_full());
+        ui.hide().unwrap();
+    }
+
+    #[test]
+    fn vetro_glow_fades_only_on_top_level_tabs_with_a_track() {
+        use slint::platform::{self, Platform, WindowAdapter};
+        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+        use std::{cell::Cell, rc::Rc, time::Duration};
+
+        // Tempo simulato e pixel in memoria, senza finestra di sistema né player.
+        struct Headless(Rc<Cell<u64>>);
+        impl Platform for Headless {
+            fn duration_since_start(&self) -> Duration { Duration::from_millis(self.0.get()) }
+            fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+                Ok(MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer))
+            }
+        }
+        let clock = Rc::new(Cell::new(0));
+        platform::set_platform(Box::new(Headless(clock.clone()))).unwrap();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        ui.window().set_size(slint::LogicalSize::new(400., 800.));
+        let sample = |ms| {
+            clock.set(clock.get() + ms);
+            platform::update_timers_and_animations();
+            let frame = ui.window().take_snapshot().unwrap();
+            [(40, 64), (380, 160), (200, 520)].map(|(x, y)| {
+                let px = frame.as_slice()[y * 400 + x];
+                px.r as i32 - px.g as i32
+            })
+        };
+        let t = ui.global::<Theme>();
+        let np = ui.global::<NowPlaying>();
+        apply_palette(&ui, &theme::palette("vetro"), false, false);
+        t.set_cover_glow(color(Rgb(255, 0, 0)));
+        assert_eq!(sample(0), [0; 3]);
+        np.set_has_current(true);
+        sample(0);
+        let half = sample(300);
+        let full = sample(300);
+        assert!(half[0] > 0 && half[0] < full[0], "{half:?} -> {full:?}");
+        assert!((full[0] - 81).abs() <= 3 && (full[1] - 40).abs() <= 3, "{full:?}");
+        assert_eq!(full[2], 0);
+        ui.set_has_back(true);
+        assert_eq!(sample(0), [0; 3]);
+        ui.set_has_back(false);
+        for (key, ..) in theme::THEMES {
+            if key == "vetro" { continue; }
+            apply_palette(&ui, &theme::palette(key), false, false);
+            t.set_cover_glow(color(Rgb(255, 0, 0)));
+            let before = sample(600);
+            t.set_cover_glow(color(Rgb(0, 255, 0)));
+            assert_eq!(sample(600), before, "{key}");
+        }
         ui.hide().unwrap();
     }
 

@@ -8,21 +8,17 @@ use serde::{Deserialize, Serialize};
 use crate::extractor::AudioQuality;
 use crate::theme;
 
-fn upgrade_theme() -> String {
-    "scuro".into()
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// "HIGH" o "DATA_SAVER" (stessi nomi dell'app Android).
     pub audio_quality: String,
     /// Chiave originale, anche delle vecchie versioni. Si converte solo per mostrarla o esportarla.
-    #[serde(default = "upgrade_theme")]
     pub theme: String,
     #[serde(rename = "theme_follow_system", alias = "themeFollowSystem")]
     pub theme_follow_system: bool,
-    #[serde(rename = "theme_dark", alias = "themeDark")]
+    // Se manca, eredita la scelta manuale scura delle versioni senza "Segui il sistema".
+    #[serde(default, rename = "theme_dark", alias = "themeDark")]
     pub theme_dark: String,
     #[serde(rename = "theme_light", alias = "themeLight")]
     pub theme_light: String,
@@ -32,6 +28,9 @@ pub struct Settings {
     pub cache_limit_mb: u64,
     /// Conservato per le vecchie versioni che altrimenti forzerebbero Adattivo.
     pub adattivo_once: bool,
+    /// Assente prima di Vetro. Locale al PC, non fa parte delle preferenze del backup.
+    #[serde(default)]
+    pub vetro_once: bool,
     /// Ultima media della copertina (prima, accento Adattivo), 0xRRGGBB o 0 se assente.
     /// Serve all'avvio mentre si ricarica il brano.
     pub last_accent: u32,
@@ -81,13 +80,14 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             audio_quality: "HIGH".into(),
-            theme: "adattivo".into(),
+            theme: theme::DEFAULT_DARK.into(),
             theme_follow_system: false,
-            theme_dark: "scuro".into(),
+            theme_dark: theme::DEFAULT_DARK.into(),
             theme_light: "bianco".into(),
             volume: 1.0,
             cache_limit_mb: crate::store::DEFAULT_MB,
             adattivo_once: true,
+            vetro_once: true,
             last_accent: 0,
             side_panel: true,
             renderer: "software".into(),
@@ -109,16 +109,20 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Come Appearance.loadAppTheme: la scelta manuale prevale nella sua fascia.
+    /// Come Appearance.loadAppTheme: la scelta notturna esplicita prevale su quella manuale.
     fn theme_for_mode(&self, light: bool) -> &'static str {
         let picked = theme::from_key(&self.theme);
-        if theme::is_light(picked) == light {
+        if !light {
+            return theme::from_restore_key(&self.theme_dark, "adattivo")
+                .filter(|key| !theme::is_light(key))
+                .unwrap_or(if theme::is_light(picked) { theme::DEFAULT_DARK } else { picked });
+        }
+        if theme::is_light(picked) {
             return picked;
         }
-        let saved = if light { &self.theme_light } else { &self.theme_dark };
-        theme::from_restore_key(saved, "adattivo")
-            .filter(|key| theme::is_light(key) == light)
-            .unwrap_or(if light { "bianco" } else { "scuro" })
+        theme::from_restore_key(&self.theme_light, "adattivo")
+            .filter(|key| theme::is_light(key))
+            .unwrap_or("bianco")
     }
 
     pub fn active_theme(&self, system_dark: bool) -> &'static str {
@@ -168,21 +172,30 @@ impl Settings {
     }
 
     pub fn load_from(p: &Path) -> Settings {
-        let mut s = match std::fs::read_to_string(p) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
-            data => {
-                let Some(s) = data.ok().and_then(|t| serde_json::from_str::<Self>(&t).ok()) else {
-                    return Self { theme: upgrade_theme(), ..Self::default() };
-                };
-                s
-            }
+        let Some(mut s) = std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str::<Self>(&t).ok()) else {
+            return Self::default();
         };
+        let save = !s.vetro_once || !s.volume_curve;
+        if !s.vetro_once {
+            // Confronta le chiavi salvate, prima di convertire i colori storici in Scuro.
+            for key in [&mut s.theme, &mut s.theme_dark] {
+                if matches!(theme::from_key(key), "adattivo" | "scuro") {
+                    *key = theme::DEFAULT_DARK.into();
+                }
+            }
+            s.vetro_once = true;
+        }
+        if s.theme_dark.is_empty() {
+            s.theme_dark = s.theme_for_mode(false).into();
+        }
         s.adattivo_once = true;
         // La grafica scelta in Aspetto resta com'è: niente più passaggio forzato alla Leggera
         // (0.07), che a ogni aggiornamento poteva rimettere la Leggera a chi aveva la scheda video.
         if !s.volume_curve {
             s.volume_curve = true;
             s.volume = s.volume.clamp(0.0, 1.0).cbrt();
+        }
+        if save {
             let _ = s.save_to(p);
         }
         s
@@ -225,15 +238,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("hybris-theme-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let p = dir.join("settings.json");
-        assert_eq!(Settings::load_from(&p).theme, "adattivo");
+        let fresh = Settings::load_from(&p);
+        assert!(fresh.vetro_once);
+        assert_eq!(fresh.theme, "vetro");
+        assert_eq!(fresh.theme_dark, "vetro");
         for old in ["{}", "{bad", r#"{"theme":null}"#] {
             std::fs::write(&p, old).unwrap();
-            assert_eq!(Settings::load_from(&p).theme, "scuro");
+            assert_eq!(Settings::load_from(&p).theme, "vetro");
         }
         let old = r#"{"theme":"lavanda","volumeCurve":true,"audioQuality":"DATA_SAVER"}"#;
         std::fs::write(&p, old).unwrap();
         let mut s = Settings::load_from(&p);
-        assert_eq!(std::fs::read_to_string(&p).unwrap(), old);
+        assert!(s.vetro_once);
+        assert_eq!(Settings::load_from(&p), s);
         assert_eq!(s.quality(), AudioQuality::DataSaver);
         assert!(!s.theme_follow_system);
         assert_eq!(s.active_theme(false), "prugna");
@@ -257,6 +274,53 @@ mod tests {
     }
 
     #[test]
+    fn vetro_migrates_each_saved_choice_once_even_without_a_volume_upgrade() {
+        let dir = std::env::temp_dir().join(format!("hybris-vetro-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let p = dir.join("settings.json");
+        for (manual, dark, expected, night) in [
+            ("adattivo", "scuro", "vetro", "vetro"),
+            ("scuro", "indigo", "vetro", "indigo"),
+            ("indigo", "scuro", "indigo", "vetro"),
+            ("rosa", "adattivo", "rosa", "vetro"),
+            ("adattivo_pieno", "prugna", "adattivo_pieno", "prugna"),
+            ("cyan", "lavanda", "vetro", "lavanda"),
+        ] {
+            let old = serde_json::json!({
+                "theme": manual, "themeDark": dark, "themeFollowSystem": true,
+                "themeLight": "verde_chiaro", "volumeCurve": true
+            });
+            std::fs::write(&p, old.to_string()).unwrap();
+            let mut s = Settings::load_from(&p);
+            assert_eq!((s.theme.as_str(), s.theme_dark.as_str()), (expected, night));
+            assert_eq!(s.theme_light, "verde_chiaro");
+            assert!(s.theme_follow_system);
+            assert_eq!(s.active_theme(true), theme::from_key(night));
+            assert_eq!(s.active_theme(false), if manual == "rosa" { "rosa" } else { "verde_chiaro" });
+            let saved: Settings = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            assert!(saved.vetro_once);
+            assert_eq!(saved, s);
+            for choice in ["scuro", "adattivo"] {
+                s.pick_theme(choice);
+                s.save_to(&p).unwrap();
+                s = Settings::load_from(&p);
+                assert_eq!(s.active_theme(true), choice);
+                s.pick_theme("rosa");
+                s.save_to(&p).unwrap();
+                s = Settings::load_from(&p);
+                assert_eq!(s.active_theme(true), choice);
+                assert!(s.restore_theme(choice));
+                s.save_to(&p).unwrap();
+                s = Settings::load_from(&p);
+                assert_eq!(s.theme, choice);
+                assert!(!s.restore_theme(choice));
+            }
+        }
+        std::fs::remove_file(p).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn library_view_is_saved_and_old_files_get_the_grid() {
         let dir = std::env::temp_dir().join(format!("hybris-libreria-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -269,7 +333,7 @@ mod tests {
         std::fs::write(&p, r#"{"theme":"cyan","volumeCurve":true,"language":"fr","sidePanel":false}"#).unwrap();
         let mut s = Settings::load_from(&p);
         assert!(s.library_grid);
-        assert_eq!((s.theme.as_str(), s.language.as_str(), s.side_panel), ("cyan", "fr", false));
+        assert_eq!((s.theme.as_str(), s.language.as_str(), s.side_panel), ("vetro", "fr", false));
         // La scelta dell'elenco si salva e si rilegge; poi di nuovo griglia.
         for grid in [false, true] {
             s.library_grid = grid;
@@ -285,6 +349,7 @@ mod tests {
     fn invalid_system_slots_and_repeated_restore() {
         let mut s = Settings::default();
         assert!(!s.restore_theme("unknown"));
+        s.pick_theme("adattivo");
         assert!(s.restore_theme("cyan"));
         assert!(!s.restore_theme("cyan"));
         assert_eq!(s.theme, "scuro");
@@ -293,7 +358,7 @@ mod tests {
         assert_eq!(s.active_theme(false), "bianco");
         assert!(s.restore_theme("rosa"));
         s.theme_dark = "verde_chiaro".into();
-        assert_eq!(s.active_theme(true), "scuro");
+        assert_eq!(s.active_theme(true), "vetro");
         assert!(!s.restore_theme("oro"));
         assert!(s.restore_theme("lavanda"));
         assert_eq!(s.active_theme(true), "prugna");

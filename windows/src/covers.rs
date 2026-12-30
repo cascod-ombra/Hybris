@@ -428,6 +428,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn glass_glow_keeps_greys_and_boosts_muted_covers() {
+        use crate::theme::{glass_glow, Rgb};
+        let grey = RgbaImage::from_pixel(32, 32, image::Rgba([70, 70, 70, 255]));
+        let [r, g, b] = average(&grey);
+        assert_eq!(glass_glow(Rgb(r, g, b)), Rgb(217, 217, 217));
+        assert_eq!(glass_glow(Rgb(100, 95, 95)), Rgb(217, 206, 206));
+        assert_eq!(glass_glow(Rgb(100, 88, 88)), Rgb(217, 191, 191));
+        assert_eq!(glass_glow(Rgb(80, 80, 100)), Rgb(87, 87, 217));
+        assert_eq!(glass_glow(Rgb(0, 255, 0)), Rgb(0, 255, 0));
+    }
+
+    #[test]
     fn sized_url_rewrites_only_googleusercontent_sizes() {
         assert_eq!(
             sized_url("https://lh3.googleusercontent.com/abc=w120-h120-l90-rj", 544),

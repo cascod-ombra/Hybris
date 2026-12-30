@@ -30,7 +30,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -80,14 +79,15 @@ internal enum class SettingsPage(
 }
 
 @Composable
-internal fun SettingsScreen(viewModel: MainViewModel, cover: Color?, initialPage: SettingsPage? = null, onOpened: () -> Unit = {}) {
-    var pageName by rememberSaveable { mutableStateOf(initialPage?.name) }
-    val page = pageName?.let { runCatching { SettingsPage.valueOf(it) }.getOrNull() }
+internal fun SettingsScreen(
+    viewModel: MainViewModel, cover: Color?, page: SettingsPage?,
+    onPageChange: (SettingsPage?) -> Unit, onOpened: () -> Unit = {}
+) {
     var sheet by remember { mutableStateOf<SettingsPage?>(null) }
     // La pagina chiesta da fuori vale una volta sola.
     LaunchedEffect(Unit) { onOpened() }
     // Indietro da una pagina torna all'elenco, non alla Home.
-    BackHandler(enabled = page != null) { pageName = null }
+    BackHandler(enabled = page != null) { onPageChange(null) }
     val bottom = 24.dp + com.hybris.app.ui.components.LocalBarInset.current
 
     if (page == null) {
@@ -99,7 +99,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, cover: Color?, initialPage
             SettingsPage.entries.groupBy { it.group }.forEach { (group, pages) ->
                 item(key = "g-$group") {
                     CardGroup(group, modifier = Modifier.padding(horizontal = 16.dp)) {
-                        pages.forEach { p -> LinkRow(p.icon, p.title, valueOf(p, viewModel)) { if (p.sheet) sheet = p else pageName = p.name } }
+                        pages.forEach { p -> LinkRow(p.icon, p.title, valueOf(p, viewModel)) { if (p.sheet) sheet = p else onPageChange(p) } }
                         if (SettingsPage.ABOUT in pages) KofiRow()
                     }
                 }
@@ -115,7 +115,7 @@ internal fun SettingsScreen(viewModel: MainViewModel, cover: Color?, initialPage
     }
     LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottom)) {
         item {
-            PageHeader(page.title, onBack = { pageName = null }, inset = 16.dp)
+            PageHeader(page.title, onBack = { onPageChange(null) }, inset = 16.dp)
             Spacer(Modifier.height(8.dp))
             when (page) {
                 SettingsPage.SOUND -> SoundPage(viewModel)

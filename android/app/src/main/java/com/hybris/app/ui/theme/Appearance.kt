@@ -40,24 +40,43 @@ object Appearance {
     private const val KEY_FOLLOW_SYSTEM = "theme_follow_system"
     private const val KEY_DARK = "theme_dark"
     private const val KEY_LIGHT = "theme_light"
+    private const val KEY_VETRO_MIGRATED = "vetro_migrated"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    internal data class SavedThemes(val picked: String?, val dark: String?, val migrated: Boolean) {
+        fun migrateToVetro(): SavedThemes {
+            if (migrated) return this
+            // Conta il tema mostrato: anche le chiavi vecchie ("cyan", "emerald"...) si vedevano come Scuro.
+            fun migrate(key: String?) = when {
+                key == null -> null
+                HybrisThemeChoice.fromKey(key) in listOf(HybrisThemeChoice.ADATTIVO, HybrisThemeChoice.SCURO, HybrisThemeChoice.VETRO) -> HybrisThemeChoice.VETRO.key
+                else -> key
+            }
+            return SavedThemes(migrate(picked) ?: HybrisThemeChoice.VETRO.key, migrate(dark), migrated = true)
+        }
+    }
+
     fun loadAppTheme(context: Context) {
         val prefs = prefs(context)
-        val saved = prefs.getString(KEY_APP_THEME, null)
-        // Un colore delle versioni vecchie si converte qui, senza riscriverlo: chi torna alla
-        // versione di prima ritrova il suo.
-        val theme = if (saved != null) HybrisThemeChoice.fromKey(saved) else {
-            // Mai scelto: si decide una volta sola e si salva, così non cambia ai prossimi aggiornamenti.
-            // Chi aggiorna da una versione vecchia ha prima installazione ≠ ultimo aggiornamento.
-            val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
-            val newInstall = info != null && info.firstInstallTime == info.lastUpdateTime
-            HybrisThemeChoice.defaultFor(newInstall).also { prefs.edit().putString(KEY_APP_THEME, it.key).apply() }
+        val saved = SavedThemes(
+            prefs.getString(KEY_APP_THEME, null),
+            prefs.getString(KEY_DARK, null),
+            prefs.getBoolean(KEY_VETRO_MIGRATED, false)
+        )
+        val themes = saved.migrateToVetro()
+        if (themes != saved) {
+            // Salva anche il flag di chi aveva già un tema personalizzato. Il ripristino non lo tocca.
+            prefs.edit()
+                .putString(KEY_APP_THEME, themes.picked)
+                .putString(KEY_DARK, themes.dark)
+                .putBoolean(KEY_VETRO_MIGRATED, themes.migrated)
+                .apply()
         }
-        HybrisThemeChoice.fromRestoreKey(prefs.getString(KEY_DARK, null))?.takeIf { !it.light }?.let { HybrisThemeState.darkPick = it }
         HybrisThemeChoice.fromRestoreKey(prefs.getString(KEY_LIGHT, null))?.takeIf { it.light }?.let { HybrisThemeState.lightPick = it }
-        HybrisThemeState.pick(theme)
+        HybrisThemeState.pick(HybrisThemeChoice.fromKey(themes.picked))
+        // pick aggiorna anche la scelta notturna: una preferenza scura esplicita ha la precedenza.
+        HybrisThemeChoice.fromRestoreKey(themes.dark)?.takeIf { !it.light }?.let { HybrisThemeState.darkPick = it }
         HybrisThemeState.followSystem = prefs.getBoolean(KEY_FOLLOW_SYSTEM, false)
         HybrisThemeState.systemDark = isNight(context.resources.configuration)
     }

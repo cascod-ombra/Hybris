@@ -74,8 +74,12 @@ pub enum Kind {
     Halo,
 }
 
-pub const THEMES: [(&str, &str, Kind); 8] = [
-    ("scuro", "Scuro", Kind::Dark([0x18181A, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF])),
+const SCURO: Kind = Kind::Dark([0x18181A, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF]);
+pub const DEFAULT_DARK: &str = "vetro";
+
+pub const THEMES: [(&str, &str, Kind); 9] = [
+    (DEFAULT_DARK, "Vetro", SCURO),
+    ("scuro", "Scuro", SCURO),
     ("indigo", "Indaco", Kind::Dark([0x0B1220, 0x141F33, 0x23324E, 0xEEF3FC, 0xA0AEC8, 0x8FB8FF])),
     ("prugna", "Prugna", Kind::Dark([0x160F1B, 0x231829, 0x38283F, 0xF7F0FA, 0xB7A7C2, 0xE3A6F5])),
     ("bianco", "Bianco", Kind::Light([0xFFFFFF, 0xF1F1F4, 0xDEDEE4, 0x111114, 0x5E5E66, 0x111114])),
@@ -121,8 +125,12 @@ pub fn palette(key: &str) -> Palette {
 }
 
 pub fn palette_with(key: &str, cover: Option<Rgb>) -> Palette {
-    match THEMES[index_of(key)].2 {
-        Kind::Dark(colors) => dark_palette(colors.map(Rgb::hex), None),
+    let (key, _, kind) = THEMES[index_of(key)];
+    match kind {
+        Kind::Dark(colors) => Palette {
+            glass: key == "vetro",
+            ..dark_palette(colors.map(Rgb::hex), None)
+        },
         Kind::Light(colors) => light_palette(colors.map(Rgb::hex)),
         Kind::Full => full(cover.unwrap_or(IDLE_COVER)),
         Kind::Halo => halo(cover.unwrap_or(IDLE_COVER)),
@@ -132,6 +140,7 @@ pub fn palette_with(key: &str, cover: Option<Rgb>) -> Palette {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub light: bool,
+    pub glass: bool,
     pub background: Rgb,
     pub dark_surface: Rgb,
     pub card_surface: Rgb,
@@ -153,7 +162,7 @@ pub struct Palette {
 
 pub fn dark_palette([bg, card, high, text, muted, accent]: [Rgb; 6], halo: Option<Rgb>) -> Palette {
     Palette {
-        light: false, background: bg, dark_surface: bg.lerp_oklab(card, 0.5),
+        light: false, glass: false, background: bg, dark_surface: bg.lerp_oklab(card, 0.5),
         card_surface: card, elevated_surface: high, accent, on_accent: bg,
         text_primary: text, text_secondary: muted, outline: high.lerp_oklab(text, 0.12),
         danger: Rgb::hex(0xFF8F94), on_danger: Rgb::hex(0x3A0509), halo,
@@ -192,6 +201,7 @@ impl Palette {
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let mix = |a: Rgb, b| a.lerp_oklab(b, t);
         Self {
+            glass: other.glass,
             light: if t < 0.5 { self.light } else { other.light },
             background: mix(self.background, other.background),
             dark_surface: mix(self.dark_surface, other.dark_surface),
@@ -327,6 +337,12 @@ pub const MINI_VEIL: f32 = 0.82;
 pub const MINI_SECONDARY: f32 = 0.90;
 pub const PLAYER_SECONDARY: f32 = 0.74;
 
+/// Luce di Vetro dalla media originale, senza la limitazione di luminosità del player.
+pub fn glass_glow(cover: Rgb) -> Rgb {
+    let (h, s, v) = rgb_to_hsv(cover);
+    hsv(h, if s > 0.12 { s.max(0.60) } else { s }, v.max(0.85))
+}
+
 pub fn player_tone(cover: Rgb) -> Rgb {
     let (h, s, v) = rgb_to_hsv(cover);
     let s = s.min(0.70);
@@ -351,6 +367,7 @@ mod tests {
     fn exact_android_palettes_in_display_order() {
         // Fondo, superficie, card, rilievo, testo, secondario, accento e bordo. Senza brano.
         let expected = [
+            ("vetro", "Vetro", [0x18181A, 0x1F1F21, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF, 0x4F4F53]),
             ("scuro", "Scuro", [0x18181A, 0x1F1F21, 0x262629, 0x3A3A3F, 0xFFFFFF, 0xAEAEB5, 0xFFFFFF, 0x4F4F53]),
             ("indigo", "Indaco", [0x0B1220, 0x0F1829, 0x141F33, 0x23324E, 0xEEF3FC, 0xA0AEC8, 0x8FB8FF, 0x384761]),
             ("prugna", "Prugna", [0x160F1B, 0x1C1322, 0x231829, 0x38283F, 0xF7F0FA, 0xB7A7C2, 0xE3A6F5, 0x4C3D53]),
@@ -366,10 +383,11 @@ mod tests {
             let p = palette(key);
             assert_eq!([p.background, p.dark_surface, p.card_surface, p.elevated_surface,
                 p.text_primary, p.text_secondary, p.accent, p.outline], colors.map(Rgb::hex), "{key}");
-            assert_eq!(p.light, (3..6).contains(&i));
+            assert_eq!(p.light, (4..7).contains(&i));
+            assert_eq!(p.glass, key == "vetro");
             assert_eq!(is_light(key), p.light);
-            assert_eq!(is_adaptive(key), i >= 6);
-            assert_eq!(p.halo, (i == 7).then_some(Rgb::hex(0x3B2020)));
+            assert_eq!(is_adaptive(key), i >= 7);
+            assert_eq!(p.halo, (i == 8).then_some(Rgb::hex(0x3B2020)));
             assert_eq!(p.on_accent, if p.light { WHITE } else { p.background });
             assert_eq!(p.cta_ink, p.on_accent);
             assert_eq!((p.danger, p.on_danger), if p.light {
@@ -379,6 +397,15 @@ mod tests {
             });
             assert_eq!(p.dark_of(), if p.light { palette("scuro") } else { p });
         }
+    }
+
+    #[test]
+    fn vetro_is_scuro_with_glass_only() {
+        assert_eq!(index_of("vetro"), 0);
+        assert_eq!(palette("vetro"), Palette { glass: true, ..palette("scuro") });
+        assert_eq!(from_restore_key("scuro", "vetro"), Some("scuro"));
+        assert_eq!(from_restore_key("adattivo", "vetro"), Some("adattivo"));
+        assert_eq!(from_restore_key("cyan", "vetro"), None);
     }
 
     #[test]
@@ -397,7 +424,7 @@ mod tests {
         assert_eq!(from_key("lavanda"), "prugna");
         assert_eq!(from_restore_key("lavanda", "rosa"), Some("prugna"));
         for key in ["", "boh", "ROSA"] {
-            assert_eq!(from_key(key), "scuro");
+            assert_eq!(from_key(key), "vetro");
             assert_eq!(from_restore_key(key, "adattivo"), None);
         }
     }

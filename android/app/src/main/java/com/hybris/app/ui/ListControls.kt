@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -35,7 +37,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.hybris.app.i18n.tr
 import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.lightGlass
 import com.hybris.app.ui.theme.Accent
+import com.hybris.app.ui.theme.HybrisThemeState
 import com.hybris.app.ui.theme.OnAccent
 import com.hybris.app.ui.theme.TextPrimary
 
@@ -64,15 +68,17 @@ internal fun ListActions(
     buttons: List<ListAction> = emptyList(),
     description: String = primary.label
 ) {
-    val shape = RoundedCornerShape(18.dp)
+    val glass = HybrisThemeState.choice.glass
+    val shape = if (glass) CircleShape else RoundedCornerShape(18.dp)
     val labelStyle = LocalTextStyle.current.copy(fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
     val measurer = rememberTextMeasurer()
     @Composable fun MainButton(modifier: Modifier) {
+        val enabled = !glass || primary.enabled
         val color = if (primary.active) TextPrimary else OnAccent
         Row(
-            modifier.heightIn(min = 54.dp).clip(shape)
+            modifier.heightIn(min = 54.dp).alpha(if (enabled) 1f else 0.45f).clip(shape)
                 .background(if (primary.active) TextPrimary.copy(alpha = 0.09f) else Accent)
-                .clickable(role = Role.Button, onClick = primary.onClick)
+                .clickable(enabled = enabled, role = Role.Button, onClick = primary.onClick)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically
         ) {
@@ -84,17 +90,20 @@ internal fun ListActions(
             )
         }
     }
-    @Composable fun Squares() {
+    @Composable fun IconButtons() {
         for (button in buttons) {
             val tint = when {
                 button.active -> Accent
-                button.enabled -> TextPrimary
+                glass || button.enabled -> TextPrimary
                 else -> TextPrimary.copy(alpha = 0.45f)
             }
+            val surface = when {
+                button.active -> Modifier.clip(shape).background(Accent.copy(alpha = 0.24f)).border(1.5.dp, Accent, shape)
+                glass -> Modifier.lightGlass()
+                else -> Modifier.clip(shape).background(TextPrimary.copy(alpha = 0.09f))
+            }
             Box(
-                Modifier.size(54.dp).clip(shape)
-                    .background(if (button.active) Accent.copy(alpha = 0.24f) else TextPrimary.copy(alpha = 0.09f))
-                    .then(if (button.active) Modifier.border(1.5.dp, Accent, shape) else Modifier)
+                Modifier.size(54.dp).alpha(if (glass && !button.enabled) 0.45f else 1f).then(surface)
                     .clickable(enabled = button.enabled, role = Role.Button, onClick = button.onClick),
                 contentAlignment = Alignment.Center
             ) { Icon(button.icon, button.label, tint = tint, modifier = Modifier.size(24.dp)) }
@@ -112,12 +121,12 @@ internal fun ListActions(
         if (buttons.isNotEmpty() && maxWidth < 56.dp + labelWidth + 64.dp * buttons.size) {
             Column(verticalArrangement = gap, horizontalAlignment = Alignment.CenterHorizontally) {
                 MainButton(Modifier.fillMaxWidth())
-                Row(horizontalArrangement = gap) { Squares() }
+                Row(horizontalArrangement = gap) { IconButtons() }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = gap, verticalAlignment = Alignment.CenterVertically) {
                 MainButton(Modifier.weight(1f))
-                Squares()
+                IconButtons()
             }
         }
     }

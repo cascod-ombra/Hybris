@@ -3,6 +3,8 @@ package com.hybris.app.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.input.pointer.pointerInput
 import com.hybris.app.ui.components.HybrisIcons
+import com.hybris.app.ui.components.glassGlowHere
+import androidx.compose.foundation.BorderStroke
 import com.hybris.app.ui.theme.pageBackgroundHere
 import com.hybris.app.ui.components.scrollIfLong
 import com.hybris.app.ui.components.TextButton
@@ -54,6 +56,7 @@ import com.hybris.app.data.tags.Tags
 import com.hybris.app.model.Track
 import com.hybris.app.ui.theme.Accent
 import com.hybris.app.ui.theme.CardSurface
+import com.hybris.app.ui.theme.HybrisThemeState
 import com.hybris.app.ui.theme.TextSecondary
 import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.Danger
@@ -88,7 +91,7 @@ fun TagFilterBar(
     var open by rememberSaveable { mutableStateOf(false) }
     val lit = open || filter.isActive
     // pointerInput: un tocco nel vuoto non deve arrivare al brano che scorre sotto.
-    Column(Modifier.fillMaxWidth().pageBackgroundHere().pointerInput(Unit) {}) {
+    Column(Modifier.fillMaxWidth().pageBackgroundHere().glassGlowHere().pointerInput(Unit) {}) {
         Row(
             Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -172,6 +175,7 @@ private fun TagChipRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             items(tags, key = { it }) { tag ->
+                val glass = HybrisThemeState.choice.glass
                 val isOn = tag in selected
                 FilterChip(
                     selected = isOn,
@@ -181,13 +185,16 @@ private fun TagChipRow(
                         { Icon(selectedIcon, null, Modifier.size(16.dp)) }
                     } else null,
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = CardSurface,
+                        containerColor = if (glass) Color.White.copy(alpha = 0.18f) else CardSurface,
                         labelColor = TextPrimary,
                         selectedContainerColor = selectedColor,
                         selectedLabelColor = selectedText,
                         selectedLeadingIconColor = selectedText
                     ),
                     shape = androidx.compose.foundation.shape.CircleShape,
+                    border = if (glass) {
+                        if (isOn) null else BorderStroke(1.2.dp, Color.White.copy(alpha = 0.32f))
+                    } else FilterChipDefaults.filterChipBorder(enabled = true, selected = isOn),
                     modifier = Modifier.height(32.dp)
                 )
             }

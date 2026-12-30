@@ -99,6 +99,14 @@ component GlassButton inherits Rectangle {
     }
 }
 
+component CoverGlow inherits Rectangle {
+    in property <length> radius;
+    in property <length> center-x;
+    in property <length> center-y;
+    in property <color> tint;
+    background: @radial-gradient(circle root.radius at root.center-x root.center-y, root.tint, root.tint.with-alpha(0));
+}
+
 export component AppWindow inherits Window {
     title: "Hybris";
     default-font-family: "Inter";
@@ -294,6 +302,33 @@ export component AppWindow inherits Window {
             width: parent.width - root.side-w;
             height: root.halo-h;
             background: @linear-gradient(180deg, root.halo-top 0%, Theme.background 100%);
+        }
+
+        // Solo alla radice delle schede, nel contenuto a sinistra del pannello del player.
+        if Theme.glass && !root.has-back: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.page-width;
+            height: root.height;
+            property <color> glow: NowPlaying.has-current ? Theme.cover-glow.transparentize(0.66) : transparent;
+            animate glow { duration: 600ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+            CoverGlow {
+                radius: self.width * 0.90;
+                center-x: self.width * 0.10;
+                center-y: self.height * 0.08;
+                tint: parent.glow;
+            }
+            CoverGlow {
+                radius: self.width * 0.75;
+                center-x: self.width * 0.95;
+                center-y: self.height * 0.20;
+                tint: parent.glow.transparentize(0.30);
+            }
+            // Come sul telefono: il colore sta in alto e sfuma nel fondo. In una finestra larga i cerchi
+            // da soli la coprirebbero tutta.
+            Rectangle {
+                background: @linear-gradient(180deg, Theme.background.with-alpha(0) 0%, Theme.background.with-alpha(0) 6%, Theme.background.with-alpha(0.6) 30%, Theme.background 52%);
+            }
         }
 
         // Copertina dietro l'intestazione (DetailBackdrop di Android): scorre con la pagina.

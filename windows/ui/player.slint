@@ -3,7 +3,7 @@
 
 import { Theme, Icons, Bridge } from "theme.slint";
 import { Block } from "blocks.slint";
-import { Icon, Spinner, IconBtn, GlassBar, PlayerActive, PlayPause, Cover, Bar, TextBtn, ScrollText } from "components.slint";
+import { Icon, Spinner, IconBtn, GlassBar, PlayerActive, PlayPause, Cover, Bar, TextBtn, ScrollText, GlassRim } from "components.slint";
 
 export struct LyricLine {
     text: string,
@@ -976,6 +976,8 @@ component PlayerHero inherits Rectangle {
 // Scheda sotto il player (PlayerCard): velo chiaro sul fondo, titolo 16 grassetto, contenuto.
 component PlayerCard inherits VerticalLayout {
     in property <string> title;
+    // Bordo di vetro, solo nel pannello di destra col tema Vetro.
+    in property <bool> glass;
     property <color> bg: #FFFFFF.with-alpha(0.08);
     in property <bool> clickable: true;
     callback clicked();
@@ -992,6 +994,12 @@ component PlayerCard inherits VerticalLayout {
             if (root.clickable) {
                 root.clicked();
             }
+        }
+        if root.glass: GlassRim {
+            radius: parent.border-radius;
+            stroke-width: 1.2px;
+            fill: transparent;
+            stroke: @linear-gradient(180deg, #FFFFFF.with-alpha(0.55) 0%, #FFFFFF.with-alpha(0.14) 45%, #FFFFFF.with-alpha(0.22) 100%);
         }
         ta := TouchArea {
             enabled: root.clickable;
@@ -1276,9 +1284,11 @@ component FullScreenLyrics inherits Rectangle {
 // una mini barra fissa con copertina, titolo e play.
 // "In coda": dopo il testo nel player (come Android), in fondo nel pannello (come Spotify).
 component UpNextCard inherits VerticalLayout {
+    in property <bool> glass;
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.74);
     PlayerCard {
+        glass: root.glass;
         title: @tr("ui" => "In coda");
         clicked => { root.show-queue(); }
         if NowPlaying.up-next.length == 0: Text {
@@ -1310,6 +1320,7 @@ component PlayerCards inherits VerticalLayout {
     callback open-lyrics();
     // Tocco sull’anteprima per aprire il testo a schermo intero.
     PlayerCard {
+        glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Testo");
         clickable: NowPlaying.lyrics-state == 5 || NowPlaying.lyrics-preview.length > 0;
         clicked => {
@@ -1371,9 +1382,11 @@ component PlayerCards inherits VerticalLayout {
         }
     }
     if !root.queue-last: UpNextCard {
+        glass: Theme.glass && root.queue-last;
         show-queue => { root.show-queue(); }
     }
     PlayerCard {
+        glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Artisti e album");
         clickable: false;
         if NowPlaying.links-state == 0: HorizontalLayout {
@@ -1405,9 +1418,11 @@ component PlayerCards inherits VerticalLayout {
         }
     }
     if root.queue-last: UpNextCard {
+        glass: Theme.glass && root.queue-last;
         show-queue => { root.show-queue(); }
     }
     if root.tags: PlayerCard {
+        glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Tag");
         clicked => { NowPlaying.tags-clicked(); }
         Text {
@@ -1565,6 +1580,14 @@ export component NowPlayingPanel inherits Rectangle {
     accessible-role: groupbox;
     accessible-label: @tr("ui" => "In riproduzione");
     TouchArea { }
+    // Col tema Vetro la stessa luce della pagina, sfumata verso il basso.
+    if Theme.glass: Rectangle {
+        y: 0;
+        height: root.height * 0.55;
+        property <color> glow: NowPlaying.has-current ? Theme.cover-glow.transparentize(0.66) : transparent;
+        animate glow { duration: 600ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
+        background: @linear-gradient(180deg, self.glow 0%, self.glow.with-alpha(0) 100%);
+    }
     Flickable {
         // Solo per la prova visiva (HYBRIS_SHOTS): scorre fino alle schede.
         property <length> shots-y: NowPlaying.shots-scroll;
