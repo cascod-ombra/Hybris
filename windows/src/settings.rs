@@ -22,6 +22,8 @@ pub struct Settings {
     pub theme_dark: String,
     #[serde(rename = "theme_light", alias = "themeLight")]
     pub theme_light: String,
+    /// Identificatori stabili condivisi con Android. Una sezione nuova è visibile di base.
+    pub hidden_home_sections: std::collections::BTreeSet<String>,
     /// Volume 0..1, ricordato tra un avvio e l'altro.
     pub volume: f32,
     /// Spazio massimo della cache audio su disco, 0–2048 MB (0 = solo RAM), uno di store::STOPS_MB.
@@ -36,6 +38,9 @@ pub struct Settings {
     pub last_accent: u32,
     /// Pannello In riproduzione a destra (finestra larga): aperto finché non lo chiudi.
     pub side_panel: bool,
+    /// Larghezze preferite in px logici, indipendenti dallo spazio momentaneamente disponibile.
+    pub library_width: u32,
+    pub panel_width: u32,
     /// Grafica: "software" (Leggera, disegna il processore, quella di base) o "gpu" (scheda video,
     /// OpenGL). Con la scheda video il driver OpenGL resta caricato nel processo: misurato nello
     /// stesso giro di pagine 265 MB di RAM privata contro 52 MB, a parità di processore.
@@ -84,12 +89,15 @@ impl Default for Settings {
             theme_follow_system: false,
             theme_dark: theme::DEFAULT_DARK.into(),
             theme_light: "bianco".into(),
+            hidden_home_sections: Default::default(),
             volume: 1.0,
             cache_limit_mb: crate::store::DEFAULT_MB,
             adattivo_once: true,
             vetro_once: true,
             last_accent: 0,
             side_panel: true,
+            library_width: 248,
+            panel_width: 312,
             renderer: "software".into(),
             light_once: true,
             normalize: true,
@@ -234,6 +242,22 @@ mod tests {
     }
 
     #[test]
+    fn hidden_home_sections_survive_restart() {
+        let p = std::env::temp_dir().join(format!("hybris-home-{}.json", fastrand::u64(..)));
+        std::fs::write(&p, r#"{"theme":"indigo"}"#).unwrap();
+        let mut s = Settings::load_from(&p);
+        assert!(s.hidden_home_sections.is_empty());
+        s.hidden_home_sections.extend(["recent".into(), "future".into()]);
+        s.save_to(&p).unwrap();
+        let mut loaded = Settings::load_from(&p);
+        assert_eq!(loaded.hidden_home_sections, s.hidden_home_sections);
+        loaded.hidden_home_sections.remove("recent");
+        loaded.save_to(&p).unwrap();
+        assert_eq!(Settings::load_from(&p).hidden_home_sections, ["future".into()].into());
+        std::fs::remove_file(p).unwrap();
+    }
+
+    #[test]
     fn old_theme_files_and_new_install() {
         let dir = std::env::temp_dir().join(format!("hybris-theme-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
@@ -334,6 +358,9 @@ mod tests {
         let mut s = Settings::load_from(&p);
         assert!(s.library_grid);
         assert_eq!((s.theme.as_str(), s.language.as_str(), s.side_panel), ("vetro", "fr", false));
+        assert_eq!((s.library_width, s.panel_width), (248, 312));
+        s.library_width = 72;
+        s.panel_width = 414;
         // La scelta dell'elenco si salva e si rilegge; poi di nuovo griglia.
         for grid in [false, true] {
             s.library_grid = grid;
@@ -341,6 +368,7 @@ mod tests {
             assert!(std::fs::read_to_string(&p).unwrap().contains(&format!("\"libraryGrid\": {grid}")));
             s = Settings::load_from(&p);
             assert_eq!(s.library_grid, grid);
+            assert_eq!((s.library_width, s.panel_width), (72, 414));
         }
         std::fs::remove_dir_all(&dir).ok();
     }

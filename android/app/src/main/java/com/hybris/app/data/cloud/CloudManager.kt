@@ -66,10 +66,10 @@ class CloudManager(
     private val now: () -> Long = System::currentTimeMillis,
     private val autoDelayMs: Long = 30_000,
     private val retryMs: Long = 5 * 60_000,
-    /** Impostazioni da mettere nel file (tema, qualità audio). */
+    /** Impostazioni da mettere nel file. */
     private val settings: suspend () -> CloudFile.Settings? = { null },
-    /** Applica tema e qualità audio ripristinati; i valori sconosciuti si ignorano. */
-    private val applySettings: suspend (theme: String?, audioQuality: String?) -> Boolean = { _, _ -> false },
+    /** Applica le impostazioni ripristinate; i valori sconosciuti si ignorano. */
+    private val applySettings: suspend (CloudFile.Settings) -> Boolean = { false },
     /** Fuso del giorno locale delle copie. */
     private val zone: ZoneId = ZoneId.systemDefault(),
     /** Ogni quanto si guarda se è cominciato un giorno nuovo. */
@@ -345,7 +345,7 @@ class CloudManager(
                         if (st != null) {
                             settingsDone = true
                             try {
-                                if (applySettings(st.theme, st.audioQuality)) added += tr("impostazioni")
+                                if (applySettings(st)) added += tr("impostazioni")
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {

@@ -978,11 +978,12 @@ component PlayerCard inherits VerticalLayout {
     in property <string> title;
     // Bordo di vetro, solo nel pannello di destra col tema Vetro.
     in property <bool> glass;
+    in property <bool> narrow;
     property <color> bg: #FFFFFF.with-alpha(0.08);
     in property <bool> clickable: true;
     callback clicked();
-    padding-left: 16px;
-    padding-right: 16px;
+    padding-left: root.narrow ? 10px : 16px;
+    padding-right: root.narrow ? 10px : 16px;
     padding-top: 6px;
     padding-bottom: 6px;
     Rectangle {
@@ -1007,7 +1008,7 @@ component PlayerCard inherits VerticalLayout {
             clicked => { root.clicked(); }
         }
         VerticalLayout {
-            padding: 16px;
+            padding: root.narrow ? 12px : 16px;
             spacing: 8px;
             Text {
                 text: root.title;
@@ -1066,18 +1067,55 @@ component UpNextRow inherits Rectangle {
     }
 }
 
+component FollowPill inherits Rectangle {
+    in property <Block> b;
+    in property <color> base;
+    in property <color> mark;
+    callback follow();
+    property <color> ink: !root.b.flag ? root.base.with-alpha(0.35) : root.b.flag2 ? root.mark : root.base;
+    width: fl-text.preferred-width + 32px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: root.b.flag2 ? root.ink : root.ink.with-alpha(0.6);
+    background: fa.has-hover && root.b.flag ? root.base.with-alpha(0.08) : transparent;
+    accessible-role: button;
+    accessible-label: root.b.meta + " " + root.b.title;
+    accessible-enabled: root.b.flag;
+    accessible-action-default => {
+        if (root.b.flag) {
+            root.follow();
+        }
+    }
+    fl-text := Text {
+        text: root.b.meta;
+        color: root.ink;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    fa := TouchArea {
+        enabled: root.b.flag;
+        mouse-cursor: root.b.flag ? pointer : default;
+        clicked => { root.follow(); }
+    }
+}
+
 // Riga di "Artisti e album" (LinkRow di LinksSheet.kt): copertina 56, tonda per gli artisti con
 // Segui (attivo quando è arrivata la pagina dell'artista), ⊕ / ✓ per salvare l'album.
 export component LinkRow inherits Rectangle {
     in property <Block> b;
     // Nella finestra "Artisti e album" (segue il tema); nelle schede del player è sempre scura.
     in property <bool> on-page;
+    // Pannello stretto: copertina piu' piccola e Segui sotto il nome, che cosi' si legge.
+    in property <bool> narrow;
     property <color> ink: root.on-page ? Theme.text : #FFFFFF;
     property <color> muted: root.on-page ? Theme.text-secondary : Theme.dark-text-secondary;
     property <color> mark: root.on-page ? Theme.accent : Theme.dark-accent;
     callback open();
     callback follow();
-    height: 72px;
+    height: root.narrow && root.b.meta != "" ? 96px : 72px;
     border-radius: 8px;
     background: ta.has-hover ? root.ink.with-alpha(0.07) : transparent;
     accessible-role: button;
@@ -1091,15 +1129,18 @@ export component LinkRow inherits Rectangle {
     HorizontalLayout {
         padding-top: 8px;
         padding-bottom: 8px;
-        spacing: 14px;
-        Cover {
-            width: 56px;
-            height: 56px;
-            border-radius: root.b.round ? 28px : 10px;
-            person: root.b.round;
-            on-dark: !root.on-page;
-            source: root.b.cover;
-            url: root.b.cover-url;
+        spacing: root.narrow ? 10px : 14px;
+        VerticalLayout {
+            alignment: center;
+            Cover {
+                width: root.narrow ? 44px : 56px;
+                height: self.width;
+                border-radius: root.b.round ? self.width / 2 : 10px;
+                person: root.b.round;
+                on-dark: !root.on-page;
+                source: root.b.cover;
+                url: root.b.cover-url;
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -1117,38 +1158,24 @@ export component LinkRow inherits Rectangle {
                 font-size: 13px;
                 overflow: elide;
             }
+            if root.narrow && root.b.meta != "": HorizontalLayout {
+                alignment: start;
+                padding-top: 6px;
+                FollowPill {
+                    b: root.b;
+                    base: root.ink;
+                    mark: root.mark;
+                    follow => { root.follow(); }
+                }
+            }
         }
-        if root.b.meta != "": VerticalLayout {
+        if !root.narrow && root.b.meta != "": VerticalLayout {
             alignment: center;
-            Rectangle {
-                property <color> ink: !root.b.flag ? root.ink.with-alpha(0.35) : root.b.flag2 ? root.mark : root.ink;
-                width: fl-text.preferred-width + 32px;
-                height: 32px;
-                border-radius: 16px;
-                border-width: 1px;
-                border-color: root.b.flag2 ? self.ink : self.ink.with-alpha(0.6);
-                background: fa.has-hover && root.b.flag ? root.ink.with-alpha(0.08) : transparent;
-                accessible-role: button;
-                accessible-label: root.b.meta + " " + root.b.title;
-                accessible-enabled: root.b.flag;
-                accessible-action-default => {
-                    if (root.b.flag) {
-                        root.follow();
-                    }
-                }
-                fl-text := Text {
-                    text: root.b.meta;
-                    color: parent.ink;
-                    font-size: 13px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                fa := TouchArea {
-                    enabled: root.b.flag;
-                    mouse-cursor: root.b.flag ? pointer : default;
-                    clicked => { root.follow(); }
-                }
+            FollowPill {
+                b: root.b;
+                base: root.ink;
+                mark: root.mark;
+                follow => { root.follow(); }
             }
         }
         if root.b.icon != Icons.none && root.b.flag: VerticalLayout {
@@ -1169,6 +1196,7 @@ export component LinkRow inherits Rectangle {
             alignment: center;
             IconBtn {
                 icon: root.b.icon;
+                size: root.narrow ? 40px : 48px;
                 icon-size: 28px;
                 tint: root.b.favorite ? root.mark : root.ink;
                 label: root.b.extra;
@@ -1285,9 +1313,11 @@ component FullScreenLyrics inherits Rectangle {
 // "In coda": dopo il testo nel player (come Android), in fondo nel pannello (come Spotify).
 component UpNextCard inherits VerticalLayout {
     in property <bool> glass;
+    in property <bool> narrow;
     callback show-queue();
     property <color> muted: #FFFFFF.with-alpha(0.74);
     PlayerCard {
+        narrow: root.narrow;
         glass: root.glass;
         title: @tr("ui" => "In coda");
         clicked => { root.show-queue(); }
@@ -1315,11 +1345,13 @@ component PlayerCards inherits VerticalLayout {
     in property <bool> tags: true;
     // Pannello: "In coda" in fondo, come "Next in queue" di Spotify.
     in property <bool> queue-last;
+    in property <bool> narrow;
     property <color> muted: #FFFFFF.with-alpha(0.74);
     callback show-queue();
     callback open-lyrics();
     // Tocco sull’anteprima per aprire il testo a schermo intero.
     PlayerCard {
+        narrow: root.narrow;
         glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Testo");
         clickable: NowPlaying.lyrics-state == 5 || NowPlaying.lyrics-preview.length > 0;
@@ -1366,11 +1398,16 @@ component PlayerCards inherits VerticalLayout {
         if NowPlaying.lyrics-preview.length > 0: HorizontalLayout {
             alignment: start;
             Rectangle {
-                width: pill.preferred-width + 36px;
+                min-width: 0px;
+                preferred-width: pill.preferred-width + 36px;
+                max-width: pill.preferred-width + 36px;
                 height: 44px;
                 border-radius: 22px;
                 background: #FFFFFF;
                 pill := Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    overflow: elide;
                     text: @tr("ui" => "Testo a schermo intero");
                     color: #000000;
                     font-size: 14px;
@@ -1382,10 +1419,12 @@ component PlayerCards inherits VerticalLayout {
         }
     }
     if !root.queue-last: UpNextCard {
+        narrow: root.narrow;
         glass: Theme.glass && root.queue-last;
         show-queue => { root.show-queue(); }
     }
     PlayerCard {
+        narrow: root.narrow;
         glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Artisti e album");
         clickable: false;
@@ -1413,15 +1452,18 @@ component PlayerCards inherits VerticalLayout {
         }
         for b[i] in NowPlaying.links: LinkRow {
             b: b;
+            narrow: root.narrow;
             open => { Bridge.act("links", "open", i, 0); }
             follow => { Bridge.act("links", "pill", i, 0); }
         }
     }
     if root.queue-last: UpNextCard {
+        narrow: root.narrow;
         glass: Theme.glass && root.queue-last;
         show-queue => { root.show-queue(); }
     }
     if root.tags: PlayerCard {
+        narrow: root.narrow;
         glass: Theme.glass && root.queue-last;
         title: @tr("ui" => "Tag");
         clicked => { NowPlaying.tags-clicked(); }
@@ -1573,21 +1615,17 @@ export component NowPlayingPanel inherits Rectangle {
     callback show-queue();
     callback open-lyrics();
     property <color> muted: #FFFFFF.with-alpha(0.74);
+    // Sotto la larghezza di partenza (312): con quella predefinita il pannello non cambia.
+    property <bool> narrow: root.width < 312px;
     border-radius: 12px;
     clip: true;
     // Fondo piatto e un po' più chiaro della pagina, come la colonna di Spotify (#121212 su nero).
-    background: Theme.dark-background.mix(#FFFFFF, 0.95);
+    // Col tema Vetro il fondo è quello della Home, con la sua luce: lo mette app.slint sotto.
+    in property <bool> lit;
+    background: Theme.glass || root.lit ? transparent : Theme.dark-background.mix(#FFFFFF, 0.95);
     accessible-role: groupbox;
     accessible-label: @tr("ui" => "In riproduzione");
     TouchArea { }
-    // Col tema Vetro la stessa luce della pagina, sfumata verso il basso.
-    if Theme.glass: Rectangle {
-        y: 0;
-        height: root.height * 0.55;
-        property <color> glow: NowPlaying.has-current ? Theme.cover-glow.transparentize(0.66) : transparent;
-        animate glow { duration: 600ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
-        background: @linear-gradient(180deg, self.glow 0%, self.glow.with-alpha(0) 100%);
-    }
     Flickable {
         // Solo per la prova visiva (HYBRIS_SHOTS): scorre fino alle schede.
         property <length> shots-y: NowPlaying.shots-scroll;
@@ -1684,7 +1722,7 @@ export component NowPlayingPanel inherits Rectangle {
                             width: parent.width;
                             text: NowPlaying.title;
                             color: #FFFFFF;
-                            font-size: 24px;
+                            font-size: root.narrow ? 20px : 24px;
                             font-weight: 700;
                             letter-spacing: -0.3px;
                         }
@@ -1712,6 +1750,7 @@ export component NowPlayingPanel inherits Rectangle {
                     IconBtn {
                         icon: Icons.add-circle;
                         label: @tr("ui" => "Aggiungi a una playlist");
+                        size: root.narrow ? 40px : 48px;
                         tint: #FFFFFF;
                         clicked => { NowPlaying.add-to-playlist(); }
                     }
@@ -1720,6 +1759,7 @@ export component NowPlayingPanel inherits Rectangle {
                     alignment: center;
                     IconBtn {
                         icon: NowPlaying.favorite ? Icons.heart-solid : Icons.heart;
+                        size: root.narrow ? 40px : 48px;
                         tint: NowPlaying.favorite ? Theme.dark-accent : #FFFFFF;
                         label: NowPlaying.favorite ? @tr("ui" => "Togli dai preferiti") : @tr("ui" => "Aggiungi ai preferiti");
                         clicked => { NowPlaying.favorite-clicked(); }
@@ -1729,6 +1769,7 @@ export component NowPlayingPanel inherits Rectangle {
             PlayerCards {
                 tags: false;
                 queue-last: true;
+                narrow: root.narrow;
                 show-queue => { root.show-queue(); }
                 open-lyrics => { root.open-lyrics(); }
             }

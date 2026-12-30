@@ -144,6 +144,7 @@ import com.hybris.app.ui.theme.AppBackground
 import com.hybris.app.ui.theme.TextSecondary
 import com.hybris.app.ui.theme.TextPrimary
 import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.Appearance
 import com.hybris.app.ui.theme.HybrisDarkTheme
 import com.hybris.app.ui.theme.IdleCover
 import com.hybris.app.ui.theme.COVER_FADE_MS
@@ -710,22 +711,35 @@ private fun HomeScreen(
     onOpenHistory: () -> Unit
 ) {
     val followedIds by viewModel.followedIds.collectAsStateWithLifecycle()
-    val allReleases by viewModel.newReleases.collectAsStateWithLifecycle()
-    // Controllo delle uscite quando si apre la Home: parte solo per gli artisti non controllati da 6 ore.
-    LaunchedEffect(followedIds.size) { if (followedIds.isNotEmpty()) viewModel.refreshReleases() }
     val recent by viewModel.recent.collectAsStateWithLifecycle()
-    // Filtro in alto, come su Spotify: Tutto, solo playlist o solo brani.
     var filter by rememberSaveable { mutableStateOf(HomeFilter.ALL) }
-    val showPlaylists = filter != HomeFilter.TRACKS
-    val showTracks = filter != HomeFilter.PLAYLISTS
-    val rows = if (showTracks && followedIds.isNotEmpty()) releaseRows(allReleases, home = true) else null
-    // Scorciatoie in alto (griglia a due colonne): le prime 8 playlist.
-    val shortcuts = playlists.take(8)
-    val others = playlists.drop(8)
+    val content = HomeContent(filter, Appearance.hiddenHomeSections)
+    val rows = if (content.needsReleases && followedIds.isNotEmpty()) {
+        // Le due righe condividono il controllo degli artisti (al massimo ogni 6 ore).
+        val latest = HomeSection.RELEASES in content
+        LaunchedEffect(followedIds, latest) { viewModel.refreshReleases(latest) }
+        val allReleases by viewModel.newReleases.collectAsStateWithLifecycle()
+        releaseRows(allReleases, home = true)
+    } else null
+    val weekly = if (HomeSection.WRAPPED in content) {
+        androidx.compose.runtime.produceState<com.hybris.app.data.stats.StatsSummary?>(null) {
+            value = runCatching { viewModel.suggestedWrapped() }.getOrNull()
+        }.value
+    } else null
+    val sections = content.rows(playlists.size, recent.isNotEmpty(), weekly != null, followedIds.isNotEmpty(), !rows?.coming.isNullOrEmpty())
+    val shortcuts = playlists.take(content.shortcutCount)
+    val others = playlists.drop(content.shortcutCount)
+    val welcome = if (recent.isEmpty() && playlists.isEmpty() && followedIds.isEmpty()) {
+        val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+        val offline by viewModel.offline.collectAsStateWithLifecycle()
+        val personal by viewModel.personalHere.collectAsStateWithLifecycle()
+        val shelf by viewModel.podcastLibrary.shelf.collectAsStateWithLifecycle()
+        favorites.isEmpty() && offline.isEmpty() && personal.isEmpty() && shelf.shows.isEmpty() && shelf.episodes.isEmpty()
+    } else false
 
     LazyColumn(contentPadding = PaddingValues(bottom = 16.dp + com.hybris.app.ui.components.LocalBarInset.current)) {
         item { HomeHeader(filter) { filter = it } }
-        if (shortcuts.isNotEmpty() && showPlaylists) {
+        if (HomeSection.SHORTCUTS in sections) {
             item {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     shortcuts.chunked(2).forEach { pair ->
@@ -741,8 +755,8 @@ private fun HomeScreen(
                 }
             }
         }
-        if (filter == HomeFilter.ALL) item { WrappedBanners(viewModel) }
-        if (recent.isNotEmpty() && showTracks) {
+        if (weekly != null) item { WrappedBanners(viewModel, weekly) }
+        if (HomeSection.RECENT in sections) {
             item { SectionTitle(tr("Ascoltati di recente"), onMore = onOpenHistory) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -757,8 +771,8 @@ private fun HomeScreen(
                 }
             }
         }
-        if (rows != null) {
-            upcomingRow(rows, withArtist = true, open = onOpenAlbum)
+        if (rows != null && HomeSection.UPCOMING in sections) upcomingRow(rows, withArtist = true, open = onOpenAlbum)
+        if (rows != null && HomeSection.RELEASES in sections) {
             val releases = rows.latest
             item { SectionTitle(tr("Nuove uscite per te")) }
             item {
@@ -781,14 +795,16 @@ private fun HomeScreen(
                 }
             }
         }
-        if (showPlaylists) {
+        if (HomeSection.LOCAL in sections) {
             val (country, local) = trendsCountry(com.hybris.app.i18n.I18n.trendsCountry)
             item { SectionTitle(tr(country)) }
             item { TrendRow(local, viewModel, onOpenYtPlaylist) }
+        }
+        if (HomeSection.GLOBAL in sections) {
             item { SectionTitle(tr("Tendenze nel mondo")) }
             item { TrendRow(TRENDS_GLOBAL, viewModel, onOpenYtPlaylist) }
         }
-        if (others.isNotEmpty() && showPlaylists) {
+        if (HomeSection.PLAYLISTS in sections) {
             item { SectionTitle(tr("Le tue playlist")) }
             item {
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -802,7 +818,7 @@ private fun HomeScreen(
                 }
             }
         }
-        if (recent.isEmpty() && playlists.isEmpty()) {
+        if (welcome) {
             item {
                 EmptyState(
                     tr("Benvenuto in Hybris"),
@@ -822,6 +838,13 @@ private fun HomeScreen(
                         Text(tr("Importa playlist"), color = TextPrimary)
                     }
                 }
+            }
+        } else if (sections.isEmpty()) {
+            item {
+                EmptyState(
+                    tr("Nessuna sezione da mostrare"),
+                    tr("Scegli cosa vedere in Impostazioni › Aspetto › Sezioni della Home.")
+                )
             }
         }
     }
@@ -925,11 +948,7 @@ private fun TrendRow(
     }
 }
 
-private enum class HomeFilter(private val labelIt: String) { ALL("Tutto"), PLAYLISTS("Playlist"), TRACKS("Brani");
-
-    // Tradotto quando si legge: la lingua può cambiare con l'app aperta.
-    val label: String get() = tr(labelIt)
-}
+internal fun localTrendsTitle() = trendsCountry(com.hybris.app.i18n.I18n.trendsCountry).first
 
 /** In alto: il logo a sinistra (nel colore del tema) e il selettore dei filtri esattamente al centro. */
 @Composable
@@ -977,7 +996,8 @@ private fun ShortcutCard(coverUrl: String?, title: String, modifier: Modifier = 
     Row(
         modifier
             .height(56.dp)
-            .then(if (HybrisThemeState.choice.glass) Modifier.lightGlass(shape) else Modifier.clip(shape).background(CardSurface))
+            .clip(shape)
+            .background(if (HybrisThemeState.choice.glass) Color.White.copy(alpha = 0.08f) else CardSurface)
             .clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {

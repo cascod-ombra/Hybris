@@ -227,8 +227,14 @@ impl App {
         let on = !self.lib.is_following(&a.id);
         self.lib.set_following(&a.id, &a.name, image, on);
         if on {
-            self.toast(tf!("Segui {}: le sue uscite in Home", a.name));
-            self.check_artist_releases(a.id.clone());
+            self.toast(if self.settings.hidden_home_sections.contains(super::home::RELEASES) {
+                tf!("Ora segui {0}", a.name)
+            } else {
+                tf!("Segui {}: le sue uscite in Home", a.name)
+            });
+            if self.home_needs_releases() {
+                self.check_artist_releases(a.id.clone());
+            }
         } else {
             self.rel.forget(&a.id);
             self.toast(tf!("Non segui più {}", a.name));

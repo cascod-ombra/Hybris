@@ -80,7 +80,7 @@ fn reduced_file_keeps_playlists_favourites_and_history() {
 fn file_round_trip_and_old_readers() {
     let r = file::reduce(&library());
     let dev = Device { platform: "windows".into(), id: "abcdef012345".into(), name: "PC".into() };
-    let prefs = Prefs { theme: "lavanda".into(), audio_quality: "DATA_SAVER".into() };
+    let prefs = Prefs { theme: "lavanda".into(), audio_quality: "DATA_SAVER".into(), hidden_home_sections: Some(["recent".into(), "mixes".into()].into()) };
     let bytes = file::encode(&r, &dev, &prefs);
     let dec = file::decode(&bytes).unwrap();
     let (back, d) = (dec.snap, dec.device);
@@ -96,6 +96,11 @@ fn file_round_trip_and_old_readers() {
     assert_eq!(v["kind"], "onedrive");
     assert_eq!(v["settings"]["theme"], "lavanda");
     assert_eq!(v["settings"]["audioQuality"], "DATA_SAVER");
+    assert_eq!(v["settings"]["hiddenHomeSections"], serde_json::json!(["mixes", "recent"]));
+    let visible = Prefs { hidden_home_sections: Some(Default::default()), ..Default::default() };
+    assert_eq!(file::decode(&file::encode(&r, &dev, &visible)).unwrap().prefs, Some(visible));
+    let legacy: Prefs = serde_json::from_str(r#"{"theme":"indigo"}"#).unwrap();
+    assert_eq!(legacy.hidden_home_sections, None);
     // Senza impostazioni non si scrive "settings" e chi legge non trova niente.
     let plain = file::encode(&r, &dev, &Prefs::default());
     assert!(!std::str::from_utf8(&plain).unwrap().contains("settings"));

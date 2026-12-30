@@ -4,6 +4,7 @@
 
 mod accent;
 mod arrival;
+mod home;
 mod backdrop;
 pub(crate) mod sleep;
 mod actions;
@@ -224,6 +225,8 @@ pub(crate) struct App {
     layout: u32,
     /// Pagine aperte sopra la scheda, con la posizione di scorrimento di quella sotto.
     pub stack: Vec<(Page, Spot)>,
+    forward: Vec<(Page, Spot)>,
+    sidebar: List,
     pub search: SearchView,
     pub libv: LibraryView,
     pub page: List,
@@ -258,6 +261,8 @@ pub(crate) struct App {
     pub cloud: cloud::CloudView,
     /// Filtro della Home: 0 Tutto, 1 Playlist, 2 Brani.
     pub home_filter: u8,
+    /// Anche i tentativi in attesa devono fermarsi se si nasconde la sezione.
+    home_requests: HashMap<&'static str, Arc<std::sync::atomic::AtomicBool>>,
     /// Colore della copertina in riproduzione: mini player e tema Adattivo (accent.rs).
     pub accent: RefCell<accent::AccentAnim>,
     /// Chiaro o scuro di Windows, per «Segui il sistema».
@@ -560,7 +565,9 @@ impl App {
     pub fn open(&mut self, p: Page) {
         let spot = self.spot();
         self.save_y();
+        self.forward.clear();
         self.stack.push((p, spot));
+        self.ui.invoke_focus_keys();
         // Come closeKeyboard() di Android: aprendo una pagina il campo di Cerca non è più attivo.
         self.search.focused = false;
         self.close_overlays();
@@ -579,12 +586,34 @@ impl App {
     }
 
     pub fn back(&mut self) {
-        if let Some((_, spot)) = self.stack.pop() {
+        let current = self.spot();
+        if let Some((page, spot)) = self.stack.pop() {
+            if !matches!(&page, Page::Local(v) if self.lib.playlist(&v.uid).is_none()) {
+                self.forward.push((page, current));
+            }
             self.restore_position(spot);
         }
     }
 
+    fn forward(&mut self) {
+        let Some((page, spot)) = self.forward.pop() else { return };
+        let current = self.spot();
+        self.save_y();
+        self.search.focused = false;
+        self.stack.push((page, current));
+        self.ui.invoke_focus_keys();
+        self.restore_position(spot);
+        // I risultati asincroni aggiornano solo le pagine ancora nello stack.
+        if matches!(self.stack.last().map(|(p, _)| p),
+            Some(Page::Artist(ArtistView { load: Load::Loading, .. }) | Page::Album { load: Load::Loading, .. }
+                | Page::YtList { load: Load::Loading, .. } | Page::Podcast { load: Load::Loading, .. }
+                | Page::Disco { load: Load::Loading, .. } | Page::Category { .. })) {
+            self.load_top();
+        }
+    }
+
     pub fn set_tab(&mut self, t: usize) {
+        self.forward.clear();
         if t == self.tab && self.stack.is_empty() {
             // Seconda pressione sulla scheda: torna in cima.
             self.render_scrolled(0.0);
@@ -681,6 +710,16 @@ impl App {
         built.bottom_inset(self.now.queue.current.is_some() || (diag::shots() && self.np().get_has_current()));
         let ui = self.ui.clone_strong();
         self.ui.set_has_back(!self.stack.is_empty());
+        self.ui.set_has_forward(!self.forward.is_empty());
+        self.render_sidebar();
+        let local = match self.stack.last() {
+            Some((Page::Local(v), _)) if v.searching => Some(v.query.as_str()),
+            _ => None,
+        };
+        let query = if self.tab == 1 && self.stack.is_empty() { self.search.query.as_str() } else { "" };
+        if self.ui.get_global_query() != query { self.ui.set_global_query(query.into()); }
+        let field = local.unwrap_or(query);
+        if self.ui.get_field_text() != field { self.ui.set_field_text(field.into()); }
         self.ui.set_back_title(built.back_title.as_str().into());
         let icons = self.ui.global::<Icons>();
         let actions: Vec<Card> = built.back_actions.iter().map(|c| model::to_card(c, &icons, covers::SMALL)).collect();
@@ -702,7 +741,7 @@ impl App {
         self.page.sync(built.blocks, built.acts, &ui);
         // Righe ricreate: il comando che aveva il focus non c'è più e la tastiera (Spazio, Esc,
         // Ctrl+frecce) resterebbe muta. Le finestre aperte tengono il loro.
-        if (was_settings || self.ui.get_settings_page()) && rows != self.page.data.len() && self.dialog.is_none() {
+        if (was_settings || self.ui.get_settings_page()) && rows != self.page.data.len() && self.dialog.is_none() && !(self.tab == 1 && self.stack.is_empty()) {
             self.ui.invoke_focus_keys();
         }
         self.dock.sync(built.dock, built.dock_acts, &ui);
@@ -848,6 +887,7 @@ impl App {
             self.render();
         }
         self.page.cover_arrived(&url, &ui);
+        self.sidebar.cover_arrived(&url, &ui);
         self.fixed.cover_arrived(&url, &ui);
         if entry.image.size().width > 0 && self.backdrop.wants(&url) {
             self.apply_backdrop();
@@ -927,6 +967,8 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
     covers::set_scale(ui.window().scale_factor());
     ui.global::<NowPlaying>().set_volume(settings.volume.clamp(0.0, 1.0));
     ui.set_side_open(settings.side_panel);
+    ui.set_library_width(settings.library_width as f32);
+    ui.set_panel_width(settings.panel_width as f32);
     let system_dark = crate::win::system_dark();
     let key = settings.active_theme(system_dark);
     let accent = accent::AccentAnim::new(settings.last_accent, key);
@@ -953,6 +995,8 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
         library_position: None,
         layout: 0,
         stack: Vec::new(),
+        forward: Vec::new(),
+        sidebar: List::new(),
         search: SearchView {
             query: String::new(),
             filter: SearchFilter::All,
@@ -991,11 +1035,13 @@ fn create_app(http: ureq::Agent, repo: Arc<ConfigRepository>) -> Result<App, sli
         cast: Default::default(),
         cloud: cloud_view,
         home_filter: 0,
+        home_requests: Default::default(),
         accent: RefCell::new(accent),
         system_dark,
         dark_overlay: false,
     };
     ui.set_page_blocks(app.page.rc());
+    ui.set_library_rows(app.sidebar.rc());
     ui.set_fixed_blocks(app.fixed.rc());
     ui.set_dock_blocks(app.dock.rc());
     ui.set_queue_blocks(app.queue_list.rc());
@@ -1495,7 +1541,7 @@ fn shots(ui: &AppWindow, dir: PathBuf) {
 }
 
 fn hook_window(tries: u32) {
-    slint::Timer::single_shot(Duration::from_millis(100), move || {
+    slint::Timer::single_shot(if tries == 50 { Duration::ZERO } else { Duration::from_millis(100) }, move || {
         let changed = || {
             // Dopo il messaggio di Windows, non dentro.
             let _ = slint::invoke_from_event_loop(|| with_app(|app| app.system_theme_changed(crate::win::system_dark())));
@@ -1508,7 +1554,35 @@ fn hook_window(tries: u32) {
 
 /// Collega i callback di Slint allo stato.
 fn wire(ui: &AppWindow) {
-    ui.on_tab_clicked(|t| with_app(move |app| app.set_tab(t as usize)));
+    ui.on_window_command(crate::win::window_command);
+    ui.on_caption_areas(crate::win::caption_areas);
+    ui.invoke_report_caption();
+    ui.on_tab_clicked(|t| with_app(move |app| {
+        app.ui.invoke_focus_keys();
+        app.set_tab(t as usize);
+    }));
+    ui.on_forward(|| with_app(|app| app.forward()));
+    ui.on_browse(|| with_app(|app| {
+        app.set_tab(1);
+        app.search.focused = false;
+        app.field_edited(String::new());
+        app.ui.set_page_y(0.);
+    }));
+    ui.on_global_focus(|focused| with_app(move |app| {
+        if focused && (app.tab != 1 || !app.stack.is_empty()) {
+            app.set_tab(1);
+            // Fuori da Cerca il campo si vede vuoto: la ricerca di prima torna tutta selezionata,
+            // così ciò che si scrive la sostituisce invece di accodarsi.
+            app.ui.set_global_select_serial(app.ui.get_global_select_serial().wrapping_add(1));
+        }
+        app.field_focus_changed(focused);
+    }));
+    ui.on_library_filter(|| with_app(|app| app.render_sidebar()));
+    ui.on_save_widths(|| with_app(|app| {
+        app.settings.library_width = app.ui.get_library_width().round() as u32;
+        app.settings.panel_width = app.ui.get_panel_width().round() as u32;
+        app.save_settings();
+    }));
     // Connect dal mini player: dove suona la musica (questo PC o un telefono).
     ui.on_connect_clicked(|| with_app(|app| app.open_devices()));
     ui.on_back(|| with_app(|app| app.back()));
@@ -1625,6 +1699,7 @@ mod tests {
         settings_ui::check_settings(&mut app, settle);
         let tracks: Vec<_> = (0..20).map(|i| Track { id: format!("id{i}"), title: format!("Brano {i}"), ..Default::default() }).collect();
         let uid = app.lib.create_playlist("Test", "local", None, &tracks);
+        home::check_home_sections(&mut app);
         let mut filter = TagFilter::default();
         filter.toggle_include("Rock");
         app.lib.add_tags(&tracks[1..3], &["Rock".into()]);
@@ -1767,6 +1842,116 @@ mod tests {
         crate::playlistcover::set(&uid, std::path::Path::new("cover.jpg")).unwrap();
         assert!(crate::playlistcover::get(&uid).is_some());
         crate::searchhist::save(&crate::searchhist::path(), &[]).unwrap();
+
+        // Stesso percorso dell'app, con mouse e tastiera inviati al renderer in memoria.
+        app.close_overlays();
+        app.set_tab(0);
+        ui.set_side_open(true);
+        app.np().set_has_current(true);
+        wire(&ui);
+        APP.with(|cell| *cell.borrow_mut() = Some(app));
+        let size = |w| {
+            ui.window().set_size(slint::LogicalSize::new(w, 800.));
+            settle();
+        };
+        let pointer = |x, end, y| {
+            use platform::WindowEvent::*;
+            let pos = |x| slint::LogicalPosition::new(x, y);
+            let button = platform::PointerEventButton::Left;
+            ui.window().dispatch_event(PointerPressed { position: pos(x), button });
+            if end != x {
+                for step in 1..=4 {
+                    ui.window().dispatch_event(PointerMoved { position: pos(x + (end - x) * step as f32 / 4.) });
+                }
+            }
+            ui.window().dispatch_event(PointerReleased { position: pos(end), button });
+            settle();
+        };
+        let click = |x, y| pointer(x, x, y);
+        let type_char = |c: &str| {
+            ui.window().dispatch_event(platform::WindowEvent::KeyPressed { text: c.into() });
+            ui.window().dispatch_event(platform::WindowEvent::KeyReleased { text: c.into() });
+            settle();
+        };
+        size(1400.);
+        assert_eq!((ui.get_library_w(), ui.get_side_w(), ui.get_page_width()), (0., 312., 1064.));
+        pointer(1076., 976., 300.);
+        assert_eq!(ui.get_side_w(), 412.);
+        with_app(|app| assert_eq!(app.settings.panel_width, 412));
+        for w in [1024., 1023., 360., 1024., 1400.] {
+            size(w);
+            assert_eq!(ui.get_side_shown(), w >= 1024.);
+            if w < 1024. {
+                assert_eq!((ui.get_page_x(), ui.get_page_width()), (0., w));
+            } else {
+                assert!(ui.get_page_width() >= 480. && ui.get_side_w() >= 240.);
+            }
+        }
+        let actions = std::rc::Rc::new(RefCell::new(Vec::new()));
+        let received = actions.clone();
+        ui.on_window_command(move |command| received.borrow_mut().push(command));
+        for w in [1400., 360.] {
+            size(w);
+            for offset in [115., 69., 23.] { click(w - offset, 16.); }
+        }
+        assert_eq!(*actions.borrow(), [0, 1, 2, 0, 1, 2]);
+
+        // Spazio arriva al player: i tasti sono vivi e il cursore non è rimasto in un campo.
+        let toggles = std::rc::Rc::new(std::cell::Cell::new(0));
+        let counted = toggles.clone();
+        ui.global::<NowPlaying>().on_toggle(move || counted.set(counted.get() + 1));
+        let space = |why: &str| {
+            let before = toggles.get();
+            type_char(" ");
+            assert_eq!(toggles.get(), before + 1, "Spazio muto: {why}");
+        };
+        let text = |s: &str| s.chars().for_each(|c| type_char(&c.to_string()));
+        // La ricerca è il campo dentro la pagina Cerca, anche nella finestra larga.
+        size(1400.);
+        with_app(|app| app.set_tab(1));
+        settle();
+        click(500., 106.);
+        type_char("z");
+        assert!(ui.get_field_text().contains('z'), "campo di Cerca non preso");
+        ui.invoke_tab_clicked(0);
+        settle();
+        space("dopo Cerca");
+        // Player e coda si chiudono con Esc.
+        for queue in [false, true] {
+            if queue { ui.set_show_queue(true) } else { ui.set_show_full(true) }
+            settle();
+            space("player o coda");
+            type_char(&SharedString::from(platform::Key::Escape));
+            assert!(!ui.get_show_queue() && !ui.get_show_full());
+        }
+        // Una finestra aperta: Esc la chiude, il suo campo scrive.
+        with_app(|app| app.open_dialog(actions::Dialog::DeletePlaylist { uid: "nessuna".into(), name: "x".into() }));
+        settle();
+        type_char(&SharedString::from(platform::Key::Escape));
+        assert!(!ui.global::<DialogState>().get_open());
+        with_app(|app| app.open_dialog(actions::Dialog::NewPlaylist { tracks: Vec::new(), move_from: None }));
+        settle();
+        text("n");
+        assert_eq!(ui.global::<DialogState>().get_text(), "n");
+        with_app(|app| app.close_dialog());
+        settle();
+        // Con un menu aperto la fascia del titolo non trascina e il clic lì lo chiude.
+        let caption = std::rc::Rc::new(std::cell::Cell::new(-1.));
+        let reported = caption.clone();
+        ui.on_caption_areas(move |height, _, _, _, _| reported.set(height));
+        ui.global::<MenuState>().set_open(true);
+        settle();
+        assert_eq!(caption.get(), 0.);
+        click(200., 16.);
+        assert!(!ui.global::<MenuState>().get_open());
+        assert_eq!(caption.get(), 32.);
+        // Il pannello destro si stringe fino a 240 e la misura resta salvata.
+        size(1400.);
+        let divider = ui.get_page_x() + ui.get_page_width() + 4.;
+        pointer(divider, 1390., 300.);
+        assert_eq!(ui.get_side_w(), 240.);
+        with_app(|app| assert_eq!(app.settings.panel_width, 240));
+        APP.with(|cell| cell.borrow_mut().take());
     }
 
     #[test]
@@ -1836,7 +2021,7 @@ mod tests {
             ui.window().take_snapshot().unwrap();
         };
         let click = |x, y| {
-            let position = slint::LogicalPosition::new(x, y);
+            let position = slint::LogicalPosition::new(x, y + ui.get_title_h());
             let button = PointerEventButton::Left;
             ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
             ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
@@ -1879,14 +2064,14 @@ mod tests {
         };
         // Il cambio di lato di un pixel non deve spostare di nuovo il layout al frame successivo.
         for w in [699., 700., 701., 700., 699., 701.] {
-            ui.window().set_size(slint::LogicalSize::new(w, 700.));
+            ui.window().set_size(slint::LogicalSize::new(w, 732.));
             for _ in 0..2 {
                 draw();
                 assert_eq!(np.invoke_landscape(w, 700.), w > 700.);
                 if w > 700. { check(530., 393., "toggle"); } else { check(350., 598., "toggle"); }
             }
         }
-        ui.window().set_size(slint::LogicalSize::new(1280., 860.));
+        ui.window().set_size(slint::LogicalSize::new(1280., 896.));
         draw();
         for (x, y, name) in [
             (692., 507., "shuffle"), (814., 507., "prev"), (951., 507., "toggle"),
@@ -1938,7 +2123,7 @@ mod tests {
         np.set_lyrics_current(5);
         assert_eq!(clicked(), 5, "testo nuovo a brano iniziato");
         ui.global::<Theme>().set_fading(false);
-        ui.window().set_size(slint::LogicalSize::new(360., 800.));
+        ui.window().set_size(slint::LogicalSize::new(360., 836.));
         np.set_speed_label("1,5×".into());
         np.set_sleep_label("15:00".into());
         draw();
@@ -1947,7 +2132,7 @@ mod tests {
         check(80., 766., "timer");
         hit.set("");
         ui.window().dispatch_event(WindowEvent::PointerScrolled {
-            position: slint::LogicalPosition::new(240., 766.), delta_x: 0., delta_y: -24.,
+            position: slint::LogicalPosition::new(240., 766. + ui.get_title_h()), delta_x: 0., delta_y: -24.,
         });
         assert_eq!(hit.get(), "volume", "rotella sulla barra stretta");
         hit.set("");
@@ -1982,7 +2167,7 @@ mod tests {
         };
         let top = frame();
         ui.window().dispatch_event(WindowEvent::PointerScrolled {
-            position: slint::LogicalPosition::new(180., 400.), delta_x: 0., delta_y: -333.,
+            position: slint::LogicalPosition::new(180., 400. + ui.get_title_h()), delta_x: 0., delta_y: -333.,
         });
         assert!(frame() != top, "la rotella non ha mosso il testo");
         np.set_lyrics_serial(3);
@@ -2013,18 +2198,18 @@ mod tests {
         check(100., 96., "play");
         check(100., 96., "play");
         check(278., 96., "remove");
-        let position = slint::LogicalPosition::new(100., 96.);
+        let position = slint::LogicalPosition::new(100., 96. + ui.get_title_h());
         let button = PointerEventButton::Right;
         ui.window().dispatch_event(WindowEvent::PointerPressed { position, button });
         ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
         assert_eq!(hit.get(), "menu");
         let button = PointerEventButton::Left;
-        ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(334., 96.), button });
+        ui.window().dispatch_event(WindowEvent::PointerPressed { position: slint::LogicalPosition::new(334., 96. + ui.get_title_h()), button });
         for y in [110., 130., 148.] {
-            ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(334., y) });
+            ui.window().dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(334., y + ui.get_title_h()) });
             draw();
         }
-        let position = slint::LogicalPosition::new(334., 160.);
+        let position = slint::LogicalPosition::new(334., 160. + ui.get_title_h());
         ui.window().dispatch_event(WindowEvent::PointerMoved { position });
         ui.window().dispatch_event(WindowEvent::PointerReleased { position, button });
         assert_eq!(hit.get(), "move");
@@ -2065,13 +2250,13 @@ mod tests {
         platform::set_platform(Box::new(Headless(clock.clone()))).unwrap();
         let ui = AppWindow::new().unwrap();
         ui.show().unwrap();
-        ui.window().set_size(slint::LogicalSize::new(400., 800.));
+        ui.window().set_size(slint::LogicalSize::new(400., 836.));
         let sample = |ms| {
             clock.set(clock.get() + ms);
             platform::update_timers_and_animations();
             let frame = ui.window().take_snapshot().unwrap();
             [(40, 64), (380, 160), (200, 520)].map(|(x, y)| {
-                let px = frame.as_slice()[y * 400 + x];
+                let px = frame.as_slice()[(y + ui.get_title_h() as usize) * 400 + x];
                 px.r as i32 - px.g as i32
             })
         };
@@ -2097,6 +2282,46 @@ mod tests {
             let before = sample(600);
             t.set_cover_glow(color(Rgb(0, 255, 0)));
             assert_eq!(sample(600), before, "{key}");
+        }
+        // Finestra larga: il pannello ha la stessa luce del riquadro centrale, alla
+        // stessa altezza. Si confrontano punti senza contenuto, a 3 px dai bordi.
+        ui.window().set_size(slint::LogicalSize::new(1280., 836.));
+        ui.set_side_open(true);
+        apply_palette(&ui, &theme::palette("vetro"), false, false);
+        t.set_cover_glow(color(Rgb(255, 0, 0)));
+        {
+            sample(600);
+            let frame = ui.window().take_snapshot().unwrap();
+            let at = |x: f32, y: f32| {
+                let px = frame.as_slice()[y as usize * 1280 + x as usize];
+                [px.r as i32, px.g as i32, px.b as i32]
+            };
+            let (center, width) = (ui.get_page_x(), ui.get_page_width());
+            assert!(ui.get_side_shown());
+            for down in [30., 150., 300., 600.] {
+                let y = ui.get_title_h() + down;
+                for (side, middle) in [(1280. - 8. - 3., center + width - 3.)] {
+                    let (a, b) = (at(side, y), at(middle, y));
+                    assert!((0..3).all(|i| (a[i] - b[i]).abs() <= 3), "a {side},{y}: {a:?} invece di {b:?}");
+                }
+            }
+            let lit = at(1269., ui.get_title_h() + 30.);
+            assert!(lit[0] - lit[1] > 40, "luce assente a lato: {lit:?}");
+        }
+        for (key, ..) in theme::THEMES {
+            // L'Adattivo sfumato ha un suo alone al centro, che non dipende da questa luce.
+            if key == "vetro" { continue; }
+            apply_palette(&ui, &theme::palette(key), false, false);
+            let sides = || {
+                let frame = ui.window().take_snapshot().unwrap();
+                [11, 1269].map(|x| { let px = frame.as_slice()[(ui.get_title_h() as usize + 30) * 1280 + x]; [px.r, px.g, px.b] })
+            };
+            t.set_cover_glow(color(Rgb(255, 0, 0)));
+            sample(600);
+            let before = sides();
+            t.set_cover_glow(color(Rgb(0, 255, 0)));
+            sample(600);
+            assert_eq!(sides(), before, "{key}");
         }
         ui.hide().unwrap();
     }
@@ -2136,17 +2361,21 @@ mod tests {
         };
         for width in [360.0, 1280.0] {
             ui.window().set_size(slint::LogicalSize::new(width, 860.0));
-            let page = if ui.get_side_shown() { width * 0.72 } else { width };
+            let page = ui.get_page_width();
+            let x = ui.get_page_x();
+            let dy = if ui.get_side_wide() { -8. } else { 0. };
             // Barra a 20 dp dal bordo, progressione rientrata di altri 14.
             for fraction in [0.01, 0.5, 0.99] {
-                click(34.0 + (page - 68.0) * fraction, 780.0);
+                click(x + 34.0 + (page - 68.0) * fraction, 780.0 + dy);
                 assert_eq!(seek.get(), -1.0);
                 assert!(ui.get_show_full());
                 ui.set_show_full(false);
             }
-            for i in 0..4 {
-                click(24.0 + (page - 48.0) * (i as f32 + 0.5) / 4.0, 822.0);
-                assert_eq!(tab.get(), i);
+            {
+                for i in 0..4 {
+                    click(x + 24.0 + (page - 48.0) * (i as f32 + 0.5) / 4.0, 822.0 + dy);
+                    assert_eq!(tab.get(), i);
+                }
             }
             if width == 1280.0 {
                 assert!(ui.get_side_shown());
@@ -2154,13 +2383,13 @@ mod tests {
                 let v = volume.clone();
                 np.on_volume_changed(move |x| v.set(x));
                 // Centro del cursore e pulsante del pannello, prima dei tre comandi comuni.
-                click(page - 260.0, 749.0);
+                click(x + page - 260.0, 749.0 + dy);
                 assert!((volume.get() - 0.5).abs() < 0.01);
-                click(page - 188.0, 749.0);
+                click(x + page - 188.0, 749.0 + dy);
                 assert!(!ui.get_side_shown());
                 assert!(!ui.get_show_full());
             }
-            click(60.0, 745.0);
+            click(x + 60.0, 745.0 + dy);
             assert!(ui.get_show_full());
             ui.set_show_full(false);
         }
@@ -2224,7 +2453,7 @@ mod tests {
         let tiles = |points: &[(f32, f32)]| -> BTreeSet<usize> {
             clicked.borrow_mut().clear();
             for &(x, y) in points {
-                click(&ui, x, y);
+                click(&ui, x + ui.get_page_x(), y + ui.get_title_h());
             }
             let p = page.borrow();
             let before = |block: usize| p.list.data[..block].iter().map(|b| b.cards.len()).sum::<usize>();
@@ -2232,7 +2461,7 @@ mod tests {
         };
         let visible = || {
             let width = ui.get_page_width() as i32;
-            let points: Vec<(f32, f32)> = (8..640).step_by(48).flat_map(|y| (30..width - 16).step_by(64).map(move |x| (x as f32, y as f32))).collect();
+            let points: Vec<(f32, f32)> = (8..(640 - ui.get_title_h() as i32)).step_by(48).flat_map(|y| (30..width - 16).step_by(64).map(move |x| (x as f32, y as f32))).collect();
             let seen = tiles(&points);
             // Sotto ci sono mini player e schede: se si fosse aperto il player, i clic dopo andrebbero a lui.
             assert!(!ui.get_show_full());
@@ -2285,8 +2514,12 @@ mod tests {
             ui.window().dispatch_event(WindowEvent::KeyPressed { text: k.clone() });
             ui.window().dispatch_event(WindowEvent::KeyReleased { text: k });
         };
-        key(slint::platform::Key::Tab.into());
-        key(slint::platform::Key::Return.into());
+        // Il primo Tab può raggiungere la ricerca della Libreria prima della griglia.
+        for _ in 0..3 {
+            key(slint::platform::Key::Tab.into());
+            key(slint::platform::Key::Return.into());
+            if !menus.borrow().is_empty() { break; }
+        }
         key(slint::platform::Key::Tab.into());
         key(" ".into());
         let tile = |sub| ("page".to_string(), "browse".to_string(), 1, sub);

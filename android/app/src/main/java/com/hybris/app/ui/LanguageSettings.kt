@@ -32,7 +32,7 @@ internal fun CountrySheet(onDismiss: () -> Unit) {
     val auto = I18n.countries.first { it.first == I18n.countryOfLanguage(I18n.lang) }.second
     val names = listOf("" to tr("Dalla lingua dell'app ({0})", tr(auto))) + I18n.countries.map { it.first to tr(it.second) }
     OptionSheet(
-        tr("Paese"), tr("Decide quali Tendenze vedi in Home. Le Tendenze nel mondo restano sempre."),
+        tr("Paese"), tr("Decide quali Tendenze locali vedi in Home."),
         names.map { it.first }, I18n.country, { c -> names.first { it.first == c }.second }, onDismiss
     ) { code ->
         onDismiss()

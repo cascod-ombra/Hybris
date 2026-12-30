@@ -101,7 +101,7 @@ impl Choice {
                     let k = match code { "IT" => "country-IT", "US" => "country-US", "FR" => "country-FR", _ => "country-ES" };
                     add(tr(name).into(), s.country == code, Act::Key(k));
                 }
-                (tr("Paese"), tr("Decide quali Tendenze vedi in Home. Le Tendenze nel mondo restano sempre."))
+                (tr("Paese"), tr("Decide quali Tendenze locali vedi in Home."))
             }
             Self::Graphics => {
                 add(tr("Leggera (consigliata)").into(), !s.gpu(), Act::Key("render-light"));
@@ -224,6 +224,12 @@ impl App {
                     out.push(B { kind: K::Themes, title: title.into(), cards, ..Default::default() }, Act::Cards(Rc::new(acts)));
                 }
                 out.group("", "", |o| o.choice(s, Choice::Graphics));
+                out.group(tr("Sezioni della Home"), "", |o| {
+                    for (i, (id, title)) in super::home::sections().into_iter().enumerate() {
+                        let flag = !s.hidden_home_sections.contains(id);
+                        o.push(B { flag, ..B::titled(K::SettingSwitch, title) }, Act::KeyN("home-section", i));
+                    }
+                });
             }
             P::Startup => {
                 out.back_title = tr("Avvio").into();
@@ -596,7 +602,7 @@ pub(super) fn check_settings(app: &mut App, settle: impl Fn()) {
     });
     settle();
     let button = PointerEventButton::Left;
-    let pos = |x| slint::LogicalPosition::new(x, 135.);
+    let pos = |x| slint::LogicalPosition::new(x, 135. + ui.get_title_h());
     ui.window().dispatch_event(WindowEvent::PointerPressed { position: pos(72.), button });
     for x in [41., 38., 120., 320.] {
         ui.window().dispatch_event(WindowEvent::PointerMoved { position: pos(x) });

@@ -48,11 +48,14 @@ pub struct Prefs {
     pub theme: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub audio_quality: String,
+    // Assente nei vecchi backup. Un elenco vuoto riattiva tutte le sezioni.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden_home_sections: Option<std::collections::BTreeSet<String>>,
 }
 
 impl Prefs {
     pub fn is_empty(&self) -> bool {
-        self.theme.is_empty() && self.audio_quality.is_empty()
+        self.theme.is_empty() && self.audio_quality.is_empty() && self.hidden_home_sections.is_none()
     }
 }
 

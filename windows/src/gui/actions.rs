@@ -336,6 +336,7 @@ impl App {
     fn list_act(&self, list: &str, block: usize) -> Act {
         match list {
             "page" => self.page.act(block),
+            "sidebar" => self.sidebar.act(block),
             "fixed" => self.fixed.act(block),
             "dock" => self.dock.act(block),
             "dialog" => self.dialog_list.act(block),
@@ -350,6 +351,7 @@ impl App {
         // Il + e il ⋮ del titolo passano `sub` come numero del pulsante; le tessere come elemento.
         let act = if kind == "title" { self.list_act(list, block) } else { sub_act(self.list_act(list, block), sub).inner() };
         let items = match (kind, act) {
+            ("title", _) if list == "sidebar" => library_menu(sub, self.lib.playlists().len(), true, self.libv.section),
             ("title", Act::Key("library-title")) => library_menu(sub, self.lib.playlists().len(), self.settings.library_grid, self.libv.section),
             // Puntata di podcast: niente playlist, tag né download, si salva in Libreria › Podcast.
             ("track", Act::Track(t)) if self.lib.is_podcast(&t.track().id) => {
@@ -524,6 +526,10 @@ impl App {
     // ------------------------------------------------------------------ blocchi
 
     pub fn on_act(&mut self, list: &str, kind: &str, block: usize, sub: i32) {
+        if list == "sidebar" {
+            // Il clic a lato esce dal campo di ricerca: Spazio torna a fare pausa.
+            self.ui.invoke_focus_keys();
+        }
         let act = self.list_act(list, block);
         if list == "dialog" && kind == "pick" && matches!(self.dialog, Some(Dialog::Choice(_))) {
             // Anche "Personalizzato" chiude la finestra, senza modificare la curva.
@@ -620,6 +626,12 @@ impl App {
     }
 
     pub fn open_target(&mut self, t: Target) {
+        // La playlist già in cima non si impila una seconda volta nella cronologia.
+        if let (Target::Local(uid), Some((Page::Local(v), _))) = (&t, self.stack.last()) {
+            if v.uid == *uid {
+                return;
+            }
+        }
         diag::log("UI: apro una pagina");
         let page = match t {
             Target::Artist { id, name } => Page::Artist(ArtistView { id, name, load: Load::Loading, all: None, show_all: false, singles: false }),
@@ -787,6 +799,7 @@ impl App {
             ("home-filter", "pill") => {
                 // Segmentato come su Android: si sceglie, ritoccarlo non cambia niente.
                 self.home_filter = j.min(2) as u8;
+                self.home_loads();
                 self.render();
             }
             ("history", _) => self.open_target(Target::History),
@@ -829,6 +842,7 @@ impl App {
                     std::thread::spawn(move || crate::personal::remove(&s.path));
                 }
             }
+            ("sidebar-section", _) => self.library_section(j),
             ("library-pinned", _) => self.library_section(j.clamp(pages::LIB_FAVORITES, pages::LIB_OFFLINE)),
             ("library-section", "chip") => {
                 // Toccare di nuovo la sezione aperta torna a Playlist (come Android).
@@ -1078,6 +1092,17 @@ impl App {
                     self.render();
                 }
             }
+            ("home-section", _) => {
+                if let Some(&(id, _)) = super::home::sections().get(j) {
+                    let hidden = &mut self.settings.hidden_home_sections;
+                    if !hidden.remove(id) {
+                        hidden.insert(id.into());
+                    }
+                    self.save_settings();
+                    self.home_loads();
+                    self.render();
+                }
+            }
             ("follow-system", _) => {
                 self.settings.theme_follow_system = !self.settings.theme_follow_system;
                 self.save_settings();
@@ -1141,6 +1166,10 @@ impl App {
 
     /// Apre una sezione della Libreria, senza filtri e in cima.
     fn library_section(&mut self, section: usize) {
+        self.ui.invoke_focus_keys();
+        if self.tab != 2 || !self.stack.is_empty() {
+            self.set_tab(2);
+        }
         self.libv.section = section;
         if section == pages::LIB_OFFLINE {
             crate::store::rescan_offline();
@@ -1541,7 +1570,11 @@ impl App {
                 let on = !self.lib.is_following(&id);
                 self.lib.set_following(&id, &name, &image, on);
                 if on {
-                    self.toast(tf!("Segui {name}: le sue uscite in Home"; name = name));
+                    self.toast(if self.settings.hidden_home_sections.contains(super::home::RELEASES) {
+                        tf!("Ora segui {0}", name)
+                    } else {
+                        tf!("Segui {name}: le sue uscite in Home"; name = name)
+                    });
                     self.check_artist_releases(id);
                 } else {
                     self.rel.forget(&id);
@@ -1944,11 +1977,24 @@ impl App {
 
     // ------------------------------------------------------------------ Home
 
-    /// Copertine delle Tendenze ancora mancanti e uscite degli artisti seguiti (una volta per avvio, come Android).
+    /// Aggiorna anche i lavori in attesa quando cambiano filtri o preferenze.
     pub fn home_loads(&mut self) {
-        self.refresh_mix_profiles();
-        // Quelle che mancano (anche dopo un cambio di paese o una lunga assenza di rete).
-        for (id, _, _) in pages::trends_country().1.iter().chain(pages::TRENDS_GLOBAL.iter()) {
+        use super::home;
+        for section in [home::MIXES, home::LOCAL, home::GLOBAL] {
+            let enabled = self.home_shows(section);
+            self.home_requests.entry(section).or_default().store(enabled, Ordering::Relaxed);
+        }
+        if self.home_shows(home::MIXES) {
+            self.refresh_mix_profiles(self.home_requests[home::MIXES].clone());
+        }
+        self.update_home_releases();
+        for (section, _, trends) in self.home_trends() {
+            self.load_trends(trends, self.home_requests[section].clone());
+        }
+    }
+
+    fn load_trends(&mut self, trends: &[pages::Trend], enabled: Arc<AtomicBool>) {
+        for (id, _, _) in trends {
             if self.yt_lists.contains_key(*id) || !self.yt_loading.insert(id.to_string()) {
                 continue;
             }
@@ -1957,7 +2003,11 @@ impl App {
                 &self.net,
                 {
                     let id = id.clone();
-                    move |n| super::with_retries(|| n.yt().playlist(&id, None, 200, |_, _| {})).ok()
+                    let enabled = enabled.clone();
+                    move |n| super::with_retries(|| {
+                        if !enabled.load(Ordering::Relaxed) { return Ok(None); }
+                        n.yt().playlist(&id, None, 200, |_, _| {}).map(Some)
+                    }).ok().flatten()
                 },
                 move |app, r| {
                     app.yt_loading.remove(&id);
@@ -1974,6 +2024,9 @@ impl App {
 
     pub fn open_dialog(&mut self, d: Dialog) {
         self.close_menu();
+        // La finestra nasconde il campo in alto: senza focus Esc non la chiuderebbe. Le finestre
+        // con un campo o un elenco di scelte lo riprendono subito dopo, quando nascono.
+        self.ui.invoke_focus_keys();
         let ds = self.ui.global::<DialogState>();
         ds.set_text(SharedString::new());
         ds.set_error(SharedString::new());

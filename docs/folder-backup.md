@@ -76,7 +76,7 @@ The latest copy and the daily copy of a save are the same bytes: a manual backup
 | `tags`, `lyrics`, `followed` | Always empty. |
 | `kind` | `"onedrive"` (kept for compatibility). |
 | `device` | `{ "platform", "id", "name" }`. `name` is the PC or phone name shown in the restore list. |
-| `settings` | `{ "theme": "<key>", "audioQuality": "HIGH" \| "DATA_SAVER" }`. Unknown keys and values are ignored. |
+| `settings` | `{ "theme": "<key>", "audioQuality": "HIGH" \| "DATA_SAVER", "hiddenHomeSections": ["recent", "trendsLocal"] }`. Unknown keys and values are ignored. |
 
 Readers ignore unknown keys. Files without `plays` or `settings` restore as before.
 
@@ -97,8 +97,11 @@ additive import plan of the manual backup:
 - without **play history**: `plays` is emptied and every track gets `lastPlayedAt = 0`;
 - `tracks` keeps only the tracks that are in a kept playlist, or are favourites when
   favourites are kept. A track is never added only because it was played;
-- **settings** (if chosen and present): the theme key and the audio quality are applied if
-  the key is known.
+- **settings** (if chosen and present): apply known theme and audio quality values.
+  `hiddenHomeSections` replaces the hidden set only when present. An empty array restores
+  all sections. IDs in Home order are `shortcuts`, `wrapped`, `recent`, `mixes` (Windows),
+  `upcoming`, `releases`, `trendsLocal`, `trendsGlobal`, `playlists`. Unknown IDs survive
+  round trips, including Windows mixes on Android.
 
 "The latest copy of every device" applies each device's latest copy, newest first. The
 settings come only from the newest file that has them.

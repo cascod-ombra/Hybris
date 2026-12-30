@@ -2012,16 +2012,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             message(tr("Non segui più {0}", page.name))
         } else {
             app.releases.follow(page)
-            message(tr("Segui {0}: le sue nuove uscite compariranno in Home", page.name))
+            val hidden = com.hybris.app.ui.theme.Appearance.hiddenHomeSections
+            message(if (HomeSection.RELEASES.id in hidden) tr("Ora segui {0}", page.name)
+                else tr("Segui {0}: le sue nuove uscite compariranno in Home", page.name))
         }
     }
 
     /** Controllo delle uscite (al massimo ogni 6 ore per artista), in background. */
-    fun refreshReleases() {
-        app.appScope.launch {
-            runCatching { app.releases.refreshStale() }
-            runCatching { app.releases.fillHomeDates() }
-        }
+    suspend fun refreshReleases(latest: Boolean) {
+        runCatching { app.releases.refreshStale() }.onFailure { if (it is CancellationException) throw it }
+        if (latest) runCatching { app.releases.fillHomeDates() }.onFailure { if (it is CancellationException) throw it }
     }
 
     /**

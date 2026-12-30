@@ -28,6 +28,7 @@ import com.hybris.app.player.PlaybackDiagnostics
 import java.io.File
 import java.util.concurrent.TimeUnit
 import com.hybris.app.ui.theme.HybrisThemeState
+import com.hybris.app.ui.theme.Appearance
 import com.hybris.app.ui.theme.IdleCover
 import androidx.compose.ui.graphics.Color
 
@@ -239,12 +240,17 @@ class MusicApp : Application(), ImageLoaderFactory {
                 com.hybris.app.data.cloud.CloudFile.Settings(
                     // Il tema scelto, non quello che si vede: con "Segui il sistema" dipende dall'ora.
                     theme = HybrisThemeState.picked.key,
-                    audioQuality = prefsRepository.getCurrentQuality().name
+                    audioQuality = prefsRepository.getCurrentQuality().name,
+                    hiddenHomeSections = Appearance.hiddenHomeSections
                 )
             },
-            applySettings = { theme, quality ->
+            applySettings = { (theme, quality, hidden) ->
                 // true solo se qualcosa cambia davvero: altrimenti il ripristino non dice "impostazioni".
                 var changed = false
+                if (hidden != null && hidden != Appearance.hiddenHomeSections) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) { Appearance.saveHiddenHomeSections(this@MusicApp, hidden) }
+                    changed = true
+                }
                 com.hybris.app.ui.theme.HybrisThemeChoice.fromRestoreKey(theme, HybrisThemeState.picked)
                     ?.takeIf { it != HybrisThemeState.picked }
                     ?.let { c ->

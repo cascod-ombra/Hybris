@@ -478,7 +478,7 @@ impl App {
 
     /// Una volta per sessione: i profili delle categorie mancanti o vecchi, dalle loro quattro
     /// playlist (sei categorie alla volta; i brani non restano in memoria).
-    pub(crate) fn refresh_mix_profiles(&mut self) {
+    pub(crate) fn refresh_mix_profiles(&mut self, enabled: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         if self.mixes.checked {
             return;
         }
@@ -495,6 +495,9 @@ impl App {
                 std::thread::sleep(Duration::from_secs(15));
                 let mut found = Vec::new();
                 for group in todo.chunks(6) {
+                    if !enabled.load(std::sync::atomic::Ordering::Relaxed) {
+                        return (found, false);
+                    }
                     std::thread::scope(|s| {
                         let hs: Vec<_> = group.iter().map(|c| (c.key, s.spawn(move || load_pages(n, c, vec![None; 4])))).collect();
                         for (key, h) in hs {
@@ -507,14 +510,18 @@ impl App {
                         }
                     });
                 }
-                found
+                (found, true)
             },
-            |app, found: Vec<(&'static str, Profile)>| {
+            |app, (found, complete)| {
+                app.mixes.checked = complete;
                 crate::diag::log(format!("UI: profili dei Mix letti: {}", found.len()));
                 for (key, p) in found {
                     app.mixes.profiles.insert(key.to_string(), p);
                 }
                 app.mixes.save();
+                if !complete && app.home_shows(super::home::MIXES) {
+                    app.home_loads();
+                }
                 app.page_loaded(app.stack.is_empty() && app.tab == 0);
             },
         );

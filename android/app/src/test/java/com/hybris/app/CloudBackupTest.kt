@@ -126,7 +126,7 @@ class CloudBackupTest {
     private fun TestScope.manager(
         dir: File, target: MemTarget, local: () -> BackupSnapshot, imported: MutableList<BackupSnapshot>, changes: MutableSharedFlow<Long> = MutableSharedFlow(),
         settings: CloudFile.Settings? = null,
-        applied: MutableList<Pair<String?, String?>> = mutableListOf(),
+        applied: MutableList<CloudFile.Settings> = mutableListOf(),
         linked: Boolean = true,
         versionDay: String = ""
     ): Pair<CloudManager, CloudStore> {
@@ -138,7 +138,7 @@ class CloudBackupTest {
             importSnapshot = { s -> imported += s; BackupImport.plan(local(), s) },
             changes = changes, deviceName = "Telefono di prova", log = {}, now = { testScheduler.currentTime + 1_000_000_000L },
             settings = { settings },
-            applySettings = { t, q -> applied += t to q; true },
+            applySettings = { applied += it; true },
             zone = ZoneOffset.UTC
         )
         return m to store
@@ -400,7 +400,7 @@ class CloudBackupTest {
 
     @Test fun restoreOfADailyCopyWithOnlySomeParts() = runTest(StandardTestDispatcher()) {
         val imported = mutableListOf<BackupSnapshot>()
-        val applied = mutableListOf<Pair<String?, String?>>()
+        val applied = mutableListOf<CloudFile.Settings>()
         val target = MemTarget()
         val (m, _) = manager(tmp(), target, { phoneLib }, imported, applied = applied)
         val name = "hybris-windows-3900d6859f54-2026-11-20.json"
@@ -426,10 +426,11 @@ class CloudBackupTest {
 
     @Test fun settingsComeOnlyFromTheNewestFileThatHasThem() = runTest(StandardTestDispatcher()) {
         val imported = mutableListOf<BackupSnapshot>()
-        val applied = mutableListOf<Pair<String?, String?>>()
+        val applied = mutableListOf<CloudFile.Settings>()
         val target = MemTarget()
         val (m, _) = manager(tmp(), target, { phoneLib }, imported, applied = applied)
-        val newest = CloudFile.encode(CloudFile.reduce(library()), CloudFile.Device("android", "aaaaaaaaaaaa"), CloudFile.Settings("lavanda", "DATA_SAVER"))
+        val settings = CloudFile.Settings("lavanda", "DATA_SAVER", setOf("recent", "mixes"))
+        val newest = CloudFile.encode(CloudFile.reduce(library()), CloudFile.Device("android", "aaaaaaaaaaaa"), settings)
         val older = CloudFile.encode(CloudFile.reduce(library()), CloudFile.Device("android", "bbbbbbbbbbbb"), CloudFile.Settings("verde", "HIGH"))
         target.put("hybris-android-bbbbbbbbbbbb.json", older, at = 20)
         target.put("hybris-windows-3900d6859f54.json", fixture(), at = 30)
@@ -437,7 +438,7 @@ class CloudBackupTest {
         m.restore()
         settle()
         assertEquals("tutti e tre i file, il Windows senza impostazioni compreso", 3, imported.size)
-        assertEquals(listOf<Pair<String?, String?>>("lavanda" to "DATA_SAVER"), applied)
+        assertEquals(listOf(settings), applied)
     }
 
     @Test fun restoreWithoutAFolderDoesNothing() = runTest(StandardTestDispatcher()) {
@@ -516,6 +517,10 @@ class CloudBackupTest {
         assertNull("file Windows di prima: niente impostazioni", CloudFile.settings(fixture()))
         assertNull(CloudFile.settings(CloudFile.encode(r, CloudFile.Device())))
         assertNull(CloudFile.settings("non json".toByteArray()))
+        val visible = CloudFile.Settings(hiddenHomeSections = emptySet())
+        assertEquals(visible, CloudFile.settings(CloudFile.encode(r, CloudFile.Device(), visible)))
+        val win = """{"settings":{"hiddenHomeSections":["mixes","recent","recent"]}}"""
+        assertEquals(setOf("mixes", "recent"), CloudFile.settings(win.toByteArray())?.hiddenHomeSections)
         // Chiavi in più (scritte da versioni future) si ignorano.
         assertEquals(CloudFile.Settings("verde", null), CloudFile.settings("""{"settings":{"theme":"verde","nuovo":1}}""".toByteArray()))
     }

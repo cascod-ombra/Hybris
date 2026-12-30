@@ -304,6 +304,17 @@ impl Library {
     }
 
     /// Preferiti in ordine di titolo (come la query di Android).
+    /// Per l'elenco laterale, senza ordinare o clonare tutti i brani.
+    pub fn favorite_count(&self) -> usize {
+        self.data.tracks.iter().filter(|t| t.favorite).count()
+    }
+
+    pub fn album_uids(&self) -> std::collections::HashSet<&str> {
+        self.data.playlists.iter().filter(|p| p.source_url.as_deref()
+            .is_some_and(|url| url.starts_with("https://music.youtube.com/browse/")))
+            .map(|p| p.uid.as_str()).collect()
+    }
+
     pub fn favorites(&self) -> Vec<Track> {
         let mut v: Vec<&BTrack> = self.data.tracks.iter().filter(|t| t.favorite).collect();
         v.sort_by(|a, b| crate::sort::fold(&a.title).cmp(&crate::sort::fold(&b.title)));
